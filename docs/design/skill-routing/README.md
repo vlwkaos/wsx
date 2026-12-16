@@ -40,6 +40,7 @@ flowchart LR
 - `TaskRecord` gets `skills: Vec<StepSkills{step, picked, kinds, read}>` (serde default; `kinds` is the key the step was routed with, which its flow is saved under; a `Pick` has `own`: named by the step or of its stage); the same note is added to a rotated conversation. `reviewed` is proved by an own skill read at any step, or any picked skill read during the review step; a kind or flow pick read at build proves nothing. `review_skills()` returns own picks only.
 - `settle_landed` writes the flow. `missing_skills` in `new.rs`, `workflow.rs` and its test go; `claude.rs`
   keeps `skill_names`/`skill_read` for the link and the proof.
+- Project skills (`wsx_core::skill`, docs/skills.md): `Index::with_project` joins the folder `skills-plugin/project-skills`; a pick of one has `Pick.project` and `note` names its path in that folder; the host counts a pick, a read and a failed use (`skill_use`, `skills_failed`) and sweeps at a land.
 - Not touched: `instructions.rs`, `docs/tasks.md` (other tasks; the lines are in the memo).
 
 ## Tests (model and one seam)

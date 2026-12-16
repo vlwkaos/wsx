@@ -24,6 +24,7 @@ use wsx_core::memory::start::{self as memory_start, Start};
 use wsx_core::memory::{manage as memory_manage, Store};
 use wsx_core::model::workspace::WorkflowStep;
 use wsx_core::runtime;
+use wsx_core::skill::{SkillStore, Use};
 use wsx_core::task::chat_host::asks_owner;
 use wsx_core::task::phase::{self, AnswerTo, SettleTo};
 use wsx_core::task::replace::{Binary, HANDOFF_FILE};
@@ -1875,6 +1876,7 @@ impl Host {
             return self.on_ping(turn);
         }
         if let Some(step) = self.record.steps.get(self.record.step as usize) {
+            let mut fresh = Vec::new();
             if let Some(ran) = self
                 .record
                 .skills
@@ -1884,8 +1886,13 @@ impl Host {
                 for read in &turn.skills_read {
                     if !ran.read.contains(read) {
                         ran.read.push(read.clone());
+                        fresh.push(read.clone());
                     }
                 }
+            }
+            let step = step.name.clone();
+            for name in fresh {
+                self.skill_use(Use::Read, &name, &step);
             }
         }
         // ^ The review step's picks are known only when it begins: its own skill read at an
@@ -2586,6 +2593,9 @@ impl Host {
             said.join(", ")
         ));
         let note = skills::note(&folder, &project_folder, &routed.picks);
+        for pick in routed.picks.iter().filter(|pick| pick.project) {
+            self.skill_use(Use::Pick, &pick.skill, &step.name);
+        }
         let read = match self
             .record
             .skills
@@ -2609,6 +2619,72 @@ impl Host {
     fn skills_log(&self, text: String) {
         self.say(&text);
         self.log(LogEvent::Agent { said: false, text });
+    }
+
+    /// The store of the project's own skills, as this task's host reads it.
+    fn skill_store(&self) -> Option<SkillStore> {
+        let settings = crate::cli::load_config()
+            .map(|config| config.skills)
+            .unwrap_or_default();
+        SkillStore::open(
+            &self.record.project_id,
+            &self.record.project,
+            &self.record.project_path,
+            settings,
+            super::owner_skill_names(),
+        )
+        .ok()
+    }
+
+    /// Count a use of the project's skill `name` at `step`; a name that is no served project
+    /// skill (the owner's own) counts nothing. ref: docs/skills.md "Uses"
+    fn skill_use(&self, kind: Use, name: &str, step: &str) -> bool {
+        self.skill_store().is_some_and(|store| {
+            store
+                .note_use(now_unix_ms(), kind, name, self.record.id, step)
+                .unwrap_or(false)
+        })
+    }
+
+    /// The project's skills this task read, when it failed or needed revisions: each is counted
+    /// as a failed use and the lead is told once, to revise the skill if it is why.
+    /// ref: docs/skills.md "Uses"
+    fn skills_failed(&self, what: &str) {
+        let mut told: Vec<&str> = Vec::new();
+        for ran in &self.record.skills {
+            for name in ran.read.iter().map(String::as_str) {
+                if told.contains(&name) || !self.skill_use(Use::Failed, name, &ran.step) {
+                    continue;
+                }
+                told.push(name);
+                self.tell_chat(
+                    format!("skill-failed-{}-{name}", self.record.id),
+                    format!(
+                        "#{} {what} after its worker read the project skill {name}: if the skill \
+                         is why, `wsx skill revise {name}` with --source task:{}",
+                        self.record.id, self.record.id
+                    ),
+                    None,
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Stale what no one used for the owner's `skills.stale_days`, retire the stale, and rebuild
+    /// the index; a skill that fails its check is said. ref: docs/skills.md "Lifecycle"
+    fn sweep_skills(&self) {
+        let Some(store) = self.skill_store() else {
+            return;
+        };
+        match store.sweep(now_unix_ms()) {
+            Ok(swept) => {
+                for (name, why) in swept.refused {
+                    self.say(&format!("project skill {name} is not served: {why}"));
+                }
+            }
+            Err(error) => self.say(&format!("cannot sweep the project's skills: {error}")),
+        }
     }
 
     /// A clean landing's skills, as the flow of its kind of work at each stage: what its worker
@@ -4551,6 +4627,10 @@ impl Host {
         self.record.after = None;
         self.set_state(TaskState::Landed);
         self.remember_flow();
+        if self.record.revision > 1 {
+            self.skills_failed(&format!("needed {} revisions", self.record.revision));
+        }
+        self.sweep_skills();
         if moved && self.record.parent.is_none() {
             self.tell_overlaps(commit);
         }
@@ -4750,6 +4830,9 @@ impl Host {
             self.say(&reason);
             self.log(LogEvent::MoveRefused { reason });
             return;
+        }
+        if changed && state == TaskState::Failed {
+            self.skills_failed("failed");
         }
         if !matches!(state, TaskState::Working | TaskState::Checking) {
             self.disk_slot = None;

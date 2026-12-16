@@ -50,7 +50,7 @@ Each user message is a small script of words:
   OWNERQ       (worker) the summary's last line is a question for the owner
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
   SIMPLIFY     (worker) a Read of the simplify skill's SKILL.md in the turn; SKILL <name> reads that
-               skill's SKILL.md
+               skill's SKILL.md; PSKILL <name> reads the project's own skill of that name
   REVIEWNO, REVIEWMUTE, REVIEWWRITE  (in a task's prompt) what its review job answers: see `review_turn`
 The host's request for handoff notes ("Write <path> for that fresh conversation") makes it
 write "NOTES from the fixture" to <path>; "for that conversation" (the task goes home) too.
@@ -632,6 +632,12 @@ def main():
         reads = ['simplify'] if 'SIMPLIFY' in words else []
         reads += [words[i + 1] for i, word in enumerate(words[:-1]) if word == 'SKILL']
         if project is None:
+            for i, word in enumerate(words[:-1]):
+                if word == 'PSKILL':
+                    skill = instructions.split('written for it: read `', 1)[1].split('/<name>/', 1)[0] + '/%s/SKILL.md' % words[i + 1]
+                    emit({'type': 'assistant', 'message': {'content': [
+                        {'type': 'tool_use', 'id': 'pskill-1', 'name': 'Read', 'input': {'file_path': skill}}]}})
+                    tool_result('pskill-1', 'ok', False)
             for name in reads:
                 skill = instructions.split('not listed: read `', 1)[1].split('/<name>/', 1)[0] + '/%s/SKILL.md' % name
                 emit({'type': 'assistant', 'message': {'content': [
