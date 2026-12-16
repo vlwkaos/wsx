@@ -536,13 +536,7 @@ fn the_first_start_imports_asched_routines_and_history() {
     );
     let stdout = nightly["stdout_path"].as_str().unwrap();
     assert!(
-        stdout.starts_with(
-            install
-                .root
-                .join("wsx-home/state/routines")
-                .to_str()
-                .unwrap()
-        ),
+        stdout.starts_with(install.root.join("state/routines").to_str().unwrap()),
         "{stdout}"
     );
     assert_eq!(fs::read_to_string(stdout).unwrap(), "imported-output\n");
