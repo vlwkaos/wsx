@@ -591,8 +591,15 @@ fn an_add_during_the_land_checks_goes_to_the_worker_and_the_task_lands_after_it(
     );
     assert!(!log.contains("not delivered"), "{log}");
     assert_eq!(received(&fixture, "ADDED words").len(), 1);
-    let landed = fixture.wsx(&["task", "land", "1"]);
-    assert!(landed.status.success(), "{landed:?}");
+    // ^ The state reads ready between the add turn's end and its checks starting again: a land
+    // in that moment is refused as checking, and the next one is taken.
+    until("the land is taken", || {
+        fixture
+            .wsx(&["task", "land", "1"])
+            .status
+            .success()
+            .then_some(())
+    });
     fixture.wait("the task lands", |task| {
         (task["state"] == "landed").then_some(())
     });
