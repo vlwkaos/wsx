@@ -1613,6 +1613,15 @@ fn a_caller_started_successor_takes_the_sessions_as_its_own_child() {
     let new_daemon = serving_pid(&fixture.socket);
     assert_ne!(new_daemon, old_daemon);
     assert_eq!(parent_pid(new_daemon), std::process::id());
+    // ^ The boot job runs adopt every minute: a daemon already in the caller's context stays.
+    std::env::set_var("WSX_DAEMON_BIN", &binary);
+    let kept = wsx_core::runtime::adopt_daemon().unwrap();
+    assert!(
+        matches!(kept, wsx_core::runtime::DaemonAdopt::Kept { .. }),
+        "{kept:?}"
+    );
+    assert_eq!(lifecycle(&client).epoch, status.epoch);
+    assert_eq!(serving_pid(&fixture.socket), new_daemon);
 
     let restarted = TerminalStream::connect(&client, pane, 101, true, 12, 60).unwrap();
     restarted

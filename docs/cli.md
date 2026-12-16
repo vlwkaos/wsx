@@ -19,7 +19,7 @@ wsx agent context [session|pane|label] [--metadata-only] --json [-p <project>] [
 wsx agent start <branch> -p <project> (<prompt>|-|--prompt-file <path>) [--key <text>] [--json]
 wsx agent request|inspect|wait|continue|cancel|exchanges
 wsx plugin list|reload
-wsx daemon status|restart|close-exited [--json]
+wsx daemon status|restart|close-exited|adopt [--json]
 wsx daemon stop [--force] [--json]
 wsx daemon recover
 wsx web [open [<site>] [--pair] [--print]]
@@ -88,7 +88,7 @@ See [Executable plugins](plugins.md) for the versioned event, Terminal-sidecar, 
 
 Plain `wsx`, `wsx --mobile` and a bare `wsx chat` (chat mode, [tasks.md](tasks.md) "TUI") reject nested TUI startup in a wsx-managed terminal. Explicit subcommands remain available. `wsx daemon status`, `restart` and `stop` never start the daemon. Status distinguishes a stopped daemon from one that is running but incompatible, awaiting an upgrade, deferring replacement, or ready, with the daemon version and revision when the daemon reports them. `close-exited` closes the sessions whose panes have all exited.
 
-A wsxd update, and `wsx daemon restart`, transfer the live terminals to the new daemon: shells, agents, foreground jobs and listening servers keep running, and open wsx windows follow. `wsx daemon stop` ends the programs in every session, so it refuses while sessions are running and needs `--force`. When it waits, what a starting `wsx` shows and what an older daemon does: [Daemon live upgrade](daemon-live-upgrade.md).
+`wsx daemon adopt` starts wsxd if it is missing and moves it, sessions kept, into the caller's launchd context when that ranks higher (a boot job's or the desktop login's); the launchd jobs of [Boot without login](design/boot-without-login.md) run it. A wsxd update, and `wsx daemon restart`, transfer the live terminals to the new daemon: shells, agents, foreground jobs and listening servers keep running, and open wsx windows follow. `wsx daemon stop` ends the programs in every session, so it refuses while sessions are running and needs `--force`. When it waits, what a starting `wsx` shows and what an older daemon does: [Daemon live upgrade](daemon-live-upgrade.md).
 
 ## Runtime and security
 
