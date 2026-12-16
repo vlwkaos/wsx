@@ -3,7 +3,7 @@
 import { ago, html, Icon, keepIn, Loading, READ_EVENT, readMap, unreadNews, useEffect, useFlip, useNow, useRef, useState } from "./lib.js";
 import { api, messageOf } from "./api.js";
 import { can, chatHash, parseRoute, useStore } from "./store.js";
-import { loadTasks } from "./task-api.js";
+import { dismissChat, fileChat, loadTasks } from "./task-api.js";
 import { agentWords, needTone } from "./task-words.js";
 import { rowThread, statusLine as homeLine } from "./home-line.js";
 import { notApplied } from "./copy.js";
@@ -322,20 +322,19 @@ export function Home({ rail }) {
   // ^ A chat is the owner's to open where the site acts on tasks; the first chat of a project always exists.
   // ^ A site that manages projects but may not act on tasks has nothing to chat in: its + adds a project.
   const plus = can("task_act") && store.projects.length > 0 ? "chat" : manage ? "project" : null;
-  // ^ The row goes at once; the chat, its project and its tasks go on, and a new message brings it back.
+  // ^ The answer drops the row at once (`dismissChat` marks it unlisted); the chat, its project and its tasks go on,
+  // a new message brings the row back, and the overview is read again in the background. A refused Dismiss keeps the row.
   const dismiss = async ({ project, chat }) => {
     try {
-      await api(`api/tasks/${project.id}/chats/${encodeURIComponent(chat.name)}/dismiss`, { method: "POST" });
-      await loadTasks(project.id);
+      await dismissChat(project.id, chat.name);
     } catch (failure) {
       toast(messageOf(failure), { failure: true });
     }
   };
-  // ^ The folder is the owner's alone: the row's own chat takes it (`POST .../folder`), null is "No folder".
+  // ^ The folder is the owner's alone: the row's own chat takes it (`POST .../folder`), null is "No folder", at once as Dismiss.
   const moveTo = async ({ project, chat }, folder) => {
     try {
-      await api(`api/tasks/${project.id}/chats/${encodeURIComponent(chat.name)}/folder`, { method: "POST", json: { folder } });
-      await loadTasks(project.id);
+      await fileChat(project.id, chat.name, folder);
     } catch (failure) {
       toast(messageOf(failure), { failure: true });
     }

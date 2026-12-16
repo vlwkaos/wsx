@@ -28,6 +28,30 @@ export async function loadTasks(project, { missing = false } = {}) {
   } catch { /* the next tasks event brings it */ }
 }
 
+// A row action's answer changes the stored overview at once: `patch` is set on the chat's row, so
+// Home draws it in the same frame. The overview is read again in the background; a failed POST throws
+// before any change, and the row stays.
+/** @param {string} project @param {string} name @param {Record<string, unknown>} patch */
+function markChat(project, name, patch) {
+  const overview = state.tasks[project];
+  if (!overview) return;
+  update({ tasks: { ...state.tasks, [project]: { ...overview, chats: overview.chats.map((chat) => (chat.name === name ? { ...chat, ...patch } : chat)) } } });
+}
+
+/** The owner's Dismiss on a Home row: the row leaves Home (`listed: false`); a new message brings it back. */
+export async function dismissChat(project, name) {
+  const answer = await api(`api/tasks/${project}/chats/${encodeURIComponent(name)}/dismiss`, { method: "POST" });
+  markChat(project, name, { listed: answer.listed });
+  loadTasks(project);
+}
+
+/** The owner's folder for a Home row (null: no folder). */
+export async function fileChat(project, name, folder) {
+  const answer = await api(`api/tasks/${project}/chats/${encodeURIComponent(name)}/folder`, { method: "POST", json: { folder } });
+  markChat(project, name, { folder: answer.folder });
+  loadTasks(project);
+}
+
 // An approved action that failed or did not run is a failure the owner acts on: it stays until
 // dismissed. A run under way is neither; its end is a line in the chat. Decisions seen before this page loaded say nothing, and neither does one the
 // owner gave in the chat: the manager runs that action itself and replies with its result.

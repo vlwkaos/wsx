@@ -14,8 +14,9 @@
 //! messages with the error replies (web/threads.js `pageRows`, `failed-turns.test.mjs`) and that a
 //! screen's first read that fails is read again (web/lib.js `useCoalescedLoad`, `first-read.test.mjs`) and that a
 //! stand-in's reply and a message held by the lead's limit are drawn apart from the lead's (`limit.test.mjs`) and
-//! what a start paints before the server answers (web/store.js `restoreSnapshot`, `snapshot.test.mjs`) and
-//! what a task's story says at the head of its thread (web/story.js `TaskStory`, `task-story.test.mjs`).
+//! what a start paints before the server answers (web/store.js `restoreSnapshot`, `snapshot.test.mjs`),
+//! what a task's story says at the head of its thread (web/story.js `TaskStory`, `task-story.test.mjs`) and that a
+//! Home row's Dismiss and folder change the row at once, not at the overview read (web/task-api.js `dismissChat`, `row-action.test.mjs`).
 
 use std::path::Path;
 use std::process::Command;
@@ -46,6 +47,7 @@ fn interaction_recognizers() {
                 "first-read.test.mjs",
                 "limit.test.mjs",
                 "snapshot.test.mjs",
+                "row-action.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )
