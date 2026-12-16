@@ -622,7 +622,13 @@ pub(crate) fn close(dir: &TaskDir, discard: bool, json: bool) -> Result<()> {
             "cleanup_pending": pending,
         }));
     }
-    let done = stale::ended_words(&ended, &record).unwrap_or_else(|| "nothing was left".into());
+    let done = stale::ended_words(&ended, &record).unwrap_or_else(|| {
+        if ended.held.is_empty() {
+            "nothing was left".into()
+        } else {
+            "nothing was removed".into()
+        }
+    });
     let held = match ended.held.len() {
         0 => String::new(),
         _ => format!(
