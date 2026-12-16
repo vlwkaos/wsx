@@ -149,7 +149,7 @@ const keepDetail = (key, value) => {
 // A task's thread starts with where the task stands (docs/web-client-tasks.md "Task thread"):
 // its state, what changed, the actions that are no ask's (Take over, Hand back) and
 // the rest folded. Land, Close, Approve and Deny sit on the bubble that asks.
-export function TaskState({ project, task }) {
+export function TaskState({ project, task, onOpens }) {
   const store = useStore();
   const [detail, setDetail] = useState(() => details.get(`${project}/${task}`) ?? null);
   const [failure, setFailure] = useState("");
@@ -172,6 +172,8 @@ export function TaskState({ project, task }) {
     const timer = setInterval(load, STATUS_EVERY_MS);
     return () => clearInterval(timer);
   }, [since]);
+  // ^ Where the thread opens by the task's own state, for a thread whose root row is not read (threads.js).
+  useEffect(() => { if (detail?.opens) onOpens?.(detail.opens); }, [detail?.opens]);
   const action = useAction(project, task);
   const words = withChips(project);
 

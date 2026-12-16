@@ -585,6 +585,9 @@ pub struct TaskDetail {
     progress: Option<Progress>,
     agent: view::Agent,
     stage: Word,
+    /// Where the task's thread opens by the task's own state, for a thread whose root row is not
+    /// among the rows read (`thread::Opens`).
+    opens: wsx_core::task::thread::Opens,
     word: String,
     conflict: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -681,6 +684,10 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<TaskDetail> {
         progress: progress(&dir, &record, &log, stuck.as_deref()),
         agent: view::task_agent(&record),
         stage: word,
+        opens: wsx_core::task::thread::Opens::pick(
+            false,
+            matches!(record.state, TaskState::Landed | TaskState::Closed),
+        ),
         word: word.words().to_string(),
         conflict: record.state == TaskState::Working && view::resolving_conflict(&dir),
         land_blocked_by: (record.state == TaskState::Ready).then(|| ledger::land_blockers(&record)),

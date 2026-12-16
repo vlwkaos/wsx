@@ -2,7 +2,7 @@
 // row it replies under; this only sorts the rows for drawing, as
 // wsx-core `thread::in_main`, `rows_of` and `bars` do for the TUI. A thread's route is
 // `#/c/<chat>/thread/<key>`: a root's key, or the key of a row in it.
-import { ago, html, useEffect, useFollowEnd, useRef } from "./lib.js";
+import { ago, html, useEffect, useFollowEnd, useRef, useState } from "./lib.js";
 import { SheetBar } from "./ui.js";
 import { replaceHash, rootRoute, trace } from "./store.js";
 import { conversation, Dot, LimitLine, runs } from "./bubbles.js";
@@ -93,13 +93,15 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   const { log, node, scrolled, toEnd, reveal } = useFollowEnd(`thread-${root}`, shown.length > 0);
   // ^ Where a thread opens is its root's `opens` (wsx-core `thread::Opens`, what the owner reads next):
   // `ask` at the first bubble that asks, `top` at the task's head (title, Live, What changed),
-  // `end` where the log opens (`useFollowEnd`). The TUI's `open_thread` reads the same value.
-  const opens = rows.find((row) => row.key === root)?.opens;
+  // `end` where the log opens (`useFollowEnd`). A task older than the rows read has no root here: its
+  // detail, read for the head, says it by the task's own state (`TaskDetail::opens`).
+  const [read, setRead] = useState(/** @type {{ root: string, opens: string } | null} */ (null));
+  const opens = rows.find((row) => row.key === root)?.opens ?? (read && read.root === root ? read.opens : null);
   useEffect(() => {
     const log = node.current;
     const row = { ask: () => log?.querySelector(".ask-bubble, .ask-options")?.closest(".bubble"), top: () => log?.children[0] }[opens]?.();
     reveal(row, "start");
-  }, [root, shown.length > 0]);
+  }, [root, shown.length > 0, Boolean(opens)]);
   // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once;
   // the route then names the root, as the page's place the server holds pushes back by. The sheet's
   // dialog opens after this page's first effects, and a log in a closed dialog has no height and
@@ -137,7 +139,7 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
     <div class="page thread-page">
       <${SheetBar} grip=${grip} onClose=${onClose}><span class="bar-label">${task ? `#${task}` : "Thread"}</span></${SheetBar}>
       <div class="log thread-log" ref=${logRef} onScroll=${scrolled} role="log" aria-label="Thread">
-        ${task && html`<${TaskState} key=${task} project=${project} task=${task} />`}
+        ${task && html`<${TaskState} key=${task} project=${project} task=${task} onOpens=${(opens) => setRead({ root, opens })} />`}
         ${shown.length ? shown.map((row) => draw(row, false, true))
           : !task && html`<p class="empty">This thread is not in the part of the chat that is read.</p>`}
         ${reading.includes(root) && typing}

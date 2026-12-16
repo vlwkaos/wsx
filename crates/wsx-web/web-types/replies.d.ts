@@ -844,7 +844,12 @@ export type Suggestions = { rows: Array<Suggestion>, more: number, scanning: boo
 export type Switch = "manager" | "agents";
 export type Talk = { from: string, text: string, unix_ms: number, };
 export type TaskChanged = { project: number, task: number, };
-export type TaskDetail = { project: number, created_unix_ms: number, default_branch: string, result: WorkerResult | null, denials: Array<string>, waiting: Waiting | null, checks: Array<CheckResult>, report: string | null, talk: Array<Talk>, timeline: TaskTimeline, usage: Usage, overlaps: Array<Overlap>, progress: Progress | null, agent: Agent, stage: Word, word: string, conflict: boolean, land_blocked_by?: Array<string> | null, deploy: Deploy | null, flow: Flow, status: StatusView, hold: string | null, landed_commit: string | null, approvals: Array<ApprovalRow>, actions: Array<string>, id: number, state: TaskState, title: string | null, branch: string, revision: number, parent: number | null, updated_unix_ms: number, };
+export type TaskDetail = { project: number, created_unix_ms: number, default_branch: string, result: WorkerResult | null, denials: Array<string>, waiting: Waiting | null, checks: Array<CheckResult>, report: string | null, talk: Array<Talk>, timeline: TaskTimeline, usage: Usage, overlaps: Array<Overlap>, progress: Progress | null, agent: Agent, stage: Word, 
+/**
+ * Where the task's thread opens by the task's own state, for a thread whose root row is not
+ * among the rows read (`thread::Opens`).
+ */
+opens: Opens, word: string, conflict: boolean, land_blocked_by?: Array<string> | null, deploy: Deploy | null, flow: Flow, status: StatusView, hold: string | null, landed_commit: string | null, approvals: Array<ApprovalRow>, actions: Array<string>, id: number, state: TaskState, title: string | null, branch: string, revision: number, parent: number | null, updated_unix_ms: number, };
 export type TaskRow = { id: number, title: string, state: TaskState, stage: Word, word: string, tone: string | null, revision: number, updated_unix_ms: number, waiting: Waiting | null, status: Status, flow: Flow, agent: Agent | null, };
 export type TaskState = "working" | "waiting" | "checking" | "ready" | "failed" | "landed" | "closed";
 export type TaskTimeline = { entries: Array<Row>, skipped: number, };

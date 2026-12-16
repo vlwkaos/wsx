@@ -489,12 +489,13 @@ pub enum Opens {
 }
 
 impl Opens {
-    /// A thread that asks opens at its ask; a task that is live or closed at its top; any other
-    /// at its end.
-    pub fn of(row: &ChatRow) -> Self {
-        match (row.thread_state, row.word) {
-            (Some(ThreadState::YourTurn), _) => Self::Ask,
-            (_, Some(Word::Live | Word::Closed)) => Self::Top,
+    /// A thread that asks opens at its ask; a landed or closed task at its top; any other at its
+    /// end. A task's detail (`TaskDetail::opens`) names the same rule for a task whose root is not
+    /// among the rows read.
+    pub fn pick(asks: bool, ended: bool) -> Self {
+        match (asks, ended) {
+            (true, _) => Self::Ask,
+            (_, true) => Self::Top,
             _ => Self::End,
         }
     }
@@ -540,7 +541,9 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
         let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
         row.last = last.remove(&row.key);
-        row.opens = Some(Opens::of(row));
+        // ^ `task_roots` marked an ended task's root `Top`.
+        let asks = row.thread_state == Some(ThreadState::YourTurn);
+        row.opens = Some(Opens::pick(asks, row.opens == Some(Opens::Top)));
         row.life = Some(if is_open(row) || row.unread {
             ThreadLife::Active
         } else if now.saturating_sub(at) < past {
@@ -867,6 +870,7 @@ fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
         root.task = Some(task.id);
         root.thread = None;
         root.word = Some(task.word);
+        root.opens = Some(Opens::pick(false, task.ended.is_some()));
         if root.thread_state != Some(ThreadState::YourTurn) {
             root.thread_state = Some(match task.word {
                 Word::YourTurn | Word::Stopped => ThreadState::YourTurn,

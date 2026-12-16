@@ -141,3 +141,25 @@ for (const [opens, expected, words] of [["top", 0, "the top, where the task's he
     assert.equal(log.scrollTop, expected);
   });
 }
+
+// ^ A task older than the rows read has no root row here: the task's own detail, read for its head,
+// says where the thread opens (`TaskDetail::opens`), and the log goes there once it does.
+for (const [opens, expected] of [["top", 0], ["end", 21 * ROW - BOX]]) {
+  test(`a task thread with no root row opens at ${opens} once the task's detail says so`, () => {
+    place.hash = "#/c/wsx/thread/task-4";
+    const { dialog, log } = dialogLog(KEYS);
+    dialog.shown = true;
+    const older = rows.slice(1).map((row) => ({ ...row, opens: undefined }));
+    const page = mount(() => ThreadPage({ project: 1, item: "task-4", rows: older, draw: () => null, onClose() {}, onReply() {} }));
+    const first = walk(page.render());
+    const ref = first.find((node) => String(node.props?.class).includes("thread-log")).ref;
+    if (typeof ref === "function") ref(log);
+    else ref.current = log;
+    page.flush();
+    assert.equal(log.scrollTop, 21 * ROW - BOX, "the log opens at its end until the task is read");
+    first.find((node) => node.props?.onOpens).props.onOpens(opens);
+    page.render();
+    page.flush();
+    assert.equal(log.scrollTop, expected);
+  });
+}

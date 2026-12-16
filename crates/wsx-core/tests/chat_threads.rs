@@ -879,36 +879,38 @@ fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unansw
 }
 
 /// A thread opens where the owner reads next, one value on its root that both clients follow: at
-/// its ask, at the top for a task that is live or closed, else at its end.
+/// its ask, at the top for a task that landed or closed (deployed or not), else at its end.
 #[test]
 fn a_thread_opens_at_its_ask_its_top_or_its_end() {
-    use wsx_core::task::thread::Opens;
-    let root = |key: &str, state: ThreadState, word: Option<Word>| {
-        let mut row = ChatRow::line(key.into(), 100, "root".into());
-        row.thread_state = Some(state);
-        row.word = word;
-        row
+    use wsx_core::task::thread::{arrange, Opens};
+    let task = |id, word, ended| TaskThread {
+        id,
+        word,
+        ended,
+        ..Default::default()
     };
-    let mut rows = vec![
-        root("task-1", ThreadState::Done, Some(Word::Live)),
-        root("task-2", ThreadState::Done, Some(Word::Closed)),
-        root("task-3", ThreadState::YourTurn, Some(Word::Stopped)),
-        root("task-4", ThreadState::LeadWorking, Some(Word::InProgress)),
-        root("reply-5", ThreadState::Done, None),
-        root("task-6", ThreadState::YourTurn, Some(Word::Live)),
+    let tasks = [
+        task(1, Word::Live, Some("Landed")),
+        task(2, Word::Closed, Some("Closed")),
+        task(3, Word::Stopped, None),
+        task(4, Word::InProgress, None),
+        task(5, Word::InProgress, Some("Landed")),
     ];
-    set_life(&mut rows, 200, 3);
-    let opens: Vec<_> = rows.iter().map(|row| row.opens).collect();
+    let mut rows: Vec<ChatRow> = (1..=5)
+        .map(|id| ChatRow::line(format!("task-{id}"), 100, format!("#{id}")))
+        .chain([ChatRow::line("reply-9".into(), 100, "a reply".into())])
+        .collect();
+    rows[5].thread_state = Some(ThreadState::Done);
+    arrange(&mut rows, &[], &[], &tasks, 200, 3);
+    let opens = |key: &str| rows.iter().find(|row| row.key == key).unwrap().opens;
+    assert_eq!(opens("task-1"), Some(Opens::Top));
+    assert_eq!(opens("task-2"), Some(Opens::Top));
+    assert_eq!(opens("task-3"), Some(Opens::Ask), "a stopped task asks");
+    assert_eq!(opens("task-4"), Some(Opens::End));
     assert_eq!(
-        opens,
-        [
-            Opens::Top,
-            Opens::Top,
-            Opens::Ask,
-            Opens::End,
-            Opens::End,
-            Opens::Ask
-        ]
-        .map(Some)
+        opens("task-5"),
+        Some(Opens::Top),
+        "landed, not deployed yet"
     );
+    assert_eq!(opens("reply-9"), Some(Opens::End));
 }
