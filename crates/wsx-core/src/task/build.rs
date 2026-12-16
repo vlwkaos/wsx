@@ -209,7 +209,9 @@ pub fn disk_need(record: &super::TaskRecord, min_gb: u64) -> DiskNeed {
         .ok();
     let expected_mb = match built.get(built.len() / 2) {
         Some(mb) => {
-            if let Some(file) = &remembered {
+            if let Some(file) = remembered.as_ref().filter(|file| {
+                fs::read_to_string(file).ok().as_deref() != Some(mb.to_string().as_str())
+            }) {
                 let _ = fs::write(file, mb.to_string());
             }
             *mb
