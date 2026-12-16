@@ -93,9 +93,69 @@ fn a_new_copy_clones_the_seed_and_the_reclaimer_clones_it_again() {
         "nothing of its own to give back"
     );
 
+    // ^ A land makes another seed: a copy cloned from the old one now holds the only copy of
+    // what it built, even when it built nothing since the clone.
+    write(&second.join("target/debug/deps/own2"), "its own again");
+    assert!(build::reset_target(&main, &second));
+    copy::seed(&main, &first).unwrap();
+    assert!(
+        build::reset_target(&main, &second),
+        "a copy cloned from an older seed has its own output"
+    );
+    assert!(
+        !build::reset_target(&main, &second),
+        "cloned from the new seed, nothing of its own"
+    );
+
     // ^ A seed no land refreshed goes after the idle time, and never when that is zero.
     assert!(!build::drop_seed(&main, Duration::ZERO));
     assert!(seed.exists());
     assert!(build::drop_seed(&main, Duration::from_nanos(1)));
     assert!(!seed.exists());
+}
+
+#[test]
+fn a_folder_that_is_not_the_seed_is_never_read_replaced_or_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let main = root.join("app");
+    fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    write(&main.join(".gitignore"), "target/\n");
+    write(&main.join("a.txt"), "a\n");
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-q", "-m", "start"]);
+    write(&main.join("target/debug/deps/lib.rlib"), "main's build");
+
+    // ^ The user's own project `app-seed` next to `app`, old, with a `target/` of its own.
+    let theirs = root.join("app-seed");
+    write(&theirs.join("target/debug/deps/lib.rlib"), "theirs");
+    write(&theirs.join("seeds.sql"), "insert");
+    let half = root.join("app-seed-new-1");
+    write(&half.join("data"), "theirs too");
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for folder in [&theirs, &half] {
+        fs::File::open(folder)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+
+    assert!(!build::drop_seed(&main, Duration::from_nanos(1)));
+    assert_eq!(read(&theirs.join("seeds.sql")), "insert");
+    assert_eq!(read(&half.join("data")), "theirs too");
+
+    // ^ A new copy takes main's build output, not theirs.
+    let first = root.join("first");
+    copy::create_detached(&main, "HEAD", &first).unwrap();
+    assert_eq!(
+        read(&first.join("target/debug/deps/lib.rlib")),
+        "main's build"
+    );
+    assert!(!first.join("seeds.sql").exists());
+
+    // ^ A land does not replace it: there is no seed.
+    assert!(copy::seed(&main, &first).is_err());
+    assert_eq!(read(&theirs.join("seeds.sql")), "insert");
+    assert_eq!(read(&theirs.join("target/debug/deps/lib.rlib")), "theirs");
 }

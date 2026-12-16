@@ -61,24 +61,38 @@ pub fn seed_path(main: &Path) -> Option<PathBuf> {
     super::copy::working_copy_path_named(main, "seed").ok()
 }
 
-/// The marker a copy gets when its build folder was cloned from the seed: a build folder not
-/// built in since holds none of its own blocks, so there is nothing to give back.
+/// The file `seed()` writes first into the seed (and into the folder it builds the seed in):
+/// the seed's identity. Only a folder that holds it is the seed; a project of the user's own
+/// named `<repo>-seed` has none and is never read, replaced or removed.
+pub(super) const SEED_MARK: &str = ".wsx-seed";
+
+/// The seed's identity, when `<repo>-seed` is one wsx made and holds build output.
+pub(super) fn seed_id(main: &Path) -> Option<String> {
+    let seed = seed_path(main)?;
+    seed.join("target").is_dir().then_some(())?;
+    fs::read_to_string(seed.join(SEED_MARK)).ok()
+}
+
+/// The marker a copy gets when its build folder was cloned from the seed: the seed's identity.
+/// A build folder not built in since holds none of its own blocks, so there is nothing to give
+/// back; once a land makes another seed, the copy is the only holder of what it built.
 const SEEDED: &str = ".seeded";
 
-pub(super) fn mark_seeded(copy: &Path) {
+pub(super) fn mark_seeded(copy: &Path, seed_id: &str) {
     let target = copy.join("target");
     if target.is_dir() {
-        let _ = fs::write(target.join(SEEDED), b"");
+        let _ = fs::write(target.join(SEEDED), seed_id);
     }
 }
 
-fn built_since_seeded(target: &Path) -> bool {
-    let Some(seeded) = fs::metadata(target.join(SEEDED))
-        .ok()
-        .and_then(|m| m.modified().ok())
-    else {
+fn built_since_seeded(main: &Path, target: &Path) -> bool {
+    let marker = target.join(SEEDED);
+    let Some(seeded) = fs::metadata(&marker).ok().and_then(|m| m.modified().ok()) else {
         return true;
     };
+    if fs::read_to_string(&marker).ok() != seed_id(main) {
+        return true;
+    }
     fs::read_dir(target)
         .into_iter()
         .flatten()
@@ -96,17 +110,17 @@ fn built_since_seeded(target: &Path) -> bool {
 /// Give a copy's own build output back: its build folder goes and, when the project has a
 /// seed, is cloned from it again, so the next build stays warm. False when it could not go.
 pub fn reset_target(main: &Path, copy: &Path) -> bool {
-    if !built_since_seeded(&copy.join("target")) {
+    if !built_since_seeded(main, &copy.join("target")) {
         return false;
     }
     if fs::remove_dir_all(copy.join("target")).is_err() {
         return false;
     }
-    if let Some(seed) = seed_path(main).filter(|seed| seed.join("target").is_dir()) {
+    if let (Some(seed), Some(id)) = (seed_path(main), seed_id(main)) {
         let cloned = target_groups(&seed.join("target"), &copy.join("target"))
             .and_then(|groups| super::copy::clone_all(&groups, true));
         match cloned {
-            Ok(()) => mark_seeded(copy),
+            Ok(()) => mark_seeded(copy, &id),
             Err(_) => {
                 let _ = fs::remove_dir_all(copy.join("target"));
             }
@@ -122,11 +136,12 @@ pub fn drop_seed(main: &Path, drop_after: Duration) -> bool {
         return false;
     };
     let old = |path: &Path, age: Duration| {
-        fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|at| SystemTime::now().duration_since(at).ok())
-            .is_some_and(|since| since >= age)
+        path.join(SEED_MARK).is_file()
+            && fs::metadata(path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| SystemTime::now().duration_since(at).ok())
+                .is_some_and(|since| since >= age)
     };
     if let (Some(parent), Some(name)) = (seed.parent(), seed.file_name()) {
         let half = format!("{}-new-", name.to_string_lossy());

@@ -61,7 +61,9 @@ pub struct Boundary {
     /// HEAD. The main repository's git folder stays open but for `deny_write*` below, which
     /// is where a worker's own copy keeps its objects, branch and `worktrees/<copy>` folder.
     checkout: Option<PathBuf>,
-    /// Other tasks' copies `<parent>/<repo>-t<n>`, also those created after the launch.
+    /// Other tasks' copies `<parent>/<repo>-t<n>`, also those created after the launch, and the
+    /// seed of new copies `<parent>/<repo>-seed` with its half-made `-seed-new-*`: a worker's
+    /// write there would reach every later copy. The strings are the parent and the repo name.
     deny_copies: Option<(PathBuf, String)>,
     /// `tasks.boundary.writable` of the owner config: the folders under `/Volumes` that open
     /// again after its denial. The other denials still win over them.
@@ -190,9 +192,7 @@ impl Boundary {
         // ^ The main repository's hooks run, and its config applies, in the owner's own git.
         deny_write.extend([real(&common.join("hooks")), real(&common.join("config"))]);
         let deny_copies = match (main.parent(), main.file_name()) {
-            (Some(parent), Some(name)) => {
-                Some((real(parent), format!("{}-t", name.to_string_lossy())))
-            }
+            (Some(parent), Some(name)) => Some((real(parent), name.to_string_lossy().into_owned())),
             _ => None,
         };
         // ^ Another volume (an external disk, a network share) is the owner's, not the
@@ -495,9 +495,16 @@ impl Boundary {
                 regex(&format!("^{}(\\.lock)?$", escape(path))),
             );
         }
-        if let Some((parent, prefix)) = &self.deny_copies {
-            let copies = format!("^{}/{}[0-9]+(/|$)", escape(parent), regex_escape(prefix));
-            rule("deny file-write*", regex(&copies));
+        if let Some((parent, name)) = &self.deny_copies {
+            let (parent, name) = (escape(parent), regex_escape(name));
+            rule(
+                "deny file-write*",
+                regex(&format!("^{parent}/{name}-t[0-9]+(/|$)")),
+            );
+            rule(
+                "deny file-write*",
+                regex(&format!("^{parent}/{name}-seed(-new-[^/]*)?(/|$)")),
+            );
         }
         for path in &self.own {
             rule("allow file-write*", subpath(path));
@@ -698,5 +705,25 @@ mod pasteboard_tests {
             !pbpaste.status.success(),
             "pbpaste read the pasteboard: {pbpaste:?}"
         );
+    }
+
+    /// A worker must not write the seed: every new copy and every reclaimer re-clone takes its
+    /// build output. ref: docs/design/parallel-copies.md
+    #[test]
+    fn a_worker_cannot_write_the_seed_or_a_half_made_one() {
+        let main = real(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let scratch = main.join("target/seed-deny");
+        let policy = wsx_core::task::policy::Policy::of(Trust::Trusted, Role::Worker, None);
+        let profile = Boundary::manager(&main, &scratch, policy)
+            .expect("a boundary")
+            .profile();
+        let parent = escape(main.parent().unwrap());
+        let name = regex_escape(&main.file_name().unwrap().to_string_lossy());
+        for pattern in [
+            format!("^{parent}/{name}-seed(-new-[^/]*)?(/|$)"),
+            format!("^{parent}/{name}-t[0-9]+(/|$)"),
+        ] {
+            assert!(profile.contains(&pattern), "{pattern} in {profile}");
+        }
     }
 }

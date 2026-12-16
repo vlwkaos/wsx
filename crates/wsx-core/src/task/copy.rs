@@ -11,6 +11,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::SystemTime;
 
 /// The scratch folder of a checkout (the owner's convention for temp and generated files).
 pub const SCRATCH_DIR: &str = ".work";
@@ -205,7 +206,7 @@ fn make(main: &Path, revision: &str, path: &Path, branch: Option<&str>) -> Resul
 fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()> {
     // ^ Best effort: a copy never fails for it; the land refuses a committed copy of a look picture anyway.
     let _ = exclude_scratch(main);
-    let seed = super::build::seed_path(main).filter(|seed| seed.join("target").is_dir());
+    let seed = super::build::seed_path(main).zip(super::build::seed_id(main));
     let groups_of = |source: &Path| -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
         let mut groups = if source == main {
             super::build::clone_groups(main, path, |_| true)?
@@ -214,7 +215,7 @@ fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()
             // from main (a `.env`, an installed `node_modules`).
             let ignored = ignored_entries(main);
             let mut groups = super::build::clone_groups(source, path, |name| {
-                !ignored.iter().any(|i| i == name)
+                name != super::build::SEED_MARK && !ignored.iter().any(|i| i == name)
             })?;
             let mut from_main: Vec<PathBuf> = ignored.iter().map(|name| main.join(name)).collect();
             from_main.push(main.join(SCRATCH_DIR));
@@ -234,14 +235,14 @@ fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()
         Ok(groups)
     };
     // ^ The seed first, then main, each by clone; a volume that cannot clone copies main plainly.
-    let from_seed = seed.as_deref().map(|seed| (seed, true));
+    let from_seed = seed.as_ref().map(|(seed, _)| (seed.as_path(), true));
     let attempts = from_seed.into_iter().chain([(main, true), (main, false)]);
     let mut filled = Err(anyhow::anyhow!("nothing to copy"));
     for (source, copy_on_write) in attempts {
         filled = groups_of(source).and_then(|groups| clone_all(&groups, copy_on_write));
         if filled.is_ok() {
-            if source != main {
-                super::build::mark_seeded(path);
+            if let Some((_, id)) = seed.as_ref().filter(|_| source != main) {
+                super::build::mark_seeded(path, id);
             }
             break;
         }
@@ -301,10 +302,28 @@ fn ignored_entries(main: &Path) -> Vec<String> {
 /// build output its checks made with the tasks' settings, without `.work`. A host that cannot
 /// clone copy-on-write makes none. The old seed goes after the new one is whole.
 pub fn seed(main: &Path, landed: &Path) -> Result<()> {
+    use super::build::SEED_MARK;
     let seed = super::build::seed_path(main).context("no place for the seed")?;
     let next = working_copy_path_named(main, &format!("seed-new-{}", std::process::id()))?;
+    // ^ A folder of these names without the mark is not wsx's: it stays and there is no seed.
+    for folder in [&seed, &next] {
+        if folder.symlink_metadata().is_ok() && !folder.join(SEED_MARK).is_file() {
+            bail!("{} is not a seed, it stays", folder.display());
+        }
+    }
     let _ = crate::fs_util::remove_tree(&next);
-    let built = super::build::clone_groups(landed, &next, |name| name != SCRATCH_DIR)
+    // ^ The identity goes in first, so a half-made seed is still known as one.
+    let id = format!(
+        "{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |at| at.as_nanos())
+    );
+    let built = fs::create_dir_all(&next)
+        .and_then(|()| fs::write(next.join(SEED_MARK), &id))
+        .map_err(anyhow::Error::from)
+        .and_then(|()| super::build::clone_groups(landed, &next, |name| name != SCRATCH_DIR))
         .and_then(|groups| clone_all(&groups, true));
     if let Err(error) = built {
         let _ = crate::fs_util::remove_tree(&next);
