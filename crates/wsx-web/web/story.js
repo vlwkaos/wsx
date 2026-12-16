@@ -143,7 +143,7 @@ function Flow({ project, detail }) {
     ${(waits.length > 0 || lands) && html`
       <dl class="facts task-flow" aria-label="Where it goes">
         ${waits.length > 0 && html`<dt>Waits on</dt><dd>${list(waits)}</dd>`}
-        ${lands && html`<dt>Lands into</dt><dd>${flow.parent != null ? chip(flow.parent) : flow.into}</dd>`}
+        ${lands && html`<dt>Lands into</dt><dd>${chip(flow.parent)}</dd>`}
       </dl>`}
     <${Chain} project=${project} detail=${detail} />`;
 }
