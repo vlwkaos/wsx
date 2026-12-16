@@ -317,7 +317,7 @@ fn show_hits(answer: backend::Answer, json: bool) -> MemResult<()> {
 }
 
 /// The registered projects as `(task ID, name, path)`.
-fn projects() -> MemResult<Vec<(String, String, PathBuf)>> {
+pub(super) fn projects() -> MemResult<Vec<(String, String, PathBuf)>> {
     let config =
         load_config().map_err(|e| Error::Store(format!("cannot read the config: {e:#}")))?;
     Ok(config
@@ -368,13 +368,7 @@ fn scoped(scopes: &[String]) -> MemResult<Vec<Store>> {
         projects()?
     };
     if scopes.is_empty() {
-        let (id, name, path) = projects
-            .iter()
-            .filter(|(.., path)| cwd.starts_with(path) || real_path_inside(&cwd, path))
-            .max_by_key(|(.., path)| path.as_os_str().len())
-            .ok_or_else(|| {
-                Error::Usage("the current folder is in no project: give --scope".into())
-            })?;
+        let (id, name, path) = project_of_folder(&projects, &cwd)?;
         return Ok(vec![Store::project(id, name, path)?]);
     }
     scopes
@@ -387,6 +381,18 @@ fn scoped(scopes: &[String]) -> MemResult<Vec<Store>> {
             }
         })
         .collect()
+}
+
+/// The project whose folder holds `cwd`: the deepest one.
+pub(super) fn project_of_folder<'a>(
+    projects: &'a [(String, String, PathBuf)],
+    cwd: &Path,
+) -> MemResult<&'a (String, String, PathBuf)> {
+    projects
+        .iter()
+        .filter(|(.., path)| cwd.starts_with(path) || real_path_inside(cwd, path))
+        .max_by_key(|(.., path)| path.as_os_str().len())
+        .ok_or_else(|| Error::Usage("the current folder is in no project: give --scope".into()))
 }
 
 /// A project reached through a link: compare the real paths.

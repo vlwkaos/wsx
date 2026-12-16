@@ -23,6 +23,7 @@ mod memory;
 mod routine;
 mod secret;
 mod session;
+mod skill;
 mod workspace_cmds;
 
 pub(crate) use agent::*;
@@ -34,6 +35,7 @@ use local_model::cmd_local_model;
 use memory::cmd_memory;
 pub(crate) use routine::*;
 use session::*;
+use skill::cmd_skill;
 pub(crate) use workspace_cmds::*;
 
 pub fn run(cmd: Command) -> Result<()> {
@@ -280,6 +282,11 @@ pub fn run(cmd: Command) -> Result<()> {
             scope,
             json,
         } => cmd_memory(subcommand, scope, json),
+        Command::Skill {
+            subcommand,
+            scope,
+            json,
+        } => cmd_skill(subcommand, scope, json),
         Command::Chat {
             common,
             subcommand: Some(subcommand),

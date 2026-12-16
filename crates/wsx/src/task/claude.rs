@@ -116,7 +116,7 @@ pub(super) fn skills_note(link: Option<&Path>) -> String {
 }
 
 /// The names of the skills in the folder `skills`, sorted: the folders that hold a `SKILL.md`.
-fn skill_names(skills: &Path) -> Vec<String> {
+pub(super) fn skill_names(skills: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(skills)
         .into_iter()
         .flatten()

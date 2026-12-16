@@ -46,6 +46,15 @@ stateDiagram-v2
 
 Only active and stale skills are in `current/`. A stale one stays served, so a read can bring it back; routing does not pick it.
 
+## Commands
+
+`wsx skill <command> [--scope <project id>] [--json]`; the project of the current folder when no scope is given. Exit codes are memory's: 1 not found, 2 refused (the cause is named), 3 store.
+
+| Command | Who |
+|---|---|
+| `list [--state]`, `get <name> [--version]`, `history <name>`, `check <body-file>` (the check, nothing written) | every agent, also an untrusted one, and the owner |
+| `propose`, `revise`, `activate --by`, `retire`, `restore`, `sweep` | the lead, a named chat and the owner, in the agent's own project only. The `skill` capability (`wsx_core::task::policy`): a worker, a reviewer and an untrusted agent have none. Commands run through the host's broker like `wsx memory` |
+
 ## Uses
 
 Counted, not guessed, from what the host sees: a `pick` when routing chose the skill for a step, a `read` when the adapter reported that an agent read its `SKILL.md`, a `failed` when a task that read it failed or needed a revision. Only a skill that is served is counted; the owner's skills are ignored. A skill is stale when `max(since, last pick, last read)` is older than `skills.stale_days`.

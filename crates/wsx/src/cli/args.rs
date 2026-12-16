@@ -106,6 +106,16 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The project's own skills: procedures the lead wrote down after a workflow repeated (docs/skills.md)
+    Skill {
+        #[command(subcommand)]
+        subcommand: SkillCmd,
+        /// A project's task ID; the project of the current folder if none
+        #[arg(long, global = true)]
+        scope: Option<String>,
+        #[arg(long, global = true)]
+        json: bool,
+    },
     /// Stored knowledge: records of rules, facts and episodes (docs/memory.md)
     Memory {
         #[command(subcommand)]
@@ -1128,6 +1138,112 @@ impl MemoryCmd {
             | Self::Capture { .. }
             | Self::Supersede { .. }
             | Self::Reindex => &[Remember],
+        }
+    }
+}
+
+/// ref: docs/skills.md "Lifecycle"
+#[derive(Subcommand)]
+pub enum SkillCmd {
+    /// The project's skills with their state and uses
+    List {
+        /// draft, active, stale or retired
+        #[arg(long)]
+        state: Option<wsx_core::skill::State>,
+    },
+    /// One skill's record and its text (the current version, or `--version`)
+    Get {
+        name: String,
+        #[arg(long)]
+        version: Option<u32>,
+    },
+    /// Every recorded state of a skill, oldest first
+    History { name: String },
+    /// Run the content check on a body without writing anything
+    Check {
+        /// A file, or `-` for standard input
+        body_file: String,
+    },
+    /// Write a draft; it needs the repeats it comes from and passes the content check
+    Propose {
+        name: String,
+        #[arg(long)]
+        description: String,
+        /// The procedure, a file or `-` for standard input
+        #[arg(long)]
+        body_file: String,
+        /// A `wsx memory search` query the procedure needs; repeat for more
+        #[arg(long = "memory")]
+        memory: Vec<String>,
+        /// `task:<n>` or `msg:<id>` of a repeat; repeat for more
+        #[arg(long = "source", required = true)]
+        sources: Vec<String>,
+        #[arg(long)]
+        reason: String,
+    },
+    /// A new version: a step that used the skill failed, or the owner corrected it
+    Revise {
+        name: String,
+        #[arg(long)]
+        body_file: String,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long = "memory")]
+        memory: Option<Vec<String>>,
+        #[arg(long = "source", required = true)]
+        sources: Vec<String>,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Put a draft in the index: `--by owner:<message id>` or `--by rule:<slug>`
+    Activate {
+        name: String,
+        #[arg(long)]
+        by: String,
+    },
+    /// Take a skill out of the index; its history stays
+    Retire {
+        name: String,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        replaced_by: Option<String>,
+    },
+    /// Bring a retired skill back
+    Restore {
+        name: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Mark idle skills stale, retire the stale, and rebuild the index
+    Sweep,
+}
+
+impl SkillCmd {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::List { .. } => "list",
+            Self::Get { .. } => "get",
+            Self::History { .. } => "history",
+            Self::Check { .. } => "check",
+            Self::Propose { .. } => "propose",
+            Self::Revise { .. } => "revise",
+            Self::Activate { .. } => "activate",
+            Self::Retire { .. } => "retire",
+            Self::Restore { .. } => "restore",
+            Self::Sweep => "sweep",
+        }
+    }
+
+    /// What this command needs: reads are `recall`, every write is `skill` (the lead's and a
+    /// chat's; a worker has none).
+    pub fn needs(&self) -> &'static [wsx_core::task::policy::Capability] {
+        use wsx_core::task::policy::Capability::{Recall, Skill};
+        match self {
+            Self::List { .. } | Self::Get { .. } | Self::History { .. } | Self::Check { .. } => {
+                &[Recall]
+            }
+            _ => &[Skill],
         }
     }
 }

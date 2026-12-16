@@ -76,10 +76,13 @@ pub enum Capability {
     /// `run`: ask the owner to run one command outside the boundary (docs/tasks.md
     /// "Approved runs").
     Ask,
+    /// `wsx skill propose|revise|activate|retire|restore|sweep` in the agent's own project: a
+    /// worker never writes a skill. Reading skills is `recall`. ref: docs/skills.md
+    Skill,
 }
 
 /// Every capability, in bit order.
-pub const ALL: [Capability; 19] = [
+pub const ALL: [Capability; 20] = [
     Capability::Read,
     Capability::Notify,
     Capability::Answer,
@@ -99,6 +102,7 @@ pub const ALL: [Capability; 19] = [
     Capability::Remember,
     Capability::Decide,
     Capability::Ask,
+    Capability::Skill,
 ];
 
 /// What a private chat's agent keeps: it reads, answers the owner, writes its notes and asks the
@@ -114,8 +118,10 @@ const PRIVATE_KEEPS: [Capability; 6] = [
     Capability::Ask,
 ];
 
-/// What the strict profile takes from an untrusted agent: it reads memory and writes none.
-const MEMORY_WRITES: [Capability; 2] = [Capability::Remember, Capability::Decide];
+/// What the strict profile takes from an untrusted agent: it reads memory and skills and writes
+/// none.
+const MEMORY_WRITES: [Capability; 3] =
+    [Capability::Remember, Capability::Decide, Capability::Skill];
 
 impl Capability {
     fn bit(self) -> u32 {

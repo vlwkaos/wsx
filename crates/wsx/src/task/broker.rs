@@ -185,11 +185,15 @@ fn forward(socket: &Path, argv: Vec<String>) -> Result<i32> {
     // (`serve_chat`); a worker sends only these. Never the TUI: a command names its group.
     let chat = acting_as_chat();
     match argv.first().map(String::as_str) {
-        Some("chat" | "task" | "project" | "memory") if bare_chat(&argv) => bail!(NO_SCREEN),
-        Some("chat" | "task" | "project" | "memory" | "secret") => {}
+        Some("chat" | "task" | "project" | "memory" | "skill") if bare_chat(&argv) => {
+            bail!(NO_SCREEN)
+        }
+        Some("chat" | "task" | "project" | "memory" | "skill" | "secret") => {}
         Some("-h" | "--help" | "-V" | "--version") if chat => {}
         Some(group) if chat && !group.starts_with('-') => {}
-        _ => bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here"),
+        _ => bail!(
+            "only `wsx chat`, `wsx task`, `wsx project`, `wsx memory` and `wsx skill` commands run here"
+        ),
     }
     // ^ Only `-` reads standard input (docs/tasks.md); an agent's stdin may never close.
     let stdin = if argv.iter().any(|arg| arg == "-") {
@@ -281,7 +285,7 @@ pub fn serve_chat(
         };
         use crate::cli::Command;
         match parsed {
-            Some(Some(Command::Memory { .. })) => {
+            Some(Some(Command::Memory { .. } | Command::Skill { .. })) => {
                 return run_memory(&exe, request, &fallback_cwd, (&project_id, &actor), policy)
             }
             Some(Some(Command::Secret { .. })) => {
@@ -390,21 +394,32 @@ fn memory_pin(argv: &[String], own_id: &str, policy: Policy) -> Result<bool> {
     ) else {
         return Ok(false);
     };
-    let Some(crate::cli::Command::Memory {
-        subcommand, scope, ..
-    }) = args.command
-    else {
-        bail!("only `wsx chat`, `wsx task`, `wsx project` and `wsx memory` commands run here");
+    // ^ `wsx skill` is judged as `wsx memory` is: its writes are one capability and stay in the
+    // agent's own project (docs/skills.md).
+    let (needs, what, scope) = match args.command {
+        Some(crate::cli::Command::Memory {
+            subcommand, scope, ..
+        }) => (
+            subcommand.needs(),
+            format!("memory {}", subcommand.name()),
+            scope,
+        ),
+        Some(crate::cli::Command::Skill {
+            subcommand, scope, ..
+        }) => (
+            subcommand.needs(),
+            format!("skill {}", subcommand.name()),
+            scope.into_iter().collect(),
+        ),
+        _ => bail!(
+            "only `wsx chat`, `wsx task`, `wsx project`, `wsx memory` and `wsx skill` commands run here"
+        ),
     };
-    let needs = subcommand.needs();
     if !policy.allows_any(needs) {
-        bail!(
-            "{}",
-            policy.refusal(&format!("memory {}", subcommand.name()), needs)
-        );
+        bail!("{}", policy.refusal(&what, needs));
     }
     if needs != [Capability::Recall] && scope.iter().any(|s| s != own_id) {
-        bail!("an agent writes memory only in its own project's scope ({own_id})");
+        bail!("an agent writes memory and skills only in its own project's scope ({own_id})");
     }
     Ok(scope.is_empty())
 }
@@ -677,5 +692,53 @@ mod tests {
                 .map(|error| error.to_string()),
             Some(NO_SCREEN.into())
         );
+    }
+
+    /// `wsx skill` goes the way of `wsx memory`: every role reads, the lead and a chat write in
+    /// their own project, a worker and an untrusted agent never write one.
+    /// ref: docs/skills.md "Lifecycle"
+    #[test]
+    fn a_skill_is_written_by_a_lead_and_never_by_a_worker() {
+        use wsx_core::task::policy::{Role, Trust};
+        let of = |trust, role| Policy::of(trust, role, None);
+        let write = argv(&[
+            "skill",
+            "propose",
+            "release",
+            "--description",
+            "d",
+            "--body-file",
+            "-",
+            "--source",
+            "task:1",
+            "--reason",
+            "r",
+        ]);
+        let read = argv(&["skill", "list"]);
+        let lead = of(Trust::Trusted, Role::Lead);
+        assert!(memory_pin(&write, "demo-1", lead).unwrap());
+        assert!(memory_pin(&read, "demo-1", lead).unwrap());
+        let named = argv(&[
+            "skill", "retire", "release", "--reason", "r", "--scope", "demo-1",
+        ]);
+        assert!(!memory_pin(&named, "demo-1", lead).unwrap());
+        let elsewhere = argv(&[
+            "skill", "retire", "release", "--reason", "r", "--scope", "other",
+        ]);
+        assert!(memory_pin(&elsewhere, "demo-1", lead).is_err());
+        for refused in [
+            of(Trust::Trusted, Role::Worker),
+            of(Trust::Trusted, Role::Reviewer),
+            of(Trust::Untrusted, Role::Lead),
+        ] {
+            let error = memory_pin(&write, "demo-1", refused)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("skill propose"), "{error}");
+            assert!(
+                memory_pin(&read, "demo-1", refused).is_ok(),
+                "every role reads skills"
+            );
+        }
     }
 }

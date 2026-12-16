@@ -56,7 +56,7 @@ pub struct Revision {
     pub reason: String,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Swept {
     pub stale: Vec<String>,
     pub retired: Vec<String>,

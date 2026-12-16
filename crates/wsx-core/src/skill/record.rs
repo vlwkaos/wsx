@@ -13,6 +13,17 @@ pub enum State {
     Retired,
 }
 
+impl std::str::FromStr for State {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        [Self::Draft, Self::Active, Self::Stale, Self::Retired]
+            .into_iter()
+            .find(|state| state.as_str() == text)
+            .ok_or_else(|| format!("{text:?}: draft, active, stale or retired"))
+    }
+}
+
 impl State {
     pub fn as_str(self) -> &'static str {
         match self {

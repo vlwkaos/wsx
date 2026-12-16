@@ -54,6 +54,13 @@ use wsx_core::{ops, runtime};
 
 /// Ends the evidence name of a check-run pass the host recorded in a done result; the
 /// lead's ready event repeats it. ref: docs/tasks.md "Check-run"
+/// The names of the owner's own skills: a project skill never takes one.
+pub(crate) fn owner_skill_names() -> Vec<String> {
+    claude::owner_skills(None)
+        .map(|skills| claude::skill_names(&skills))
+        .unwrap_or_default()
+}
+
 const RECORDED_BY_HOST: &str = "(recorded by the host)";
 const HOST_START_WAIT: Duration = Duration::from_secs(10);
 pub fn run(command: Invocation, common: Common) -> Result<()> {

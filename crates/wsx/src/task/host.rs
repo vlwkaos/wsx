@@ -432,8 +432,12 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
     let (task_id, project_name) = (host.record.id, host.record.project.clone());
     std::thread::spawn(move || {
         broker::serve(brokered, move |request| {
-            // ^ A `wsx memory` command runs for the worker in its project's scope.
-            if request.argv.first().is_some_and(|first| first == "memory") {
+            // ^ A `wsx memory` or `wsx skill` command runs for the worker in its project's scope.
+            if request
+                .argv
+                .first()
+                .is_some_and(|first| first == "memory" || first == "skill")
+            {
                 return match std::env::current_exe() {
                     Ok(exe) => {
                         broker::run_memory(&exe, request, &copy, (&project_id, ""), policy.get())
