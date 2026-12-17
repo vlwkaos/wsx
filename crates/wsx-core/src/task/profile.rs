@@ -133,8 +133,8 @@ pub fn task_env(
 }
 
 /// The build output folders of the profiles that apply to `repo`, as paths from its root. A name
-/// that is absolute, holds `..` or is the root itself is left out: the host removes what this
-/// names, and a project's config writes it.
+/// that is absolute, holds `..`, is the root itself or lies below a link is left out: the host
+/// removes what this names.
 pub fn outputs(repo: &Path, profiles: &BTreeMap<String, Profile>) -> Vec<PathBuf> {
     let found: BTreeSet<PathBuf> = detect(repo, profiles)
         .into_iter()
@@ -145,6 +145,13 @@ pub fn outputs(repo: &Path, profiles: &BTreeMap<String, Profile>) -> Vec<PathBuf
                 && path
                     .components()
                     .all(|part| matches!(part, std::path::Component::Normal(_)))
+                // ^ The worker controls the copy: a folder above the output that is a link would
+                // lead the removal out of it.
+                && path.ancestors().skip(1).all(|above| {
+                    above.as_os_str().is_empty()
+                        || !std::fs::symlink_metadata(repo.join(above))
+                            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+                })
         })
         .collect();
     found.into_iter().collect()

@@ -288,6 +288,12 @@ fn a_profile_names_its_build_output_and_a_path_outside_the_copy_is_not_one() {
         ],
         "rust does not apply without a Cargo.toml; the go profile's bad names are left out"
     );
+    // ^ A folder above the output is a link out of the copy (the worker makes one): not an output.
+    std::os::unix::fs::symlink("/tmp", go.path().join("build")).unwrap();
+    assert_eq!(
+        outputs(go.path(), &profiles(&go)),
+        [std::path::PathBuf::from("bin")]
+    );
     let changed = repo(
         &[("Cargo.toml", "[package]\nname = \"a\"\n")],
         "tasks:\n  profiles:\n    rust: { output: [out] }\n",

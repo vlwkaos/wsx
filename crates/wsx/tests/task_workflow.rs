@@ -124,6 +124,44 @@ fn a_bare_check_run_is_answered_only_in_the_last_step() {
     );
 }
 
+/// The scenarios a change touches start after the last step's result, not after the step that
+/// made the commit: a scenario builds, and the steps after it change nothing it could prove.
+// ref: docs/tasks.md "Scenarios"
+#[test]
+fn the_touched_scenarios_start_after_the_last_steps_result() {
+    let fixture = Fixture::with_tasks_config(
+        "  scenarios:\n    gate: \"true\"\n  scenarioPaths:\n    gate: [gate.txt]\n",
+    );
+    owner_steps(
+        &fixture,
+        &[("look", "WORK gate.txt"), ("build", "NOOP second step")],
+    );
+    let id = new_id(&fixture, &["BGRESULT NOOP"]);
+    ready(&fixture, &id);
+    let task = fixture.wait_task(&id, "the scenario ran", |task| {
+        fixture
+            .log(task)
+            .contains("\"kind\":\"check_run\"")
+            .then(|| task.clone())
+    });
+    let kinds: Vec<String> = fixture
+        .entries(&task)
+        .iter()
+        .map(|entry| entry["kind"].as_str().unwrap_or_default().to_string())
+        .collect();
+    let at = |kind: &str| kinds.iter().rposition(|found| found == kind);
+    let first_run = kinds.iter().position(|kind| kind == "check_run").unwrap();
+    assert_eq!(
+        kinds.iter().filter(|kind| *kind == "result").count(),
+        2,
+        "{kinds:?}"
+    );
+    assert!(
+        first_run > at("result").unwrap(),
+        "the scenario started before the last step's result: {kinds:?}"
+    );
+}
+
 // ref: docs/tasks.md "Workflow"
 #[test]
 fn each_step_is_its_own_turn_and_skip_leaves_a_step_out() {

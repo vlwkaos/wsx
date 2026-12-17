@@ -85,7 +85,7 @@ For scale, in one copy: a one-line change in `crates/wsx` costs 32 CPU-s and 363
 
 ### What keeps a clone valid
 
-- **Same settings and same tree as the build that made the output.** The copy that just landed has exactly that: its checks built main's new tree with the tasks' settings. So new copies clone their build output from the last landed copy (a seed), not from main's `target/`. This needs no knowledge of the build tool, so it holds for any project.
+- **Same settings and same tree as the build that made the output.** The copy whose checks just passed has exactly that: they built its tree, the one that lands next, with the tasks' settings. So new copies clone their build output from the last copy that passed them (a seed, made at that check before the copy's own output goes), not from main's `target/`. This needs no knowledge of the build tool, so it holds for any project.
 - **`cp -c -R -p`**, which keeps folder mtimes. One flag in `copy::clone_entries`, for any project.
 - **Relative `rerun-if-changed` paths** in wsx-terminal's build script. wsx repo only.
 - **No watch on `HEAD` in dev builds** of wsx-web. wsx repo only, and the owner's call, since Settings shows the build commit.
@@ -106,10 +106,10 @@ So a reclaim should replace the copy's build folders with a new clone of the see
 
 ```mermaid
 flowchart LR
-  land["a task lands<br/>(host.rs settle_landed)"] --> seed["seed: clone of the landed copy<br/>cp -c -R -p, beside the checkout"]
+  land["the last check passes<br/>(host.rs give_back_build)"] --> seed["seed: clone of the checked copy<br/>cp -c -R -p, beside the checkout"]
   seed --> fill["copy::fill<br/>new copy = clone of the seed,<br/>git reset --hard base"]
   seed --> reclaim["build::reclaim, build::trim<br/>idle copy's build folders =<br/>a new clone of the seed"]
-  next["the next land"] --> seed
+  next["the next passing check"] --> seed
   idle["no open task for<br/>tasks.dropIdleHours"] --> gone["seed removed"]
 ```
 
@@ -153,7 +153,7 @@ So an automatic rebase cannot reach a running worker. It has to be applied at a 
 | | Clone kept valid | No file waits, git | jj |
 |---|---|---|---|
 | `crates/wsx-core/src/task/copy.rs` | `clone_entries` adds `-p`; `fill` clones build output from the seed | – | `create`, `remove`, `rebase`, `move_branch` through jj workspaces and bookmarks |
-| land path (`crates/wsx/src/task/host.rs`) | `settle_landed` refreshes the seed | `tell_overlaps`: the host checks with `merge-tree` and rebases at the step boundary; a worker turn only on conflict | `jj rebase`, an import in every workspace before each step, an export for git |
+| ready path (`crates/wsx/src/task/host.rs`) | `give_back_build` refreshes the seed at the last check, then removes the copy's build output (`settle_landed` only when the copy still has one) | `tell_overlaps`: the host checks with `merge-tree` and rebases at the step boundary; a worker turn only on conflict | `jj rebase`, an import in every workspace before each step, an export for git |
 | reclaimer (`crates/wsx-core/src/task/build.rs`) | `reclaim`, `trim`: clone again in place of `cargo clean` | – | – |
 | boundary (`crates/wsx/src/task/boundary.rs`) | the seed is read only for workers | – | writes to `<main>/.jj`, which today's rule denies (only the git folder under the main checkout is open) |
 | lead rules | – | "Tasks meet no one" (`view::meetings`) stops refusing; `after --because files` stays as a choice | – |

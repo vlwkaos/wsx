@@ -66,7 +66,7 @@ fn prune_sweep(settings: &wsx_core::model::workspace::TaskConfig) -> Duration {
 }
 
 /// How soon a sweep looks again while a process holds an ended task's copy: it is removed when
-/// the hold ends, not at the next sweep. ref: docs/tasks.md "Close"
+/// the hold ends, not at the next sweep. A hold that lasts doubles it, up to the sweep interval. ref: docs/tasks.md "Close"
 const HELD_LOOK: Duration = Duration::from_secs(30);
 
 fn held_look() -> Duration {
@@ -142,8 +142,8 @@ struct Repo {
     /// `prune_sweep` as the last pass read it.
     sweep_every: Duration,
     /// A process held the copy of an ended task when the last sweep ended: the next one comes
-    /// after `HELD_LOOK`, not `sweep_every`.
-    held: bool,
+    /// after this, which starts at `HELD_LOOK` and doubles up to `sweep_every` while it holds.
+    held_every: Option<Duration>,
     /// The worktrees the last sweep left for the owner, with the text posted: posted again
     /// only when the text changes.
     flagged: BTreeMap<PathBuf, String>,
@@ -195,7 +195,7 @@ pub fn run(project_id: &str) -> Result<()> {
         pruning: false,
         pass_due: false,
         sweep_every: prune_sweep(&settings),
-        held: false,
+        held_every: None,
         flagged: BTreeMap::new(),
         captures_swept: None,
         started: Instant::now(),
@@ -1005,10 +1005,9 @@ impl Repo {
     /// project's one cleanup pass (`wsx_core::stale::pass`), also when the prune rules are off,
     /// then the build folders of idle copies. ref: docs/tasks.md "Close"
     fn prune_stale(&mut self) {
-        let every = match self.held {
-            true => held_look().min(self.sweep_every),
-            false => self.sweep_every,
-        };
+        let every = self
+            .held_every
+            .map_or(self.sweep_every, |every| every.min(self.sweep_every));
         let due = self.pass_due || self.pruned.is_none_or(|at| at.elapsed() >= every);
         if self.pruning || !due {
             return;
@@ -1158,7 +1157,10 @@ impl Repo {
 
     fn swept(&mut self, flags: Result<BTreeMap<PathBuf, String>, String>, held: bool) {
         self.pruning = false;
-        self.held = held;
+        self.held_every = held.then(|| match self.held_every {
+            Some(last) => (last * 2).min(self.sweep_every),
+            None => held_look(),
+        });
         match flags {
             Ok(flags) => self.flagged = flags,
             // ^ A failed sweep found no flags: the ones on record stay, so none is told twice.
