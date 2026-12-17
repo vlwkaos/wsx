@@ -6,7 +6,7 @@ import { api, messageOf } from "./api.js";
 import { ago, html, Icon, keepIn, Loading, readMap, useCoalescedLoad, useEffect, useFollowEnd, useLayoutEffect, useMemo, useNow, useRef, useState } from "./lib.js";
 import { backTarget, can, chatHash, goBack, leaveFor, sheetHash, shows, stackUnder, touch, useEventLoad, useStore } from "./store.js";
 import { Back, confirmDialog, MoreMenu, PrivateMark, SheetPage, toast, useWide } from "./ui.js";
-import { pageRows, ThreadChips, ThreadLink, ThreadPage } from "./threads.js";
+import { pageRows, ThreadLink, ThreadPage } from "./threads.js";
 import { threadMark } from "./thread-mark.js";
 import { ComposerBox, grow, JumpButton, Suggestions, useDraft, useListKeys, useRecent, withNewLine } from "./chat.js";
 import { AskBubble, Bubble, DeployLine, Dot, leadSpeaksLast, LimitLine, managerState, NeedLine, Replying, StatusLine, TalkLine, Typing } from "./bubbles.js";
@@ -38,7 +38,7 @@ const sameFields = (a, b) => {
 // for a row without a task, an icon before it; the one line under it, with its glyph;
 // the row's actions in a line of their own. The text opens `href`, or `onOpen` when it is a
 // button. `nest` comes from the server's `flow.place` (a task in a chain).
-function ListRow({ rowKey, task = null, icon, tone, glyph, label, time, context, href, onOpen, openLabel, actions, error, chips }) {
+function ListRow({ rowKey, task = null, icon, tone, glyph, label, time, context, href, onOpen, openLabel, actions, error }) {
   const line = [context].flat().map((text, at) => text && html`<span class="row-context" key=${at}>${glyph && html`<span class="row-glyph" data-tone=${tone}><${Icon} name=${glyph} /></span>`}${text}</span>`);
   const title = task != null ? html`<${TaskTitle} title=${label} id=${task} />`
     : html`<span class="row-title"><span class="row-icon" data-tone=${tone}><${Icon} name=${icon} /></span><span class="row-label">${label}</span>${time && html`<span class="time row-time">${time}</span>`}</span>`;
@@ -51,7 +51,6 @@ function ListRow({ rowKey, task = null, icon, tone, glyph, label, time, context,
           : html`<span class="row-main">${body}</span>`}
         ${actions && html`<span class="row-actions">${actions}</span>`}
       </div>
-      ${chips}
       ${error && html`<p class="error need-error" role="alert">${error}</p>`}
     </li>`;
 }
@@ -90,14 +89,14 @@ function RoutineRow({ project, row, now, onList, onRun }) {
 
 // One thread in the Threads list: its mark (the state's icon and tone, `thread-mark.js`) and first
 // words, the time of its newest message at the end of that line, and under it the state's word and
-// what was said last in it (`last`, wsx-core `thread::set_life`).
-const ThreadRow = ({ project, row, onThread, onTasks }) => {
+// what its tasks wait for or what was said last in it (`last`, wsx-core `thread::set_life`). A task
+// is no row: it is counted in that line.
+const ThreadRow = ({ row, onThread }) => {
   const title = (row.quote ?? row.text).split("\n")[0];
   const { icon, tone, word } = threadMark(row);
   const { last } = row;
-  const chips = html`<${ThreadChips} project=${project} tasks=${row.tasks} onMore=${() => onTasks(row.key)} />`;
   return html`
-    <${ListRow} rowKey=${row.key} icon=${icon} tone=${tone} label=${title} time=${ago(Date.now() - (last ?? row).unix_ms)} chips=${chips}
+    <${ListRow} rowKey=${row.key} icon=${icon} tone=${tone} label=${title} time=${ago(Date.now() - (last ?? row).unix_ms)}
       onOpen=${() => onThread(row.key)} openLabel=${`Open the thread: ${title}`} context=${html`<span class="thread-line" data-unread=${row.unread ? "" : null}>
         ${row.unread && html`<span class="visually-hidden">Unread, </span>`}<span class="thread-word" data-tone=${tone}>${word}</span>
         ${last && html`<span class="thread-said">· ${last.who && `${last.who}: `}${last.line}</span>`}</span>`} />`;
@@ -114,7 +113,7 @@ const TaskItem = ({ task, onTask }) => html`
 // moves the chat to its run. Inside a thread `scope` holds that thread's tasks (`row.tasks`): the Threads pill then
 // opens them under the title "Tasks", and a row opens the task's page.
 /** @param {{ scope?: import("../web-types/replies").TaskChip[] | null } & Record<string, any>} props */
-function Reservoir({ project, open, threads, scope = null, routines, onRoutines, onRun, onThread, onTasks, onClose }) {
+function Reservoir({ project, open, threads, scope = null, routines, onRoutines, onRun, onThread, onClose }) {
   const node = useRef();
   const [past, setPast] = useState(false);
   // ^ A focus inside the list would fall to the body when the list goes: it goes to the open pill.
@@ -136,7 +135,7 @@ function Reservoir({ project, open, threads, scope = null, routines, onRoutines,
   const label = scope && open === "threads" ? "Tasks" : TRAYS.find((tray) => tray.key === open)?.label ?? "";
   const listed = threads.filter((row) => row.life !== "past");
   const older = threads.filter((row) => row.life === "past");
-  const rows = (list) => list.map((row) => html`<${ThreadRow} key=${row.key} project=${project} row=${row} onThread=${onThread} onTasks=${onTasks} />`);
+  const rows = (list) => list.map((row) => html`<${ThreadRow} key=${row.key} row=${row} onThread=${onThread} />`);
   return html`
     <section class="reservoir" ref=${node} aria-label=${label}>
       <div class="reservoir-reveal" key=${open}>
@@ -895,7 +894,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   // ^ The header sits at the bottom, above the composer, when this device chose it (settings.js).
   const low = store.bar === "bottom";
   // ^ The open list is the top of the composer's card; a device that cannot act shows it over the pills.
-  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => tray && toggleTray(tray)} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} onTasks=${(key) => { setTray(null); setScoped(key); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
+  const reservoir = html`<${Reservoir} project=${id} open=${tray} onClose=${() => tray && toggleTray(tray)} threads=${threadRows} onThread=${(key) => { setTray(null); openThread(key); }} routines=${routineList ?? { routines: [] }} onRoutines=${setRoutineList} onRun=${goToReply} />`;
   // ^ Inside a thread the Threads pill is that thread's: its count, its tone, its tasks in the list (`scoped`: the root
   // whose list is open). The thread's composer carries them as the chat's does.
   const inThread = sheet === "thread" ? rootOf(item) : null;

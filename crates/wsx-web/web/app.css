@@ -1148,9 +1148,6 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .thread-line { display: flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
 .thread-line > * { flex: none; }
 .thread-word { font-weight: var(--font-weight-medium); }
-/* ^ A thread's task chips: one line under its row, never wrapped; `+N` is the rest. */
-.thread-chips { display: flex; align-items: center; gap: var(--space-2); flex-wrap: nowrap; overflow: hidden; font-size: var(--font-size-sm); padding-inline: var(--space-3); }
-.thread-chips > * { flex: none; }
 .thread-line > .thread-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The main chat's line for a reply in a thread (bubbles.js `Replying`): muted text, 44 px to tap. */
 .replying {

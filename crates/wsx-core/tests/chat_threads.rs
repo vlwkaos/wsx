@@ -5,7 +5,7 @@
 use serde_json::json;
 use std::collections::HashSet;
 use wsx_core::task::chat::{
-    chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, Window,
+    chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, TaskChip, Window,
 };
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::compose::{compose_reply, named};
@@ -14,7 +14,7 @@ use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{
     arrange, bars, in_main, listed, mark_unread, open_count, preview, read_since, reading, rows_of,
-    set_life, to_queue, MessageState, ThreadLife, ThreadState,
+    set_life, tasks_line, to_queue, MessageState, ThreadLife, ThreadState,
 };
 
 fn entries(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
@@ -719,6 +719,45 @@ fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unansw
 /// A task is data of its topic: its card is a row of the topic's page, its looks and what the lead
 /// said of it are there too, and no row of the Threads list is the task's.
 #[test]
+fn a_topic_counts_its_tasks_in_plain_words() {
+    let chip = |id, word| TaskChip {
+        id,
+        title: String::new(),
+        word,
+    };
+    let line = |tasks: &[TaskChip]| tasks_line(tasks);
+    assert_eq!(
+        line(&[chip(718, Word::YourTurn)]),
+        "1 task needs your answer (#718)"
+    );
+    assert_eq!(line(&[chip(716, Word::Live)]), "1 task, in main");
+    assert_eq!(
+        line(&[
+            chip(1, Word::Live),
+            chip(2, Word::Live),
+            chip(3, Word::Live)
+        ]),
+        "3 tasks, all in main"
+    );
+    assert_eq!(
+        line(&[chip(715, Word::InProgress)]),
+        "1 task in progress (#715)"
+    );
+    assert_eq!(
+        line(&[chip(1, Word::YourTurn), chip(2, Word::YourTurn)]),
+        "2 tasks need your answer (#1, #2)"
+    );
+    assert_eq!(
+        line(&[
+            chip(1, Word::Stopped),
+            chip(2, Word::Live),
+            chip(3, Word::Live)
+        ]),
+        "3 tasks: 1 is stopped, 2 in main"
+    );
+}
+
+#[test]
 fn a_task_is_a_card_in_its_topic_and_no_row_of_the_threads_list() {
     let log: Vec<ChatEntry> = [
         json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
@@ -779,6 +818,11 @@ fn a_task_is_a_card_in_its_topic_and_no_row_of_the_threads_list() {
     assert_eq!(root.thread_state, Some(ThreadState::YourTurn));
     let chips: Vec<u32> = root.tasks.iter().map(|chip| chip.id).collect();
     assert_eq!(chips, [3, 4]);
+    // ^ Its second line counts them in plain words: no row, no `land`, no `r3`.
+    assert_eq!(
+        root.last.as_ref().map(|last| last.line.as_str()),
+        Some("2 tasks: 1 needs your answer, 1 in progress")
+    );
     assert_eq!(open_count(&rows), 1);
     // ^ Outside the chat a reply in the thread is named with it.
     let said = preview(

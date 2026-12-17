@@ -8,7 +8,6 @@ import { replaceHash, rootRoute, trace } from "./store.js";
 import { conversation, Dot, LimitLine, runs } from "./bubbles.js";
 import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
-import { TaskChip } from "./task-words.js";
 import { rootKey, rowsOf } from "./thread-rows.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
@@ -53,15 +52,6 @@ export function pageRows(chat, ready, sent, reading = []) {
   }
   return { everything, rows, bars };
 }
-
-// A thread's tasks (`row.tasks`, wsx-core `thread::topics`: the owner's turn first) as chips on one line under its row in the
-// Threads list, at most three; `+N` is the rest and opens the thread's task list (`onMore`). None without tasks.
-export const MAX_CHIPS = 3;
-export const ThreadChips = ({ project, tasks = [], onMore }) => tasks.length === 0 ? null : html`
-  <div class="thread-chips">
-    ${tasks.slice(0, MAX_CHIPS).map((task) => html`<${TaskChip} key=${task.id} project=${project} id=${task.id} />`)}
-    ${tasks.length > MAX_CHIPS && html`<button class="link-action thread-more" type="button" aria-label=${`Show all ${tasks.length} tasks of this thread`} onClick=${onMore}>+${tasks.length - MAX_CHIPS}</button>`}
-  </div>`;
 
 // What a thread's state says in its bar (wsx-core `ThreadState`, set on the root row).
 export const STATE_WORDS = { your_turn: "Your turn", lead_working: "Lead working", held: "Waits for the lead", done: "Done" };

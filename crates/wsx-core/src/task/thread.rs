@@ -536,6 +536,16 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
         let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
         row.last = last.remove(&row.key);
+        // ^ A topic with tasks says in its line what they wait for: the lead's last words are in
+        // its page.
+        if !row.tasks.is_empty() {
+            let unix_ms = row.last.as_ref().map_or(at, |last| last.unix_ms);
+            row.last = Some(Last {
+                who: None,
+                line: tasks_line(&row.tasks),
+                unix_ms,
+            });
+        }
         let asks = row.thread_state == Some(ThreadState::YourTurn);
         row.opens = Some(Opens::pick(asks, false));
         row.life = Some(if is_open(row) || row.unread {
@@ -545,6 +555,58 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
         } else {
             ThreadLife::Past
         });
+    }
+}
+
+/// What a topic's tasks come to, in the words of its Threads line: "1 task needs your answer
+/// (#718)", "3 tasks, all in main", "3 tasks: 1 needs your answer, 2 in main". The count first,
+/// the numbers while they are few. The one place these words are made: the web and the TUI draw
+/// the line as it is.
+pub fn tasks_line(tasks: &[TaskChip]) -> String {
+    let count = |words: &[Word]| {
+        tasks
+            .iter()
+            .filter(|task| words.contains(&task.word))
+            .count()
+    };
+    let asks = count(&[Word::YourTurn]);
+    let stopped = count(&[Word::Stopped]);
+    let working = count(&[Word::InProgress]);
+    let live = count(&[Word::Live]);
+    let total = tasks.len();
+    let noun = |n: usize| if n == 1 { "task" } else { "tasks" };
+    let verb = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            one.to_string()
+        } else {
+            many.to_string()
+        }
+    };
+    let parts: Vec<(usize, String)> = [
+        (asks, verb(asks, "needs your answer", "need your answer")),
+        (stopped, verb(stopped, "is stopped", "are stopped")),
+        (working, "in progress".to_string()),
+        (live, "in main".to_string()),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .collect();
+    let numbers = || {
+        let ids: Vec<String> = tasks.iter().map(|task| format!("#{}", task.id)).collect();
+        format!(" ({})", ids.join(", "))
+    };
+    match parts.as_slice() {
+        [(_, what)] if live == total && total > 1 => format!("{total} tasks, all {what}"),
+        [(_, what)] if live == total => format!("{total} task, {what}"),
+        [(_, what)] if total <= 3 => format!("{total} {} {what}{}", noun(total), numbers()),
+        [(_, what)] => format!("{total} tasks {what}"),
+        parts => {
+            let said: Vec<String> = parts
+                .iter()
+                .map(|(n, what)| format!("{n} {what}"))
+                .collect();
+            format!("{total} tasks: {}", said.join(", "))
+        }
     }
 }
 
@@ -869,6 +931,7 @@ pub fn arrange(
             .filter(|asked| row.approvals.contains(&asked.approval));
         row.asked = own.cloned().collect();
     }
+    topics(rows, tasks);
     set_life(rows, now, past_days);
     name_tasks(rows, tasks);
 }
@@ -895,7 +958,6 @@ fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
             });
         }
     }
-    topics(rows, tasks);
 }
 
 /// A task is a chip on its topic's row of the Threads list: the thread's `tasks` hold them, the

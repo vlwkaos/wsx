@@ -20,7 +20,7 @@ use ratatui::{
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use wsx_core::task::chat::{ChatRow, RowKind, Speaker, TaskChip};
+use wsx_core::task::chat::{ChatRow, RowKind, Speaker};
 use wsx_core::task::chat_host::Level;
 use wsx_core::task::thread::MessageState;
 
@@ -209,8 +209,8 @@ fn render_threads(
             Style::default().fg(theme::TEXT_MUTED),
         ));
     }
-    // ^ A row is two lines, three with its task chips: the list starts where the selected row still fits.
-    let rows_height = |row: &ChatRow| 2 + usize::from(!row.tasks.is_empty());
+    // ^ A row is two lines (a task is counted in the second): the list starts where the selected row still fits.
+    let rows_height = |_: &ChatRow| 2;
     let mut first = selected.min(list.len().saturating_sub(1));
     let mut used = list.get(first).map_or(0, |row| rows_height(row));
     while first > 0 && used + rows_height(list[first - 1]) <= height {
@@ -264,9 +264,6 @@ fn render_threads(
             Span::styled(mark.word, style.fg(mark.color)),
             Span::styled(said, style.fg(theme::TEXT_MUTED)),
         ]));
-        if !row.tasks.is_empty() {
-            lines.push(task_chips(&row.tasks, width, style));
-        }
     }
     if past > 0 && lines.len() < height {
         let style = match selected == list.len() {
@@ -293,33 +290,6 @@ fn render_threads(
         },
     );
 }
-
-/// A thread's tasks as chips on one line, at most three (`#6 #5 #7`) and `+N` for the rest: each
-/// number in the colour of its state.
-fn task_chips(tasks: &[TaskChip], width: usize, style: Style) -> Line<'static> {
-    let mut spans = vec![Span::styled("    ", style)];
-    for task in tasks.iter().take(MAX_CHIPS) {
-        spans.push(Span::styled(
-            format!("{} ", word_mark(task.word).0),
-            style.fg(word_mark(task.word).1),
-        ));
-        spans.push(Span::styled(format!("#{}  ", task.id), style));
-    }
-    if tasks.len() > MAX_CHIPS {
-        spans.push(Span::styled(
-            format!("+{}", tasks.len() - MAX_CHIPS),
-            style.fg(theme::TEXT_MUTED),
-        ));
-    }
-    let mut line = Line::from(spans);
-    while line.width() > width && line.spans.len() > 1 {
-        line.spans.pop();
-    }
-    line
-}
-
-/// The most task chips on a thread's row.
-const MAX_CHIPS: usize = 3;
 
 /// A task's glyph and colour in a list, from its word (the web's `wordTone`).
 fn word_mark(word: wsx_core::task::needs::Word) -> (&'static str, ratatui::style::Color) {
