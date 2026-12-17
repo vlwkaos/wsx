@@ -44,7 +44,7 @@ already builds with Zig 0.15.2, links as the archive wsx links today.
 3. **A trap ends the whole process.** In wsxd that is every PTY it owns. This is why the order
    below ports the helpers first and the owner of the terminals last.
 4. **A shared cache gives nothing** (the 83 MB per copy and the 11 CPU s per copy stay): a second
-   task copy costs what the first did, as in Rust and unlike Go with `-trimpath`.
+   task copy costs what the first did, unlike Go's 0.8 CPU s with `-trimpath`.
 
 **Rust's cost in wsx is mostly not the language.** The Rust sample of wsx's size, with one
 dependency, builds and runs its checks in 73 CPU s and leaves 172 MB. wsx takes 300 CPU s to
