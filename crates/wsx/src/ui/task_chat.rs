@@ -210,15 +210,15 @@ fn render_threads(
         ));
     }
     // ^ A row is two lines, three with its task chips: the list starts where the selected row still fits.
-    let rows_height = |row: &&ChatRow| 2 + usize::from(!row.tasks.is_empty());
+    let rows_height = |row: &ChatRow| 2 + usize::from(!row.tasks.is_empty());
     let mut first = selected.min(list.len().saturating_sub(1));
-    let mut used = list.get(first).map_or(0, |row| rows_height(&row));
-    while first > 0 && used + rows_height(&&*list[first - 1]) <= height {
+    let mut used = list.get(first).map_or(0, |row| rows_height(row));
+    while first > 0 && used + rows_height(list[first - 1]) <= height {
         first -= 1;
-        used += rows_height(&list[first]);
+        used += rows_height(list[first]);
     }
     for (index, row) in list.iter().enumerate().skip(first) {
-        if lines.len() + rows_height(&row) > height {
+        if lines.len() + rows_height(row) > height {
             break;
         }
         let mark = thread_mark(row);
