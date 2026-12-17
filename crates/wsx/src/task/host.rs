@@ -432,7 +432,10 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         host.record.working_copy.clone(),
     );
     let (task_id, project_name) = (host.record.id, host.record.project.clone());
-    let (base, project_path) = (host.record.base.clone(), host.record.project_path.clone());
+    let (default_branch, project_path) = (
+        host.record.default_branch.clone(),
+        host.record.project_path.clone(),
+    );
     std::thread::spawn(move || {
         broker::serve(brokered, move |request| {
             // ^ A `wsx memory` or `wsx skill` command runs for the worker in its project's scope.
@@ -465,7 +468,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
                 let profiles = load_task_config(&project_path).map(|settings| settings.profiles);
                 return match profiles
                     .map_err(anyhow::Error::msg)
-                    .and_then(|profiles| profile::scoped_lines(&copy, &profiles, &base))
+                    .and_then(|profiles| profile::scoped_lines(&copy, &profiles, &default_branch))
                 {
                     Ok(stdout) => broker::Response {
                         stdout,

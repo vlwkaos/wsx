@@ -7,6 +7,8 @@ use crate::git::{git_cmd, output_with_timeout_limit};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
@@ -153,23 +155,53 @@ pub fn note(repo: &Path, profiles: &BTreeMap<String, Profile>) -> String {
 }
 
 /// The value of `key` in a marker file: `key = "x"`, `key: x` or `key x`; the first one.
-fn read_key(file: &Path, key: &str) -> Option<String> {
-    std::fs::read_to_string(file)
-        .ok()?
-        .lines()
-        .find_map(|line| {
-            let rest = line.trim().strip_prefix(key)?;
-            if !rest.starts_with(|c: char| c.is_whitespace() || c == '=' || c == ':') {
-                return None;
-            }
-            let rest = rest.trim_start();
-            let value = rest.strip_prefix(['=', ':']).unwrap_or(rest).trim();
-            let value = match value.strip_prefix(['"', '\'']) {
-                Some(quoted) => quoted.split(['"', '\'']).next()?,
-                None => value.split_whitespace().next()?,
-            };
-            (!value.is_empty()).then(|| value.to_string())
-        })
+fn read_key(text: &str, key: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix(key)?;
+        if !rest.starts_with(|c: char| c.is_whitespace() || c == '=' || c == ':') {
+            return None;
+        }
+        let rest = rest.trim_start();
+        let value = rest.strip_prefix(['=', ':']).unwrap_or(rest).trim();
+        let value = match value.strip_prefix(['"', '\'']) {
+            Some(quoted) => quoted.split(['"', '\'']).next()?,
+            None => value.split_whitespace().next()?,
+        };
+        (!value.is_empty()).then(|| value.to_string())
+    })
+}
+
+/// The most a marker file may hold; a larger one names no part.
+const MARKER_LIMIT: u64 = 64 * 1024;
+
+/// The text of `repo/dir/marker`, read as the worker's copy holds it: none when the marker or a
+/// folder above it inside `repo` is a link, it is no plain file, or it is over `MARKER_LIMIT`.
+/// The host reads it, and the worker controls the copy.
+fn marker_text(repo: &Path, dir: &Path, marker: &str) -> Option<String> {
+    let mut folder = repo.to_path_buf();
+    for part in dir.components() {
+        folder.push(part);
+        if std::fs::symlink_metadata(&folder)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return None;
+        }
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder.join(marker))
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MARKER_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MARKER_LIMIT)
+        .then(|| String::from_utf8(bytes).ok())
+        .flatten()
 }
 
 fn shell_safe(c: char) -> bool {
@@ -187,13 +219,16 @@ fn units(profile: &Profile, repo: &Path, paths: &[String]) -> Vec<String> {
         let Some(dir) = Path::new(path)
             .ancestors()
             .skip(1)
-            .find(|dir| repo.join(dir).join(&unit.marker).is_file())
+            .find(|dir| std::fs::symlink_metadata(repo.join(dir).join(&unit.marker)).is_ok())
         else {
+            continue;
+        };
+        let Some(text) = marker_text(repo, dir, &unit.marker) else {
             continue;
         };
         let name = match unit.name.is_empty() {
             true => String::new(),
-            false => match read_key(&repo.join(dir).join(&unit.marker), &unit.name) {
+            false => match read_key(&text, &unit.name) {
                 Some(name) => name,
                 None => continue,
             },
@@ -215,13 +250,15 @@ fn units(profile: &Profile, repo: &Path, paths: &[String]) -> Vec<String> {
 }
 
 /// `wsx task scoped`: for each profile that applies, its `scoped` command over the parts
-/// that differ from `base` in the working tree, one line each.
+/// that differ in the working tree from its fork point off `default_branch`, one line each. The
+/// fork point is worked out here, per call: a rebase onto a newer main moves it.
 pub fn scoped_lines(
     repo: &Path,
     profiles: &BTreeMap<String, Profile>,
-    base: &str,
+    default_branch: &str,
 ) -> Result<String> {
-    let mut changed = paths(repo, &["diff", "--name-only", "-z", "--no-renames", base])?;
+    let base = crate::task::copy::fork_point(repo, "HEAD", default_branch)?;
+    let mut changed = paths(repo, &["diff", "--name-only", "-z", "--no-renames", &base])?;
     changed.extend(paths(
         repo,
         &["ls-files", "-z", "--others", "--exclude-standard"],

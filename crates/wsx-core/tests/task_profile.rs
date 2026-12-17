@@ -76,7 +76,7 @@ fn scoped(repo: &Path, edit: &[(&str, &str)]) -> String {
         fs::write(path, text).unwrap();
     }
     let profiles = load_task_config(repo).unwrap().profiles;
-    scoped_lines(repo, &profiles, "HEAD").unwrap()
+    scoped_lines(repo, &profiles, "main").unwrap()
 }
 
 #[test]
@@ -208,4 +208,56 @@ fn a_profile_that_cannot_work_is_refused_by_name() {
         let error = load_task_config(tree.path()).unwrap_err();
         assert!(error.contains(said), "{config}: {error}");
     }
+}
+
+fn git(repo: &Path, args: &[&str]) {
+    let done = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .current_dir(repo)
+        .status()
+        .unwrap();
+    assert!(done.success(), "git {args:?}");
+}
+
+#[test]
+fn a_rebase_onto_a_main_that_changed_another_part_does_not_name_that_part() {
+    let tree = repo(&CRATES, "");
+    let path = tree.path();
+    git(path, &["checkout", "-q", "-b", "work"]);
+    fs::write(path.join("crates/a/src.rs"), "\n").unwrap();
+    git(path, &["add", "."]);
+    git(path, &["commit", "-q", "-m", "a"]);
+    // ^ Main moves on in crate b; the worker rebases onto it.
+    git(path, &["checkout", "-q", "main"]);
+    fs::create_dir_all(path.join("crates/b/src")).unwrap();
+    fs::write(path.join("crates/b/src/lib.rs"), "\n").unwrap();
+    git(path, &["add", "."]);
+    git(path, &["commit", "-q", "-m", "b"]);
+    git(path, &["checkout", "-q", "work"]);
+    git(path, &["rebase", "-q", "main"]);
+    let profiles = load_task_config(path).unwrap().profiles;
+    assert_eq!(
+        scoped_lines(path, &profiles, "main").unwrap(),
+        "cargo nextest run --locked -p alpha\n"
+    );
+}
+
+#[test]
+fn a_marker_that_is_a_link_or_too_large_names_no_part() {
+    let tree = repo(&CRATES, "");
+    let path = tree.path();
+    let secret = tempfile::NamedTempFile::new().unwrap();
+    fs::write(secret.path(), "name = \"hostonly\"\n").unwrap();
+    // ^ A link to a file the host can read gives nothing back.
+    fs::create_dir_all(path.join("crates/x")).unwrap();
+    std::os::unix::fs::symlink(secret.path(), path.join("crates/x/Cargo.toml")).unwrap();
+    assert!(scoped(path, &[("crates/x/src.rs", "\n")]).starts_with("no touched part"));
+    // ^ A marker over the size limit is never read whole.
+    let big = format!("name = \"huge\"\n{}", "#".repeat(128 * 1024));
+    assert!(scoped(
+        path,
+        &[("crates/z/Cargo.toml", &big), ("crates/z/s.rs", "\n")]
+    )
+    .starts_with("no touched part"));
 }
