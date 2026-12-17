@@ -21,6 +21,7 @@ fn snapshot(epoch: u64, pane: Pane, session_revision: u64) -> Snapshot {
             panes: vec![pane.id],
             layout: PaneLayout::Leaf { pane_id: pane.id },
             revision: session_revision,
+            ends_with_program: false,
         }],
         panes: vec![pane],
         listening_ports: vec![],

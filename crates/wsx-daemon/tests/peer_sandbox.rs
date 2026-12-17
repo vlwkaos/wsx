@@ -243,6 +243,7 @@ fn an_agent_gets_nothing_by_any_path_to_the_socket() {
         initial_input: None,
         rows: 24,
         cols: 80,
+        ends_with_program: false,
     };
     for socket in [fixture.socket(), linked] {
         for protocol in [PROTOCOL_VERSION, PROTOCOL_VERSION + 1] {

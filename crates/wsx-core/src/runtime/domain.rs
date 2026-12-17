@@ -150,6 +150,9 @@ pub struct Session {
     pub panes: Vec<PaneId>,
     pub layout: PaneLayout,
     pub revision: u64,
+    /// A program wsx launches itself: wsxd removes the session when its last pane exits.
+    #[serde(default)]
+    pub ends_with_program: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -494,6 +497,8 @@ pub struct Capabilities {
     pub stream_heartbeat: bool,
     // ^ docs/daemon-live-upgrade.md "Adopt": hands off to a successor the caller starts.
     pub caller_started_handoff: bool,
+    // ^ docs/daemon-state-store.md "Sessions that end with their program".
+    pub launch_session_ends: bool,
 }
 
 /// Which launchd context a process runs in: `wsx daemon adopt` moves wsxd into a better one

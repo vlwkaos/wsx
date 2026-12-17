@@ -1679,6 +1679,7 @@ fn launcher<'a>(
                 initial_input: None,
                 rows: 24,
                 cols: 80,
+                ends_with_program: true,
             },
         )
         .map_err(|fault| anyhow::anyhow!(fault.2))?

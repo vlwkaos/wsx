@@ -32,7 +32,7 @@ fn state() -> Value {
                       "last_terminal_active_unix_ms": 1_700_000_000_001u64}],
         "worktrees": [{"id": 2, "project_id": 1, "path": "/saved", "branch": "main", "revision": 2}],
         "sessions": [{"id": 3, "worktree_id": 2, "label": "agent", "primary_pane": 4,
-                      "focused_pane": 6, "panes": [4, 6], "revision": 5,
+                      "focused_pane": 6, "panes": [4, 6], "revision": 5, "ends_with_program": false,
                       "layout": {"kind": "split", "axis": "vertical", "ratio_millis": 600,
                                  "first": {"kind": "leaf", "pane_id": 4},
                                  "second": {"kind": "leaf", "pane_id": 6}}}],
@@ -93,6 +93,8 @@ fn state_more() -> Vec<Vec<u8>> {
                 "/agent_exchanges/0/write_claims",
                 vec![json!([]), json!(["/saved/src"])],
             ),
+            // ^ A session wsx launched for its own program: a cold load drops it.
+            ("/sessions/0/ends_with_program", vec![json!(true)]),
             (
                 "/sessions/0/layout/axis",
                 variants(every_variant!(SplitAxis: Horizontal, Vertical)),

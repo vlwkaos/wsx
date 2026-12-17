@@ -503,6 +503,19 @@ fn load_state_with_status(path: &Path) -> io::Result<(Persisted, bool)> {
     for pane in &mut state.panes {
         pane.exited = true;
     }
+    // ^ A program wsx launched itself is started again by wsx, never by a restore: a cold load
+    // drops those sessions (every pane is exited here), the ones an older wsxd saved too.
+    flag_legacy_launch_sessions(&mut state);
+    let ended = state
+        .sessions
+        .iter()
+        .filter(|session| session.ends_with_program)
+        .map(|session| session.id)
+        .collect::<HashSet<_>>();
+    state
+        .sessions
+        .retain(|session| !ended.contains(&session.id));
+    state.panes.retain(|pane| !ended.contains(&pane.session_id));
     let now = unix_time_millis();
     for exchange in &mut state.agent_exchanges {
         if !exchange.state.is_terminal() {

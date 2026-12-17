@@ -277,8 +277,10 @@ fn a_host_that_restarts_while_a_check_run_is_out_runs_it_once() {
         (fixture.json(&["task", "show", "1", "--json"])["host_running"] == false).then_some(())
     });
 
-    let restarted = fixture.wsx(&["session", "restart", "task-1"]);
-    assert!(restarted.status.success(), "{restarted:?}");
+    // ^ The ended host's session is gone with it and a cold start brings none back: the next
+    // request to the task starts its host (`call_task_host`). The release is no hold: its
+    // refusal does not matter, the restart does.
+    let _ = fixture.wsx(&["task", "hold", "1", "--off"]);
     until("the run is out again", || {
         (lines(&fixture, "calls") >= 2).then_some(())
     });
@@ -541,8 +543,7 @@ fn a_host_that_restarts_on_a_stopped_task_keeps_the_stop() {
     until("the host is gone", || {
         (fixture.json(&["task", "show", "1", "--json"])["host_running"] == false).then_some(())
     });
-    let restarted = fixture.wsx(&["session", "restart", "task-1"]);
-    assert!(restarted.status.success(), "{restarted:?}");
+    // ^ No session is left for `wsx session restart`: the request below starts the host.
     let again = until("the new host answers", || {
         let again = fixture.wsx(&["task", "stop", "1"]);
         again.status.success().then_some(again)

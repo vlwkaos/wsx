@@ -111,6 +111,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             initial_input,
             rows,
             cols,
+            ends_with_program,
         } => create_session(
             daemon,
             worktree_id,
@@ -119,6 +120,7 @@ pub(crate) fn handle_inner(daemon: &Arc<Daemon>, request: Request) -> Result<Res
             initial_input,
             rows,
             cols,
+            ends_with_program,
         ),
         Request::SessionRename {
             session_id,
@@ -647,6 +649,7 @@ pub(crate) fn capabilities() -> Capabilities {
         agent_steer: true,
         stream_heartbeat: true,
         caller_started_handoff: true,
+        launch_session_ends: true,
     }
 }
 

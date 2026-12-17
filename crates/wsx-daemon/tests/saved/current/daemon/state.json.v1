@@ -96,6 +96,7 @@
   ],
   "sessions": [
     {
+      "ends_with_program": true,
       "focused_pane": 6,
       "id": 3,
       "label": "agent",

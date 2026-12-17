@@ -81,9 +81,11 @@ pub(crate) fn run_daemon(import: Option<handoff::Received>) -> io::Result<()> {
             stream,
         }) => {
             validate_persisted(&manifest.persisted)?;
+            let mut persisted = manifest.persisted;
+            flag_legacy_launch_sessions(&mut persisted);
             (
                 fs::File::from(singleton_lock),
-                manifest.persisted,
+                persisted,
                 false,
                 Some((manifest.panes, manifest.exited_panes, pane_fds, stream)),
             )
@@ -114,6 +116,12 @@ pub(crate) fn run_daemon(import: Option<handoff::Received>) -> io::Result<()> {
     });
 
     let cold_start = import.is_none();
+    if cold_start {
+        // ^ The sessions a cold load dropped (`load_state_with_status`) leave the saved file now.
+        if let Err(error) = submit_state(&daemon.saver, &lock(&daemon.state).persisted) {
+            eprintln!("wsxd could not save the state it loaded: {error}");
+        }
+    }
     let mut import_stream = None;
     if let Some((panes, exited_panes, pane_fds, mut stream)) = import {
         if panes.len() != pane_fds.len() {
@@ -123,6 +131,9 @@ pub(crate) fn run_daemon(import: Option<handoff::Received>) -> io::Result<()> {
             ));
         }
         restore_handoff_runtimes(&daemon, panes, exited_panes, pane_fds)?;
+        // ^ After the restore, which needs the exited panes in the state: sessions of wsx's own
+        // programs that an older wsxd kept exited are closed once.
+        close_ended_sessions(&daemon, &mut lock(&daemon.state));
         handoff::report_restored(&mut stream)?;
         handoff::wait_publish(&mut stream)?;
         prepare_socket(&socket)?;

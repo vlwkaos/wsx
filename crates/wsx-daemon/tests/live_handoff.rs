@@ -287,6 +287,7 @@ fn daemon_handoff_preserves_live_shell_pid_and_io() {
             initial_input: None,
             rows: 12,
             cols: 60,
+            ends_with_program: false,
         })
         .unwrap();
     let before = match client.call(&Request::Snapshot).unwrap() {
@@ -645,6 +646,7 @@ fn daemon_handoff_restores_a_legacy_sized_history_cohort() {
                 initial_input: None,
                 rows: 12,
                 cols: 100,
+                ends_with_program: false,
             })
             .unwrap();
         let pane = match client.call(&Request::Snapshot).unwrap() {
@@ -796,6 +798,7 @@ fn restart_into_the_same_build_waits_only_for_a_tui_that_cannot_follow() {
             initial_input: None,
             rows: 12,
             cols: 60,
+            ends_with_program: false,
         })
         .unwrap();
     let (pane, revision) = match client.call(&Request::Snapshot).unwrap() {
@@ -936,6 +939,7 @@ fn sessions(client: &Client, name: &str, commands: &[(&str, &str)]) -> Vec<PaneI
                 initial_input: None,
                 rows: 12,
                 cols: 60,
+                ends_with_program: false,
             })
             .unwrap();
     }
@@ -1007,6 +1011,7 @@ fn a_session_being_started_is_never_listed_as_exited() {
         initial_input: None,
         rows: 12,
         cols: 60,
+        ends_with_program: false,
     });
     assert!(matches!(refused, Ok(Response::Error(_))), "{refused:?}");
     let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
@@ -1237,6 +1242,67 @@ fn ended_and_closed_sessions_give_their_pty_back_also_through_a_handoff() {
             .unwrap();
     }
     wait_for_ptmx_fds(&fixture.socket, |count| count == 0);
+    client.shutdown().unwrap();
+    wait_for_socket_removal(&fixture.socket);
+}
+
+// ^ An older wsxd saved no `ends_with_program`: a session whose command is wsx's own
+// (`task host`) and whose program ended is closed once by the wsxd it hands off to, and the
+// owner's exited session stays (docs/daemon-state-store.md "Sessions that end with their program").
+#[test]
+fn a_handoff_closes_the_exited_sessions_an_older_wsxd_kept_for_wsx_programs() {
+    let mut fixture = Fixture::new();
+    let binary = fixture.wsxd();
+    let client = start(&mut fixture, &binary);
+    let panes = sessions(&client, "legacy", &[("kept", "printf 'bye\\n'")]);
+    let worktree_id = match client.call(&Request::Snapshot).unwrap() {
+        Response::Snapshot(snapshot) => snapshot.worktrees[0].id,
+        response => panic!("unexpected snapshot response: {response:?}"),
+    };
+    let created = client
+        .call(&Request::SessionCreate {
+            worktree_id,
+            label: "task-9".into(),
+            command: ["/bin/sh", "-c", "printf 'bye\\n'", "task", "host", "p", "9"]
+                .map(String::from)
+                .into(),
+            initial_input: None,
+            rows: 12,
+            cols: 60,
+            ends_with_program: false,
+        })
+        .unwrap();
+    assert!(matches!(created, Response::Created { .. }), "{created:?}");
+    while !match client.call(&Request::Snapshot).unwrap() {
+        Response::Snapshot(snapshot) => snapshot.panes.iter().all(|pane| pane.exited),
+        response => panic!("unexpected snapshot response: {response:?}"),
+    } {
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(pane_exited(&client, panes[0]));
+
+    let old_epoch = lifecycle(&client).epoch;
+    let next = fixture.root.join("bin/next-wsxd");
+    fs::copy(&binary, &next).unwrap();
+    launch_once(&next);
+    let identity = binary_identity(&next).unwrap();
+    client.call(&prepare_handoff(identity, next, true)).unwrap();
+    while !matches!(
+        client.call(&Request::LifecycleStatus),
+        Ok(Response::Lifecycle(status)) if status.epoch != old_epoch
+    ) {
+        thread::sleep(Duration::from_millis(100));
+    }
+    let Response::Snapshot(snapshot) = client.call(&Request::Snapshot).unwrap() else {
+        panic!("no snapshot");
+    };
+    let labels = snapshot
+        .sessions
+        .iter()
+        .map(|session| session.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["kept"]);
+    assert_eq!(snapshot.panes.len(), 1);
     client.shutdown().unwrap();
     wait_for_socket_removal(&fixture.socket);
 }

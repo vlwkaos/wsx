@@ -66,7 +66,7 @@ pub fn ensure_lead(
     let mut argv = vec![wsx.to_string_lossy().into_owned()];
     argv.extend(dir.host_args());
     let label = format!("task-{}", dir.name());
-    super::close_left_session(&label, main);
+    super::wait_for_left_host(&label, main);
     launch(label.clone(), argv).context("the chat did not start; no session was left running")?;
     let deadline = Instant::now() + MANAGER_START_WAIT;
     while Instant::now() < deadline {
@@ -131,7 +131,7 @@ pub fn ensure_repo_with(
     }
     let mut argv = vec![wsx.to_string_lossy().into_owned()];
     argv.extend(args.map(String::from));
-    super::close_left_session(&label, main);
+    super::wait_for_left_host(&label, main);
     launch(label.clone(), argv)
         .context("the repo service did not start; no session was left running")?;
     let deadline = Instant::now() + MANAGER_START_WAIT;

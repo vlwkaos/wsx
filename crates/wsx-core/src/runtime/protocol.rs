@@ -109,7 +109,10 @@ pub const WSX_VERSION: &str = env!("CARGO_PKG_VERSION");
 // session or pane it did not create (docs/daemon-live-upgrade.md "Who may stop or replace wsxd").
 // Revision 58 reports its `launch_context` and hands off to a successor the caller starts
 // (`wsx daemon adopt`, docs/design/boot-without-login.md).
-pub const DAEMON_REVISION: u32 = 58;
+// Revision 59 removes a session created `ends_with_program` (the programs wsx launches itself)
+// when its last pane exits, and on a cold start or a handoff import closes the exited ones that
+// older wsxd kept (docs/daemon-state-store.md "Sessions that end with their program").
+pub const DAEMON_REVISION: u32 = 59;
 
 /// wsxd's first argument for a successor that imports a live handoff.
 pub const HANDOFF_IMPORT_ARG: &str = "__wsx_handoff_import";
@@ -333,6 +336,9 @@ pub enum Request {
         initial_input: Option<String>,
         rows: u16,
         cols: u16,
+        /// wsxd removes the session when its program exits (a program wsx launches itself).
+        #[serde(default)]
+        ends_with_program: bool,
     },
     SessionRename {
         session_id: SessionId,
@@ -853,6 +859,27 @@ mod tests {
         assert!(!capabilities.daemon_restart);
         assert!(!capabilities.exchange_command);
         assert!(!capabilities.agent_steer);
+        assert!(!capabilities.launch_session_ends);
+    }
+
+    #[test]
+    fn session_that_ends_with_its_program_defaults_off_in_legacy_json() {
+        let request = serde_json::from_str::<Request>(
+            r#"{"method":"session_create","params":{"worktree_id":2,"label":"run-a1","command":["/bin/sh"],"rows":24,"cols":80}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            request,
+            Request::SessionCreate {
+                ends_with_program: false,
+                ..
+            }
+        ));
+        let session = serde_json::from_str::<Session>(
+            r#"{"id":1,"worktree_id":2,"label":"x","primary_pane":3,"focused_pane":3,"panes":[3],"layout":{"kind":"leaf","pane_id":3},"revision":4}"#,
+        )
+        .unwrap();
+        assert!(!session.ends_with_program);
     }
 
     #[test]

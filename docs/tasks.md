@@ -184,7 +184,7 @@ it answers stays `Waiting` for the lead, and `Held` while a `limit` with a time 
 
 **Stop.** `wsx task stop <n>` (an open task that is not worked by hand) kills the agent, drops queued adds and logs `stopped`; the task waits on `owner` until an `add` from the lead or the owner. Nothing else starts a worker turn for it: not the end of a limit or disk wait, a rotation, a ping, a check retry or a land notice. The stop also drops the agent's late output and the checks that run (their results go to the log only). A worker's `check-run` started before the stop still ends: its entry and kept result are written, and its answer joins the prompt of the next `add`'s turn. A wake and a stop in the same second end stopped. A second `stop` answers "already stopped". A host restart keeps the wait on `owner`.
 
-A host restarted by a cold daemon start or `wsx session restart task-<n>` (an exited pane) logs `stopped` for a running turn and waits on the owner. A host restarted while it was checking runs the checks again on the worker's last result, with the project's current checks.
+A host restarted by `call_task_host` (the next request to a task whose host is gone) logs `stopped` for a running turn and waits on the owner. A host restarted while it was checking runs the checks again on the worker's last result, with the project's current checks.
 
 **A deploy of wsx.** Before each agent turn and before landing a ready task, a task host whose executable file changed (device, inode, size, mtime) writes the turn to `handoff.txt` (first line `trigger: "<name>"`), answers its caller and execs the new file with the same pid and pane. A chat's host does the same. A land is dropped unanswered and the caller's retry (up to 3 s) reaches the new host. Install by renaming over the path (`cargo install`, `install`, a package manager), never moving the old file away first or overwriting it in place.
 
@@ -863,7 +863,7 @@ stateDiagram-v2
     denied --> [*]: decision event to the asker
 ```
 
-On Approve a session `run-a<n>` runs `wsx task ran a<n>` in the main checkout: it reads the argv from the request, runs it with `script` on the pane (a `sudo` password is typed there), logs to `tasks/<project-id>/runs/a<n>.log` and appends `{kind: ran, id, exit, tail}`. A request runs once (`runs/a<n>.lock`). The repo service sends `Approved run a<n> ended (exit N): <command>` with the tail marked as output, not instructions, to the asker's chat, and to a worker's task as an add. The session stays until closed (`wsx daemon close-exited`).
+On Approve a session `run-a<n>` runs `wsx task ran a<n>` in the main checkout: it reads the argv from the request, runs it with `script` on the pane (a `sudo` password is typed there), logs to `tasks/<project-id>/runs/a<n>.log` and appends `{kind: ran, id, exit, tail}`. A request runs once (`runs/a<n>.lock`). The repo service sends `Approved run a<n> ended (exit N): <command>` with the tail marked as output, not instructions, to the asker's chat, and to a worker's task as an add. The session ends with the run: wsxd removes it when the program exits ("Sessions that end with their program", [daemon-state-store.md](daemon-state-store.md)).
 
 ## Push
 

@@ -804,11 +804,14 @@ pub fn create_session(
                 .and_then(|command| command.split_whitespace().next().map(str::to_owned))
         })
         .unwrap_or_else(|| project_name.to_owned());
-    create_session_launch(client, config, worktree_path, base, Vec::new(), command)
+    create_owner_session(client, config, worktree_path, base, Vec::new(), command)
 }
 
-/// Create a session whose pane runs `argv` directly (empty: the login shell),
-/// optionally typing `initial_input` into it. The label gets a suffix when taken.
+/// Create a session for a program wsx launches itself (a task or chat host, an approved run,
+/// a repo service): wsxd removes it when its program exits, so nothing is left to close.
+/// Runs `argv` directly (empty: the login shell), optionally typing `initial_input` into it.
+/// The label gets a suffix when taken. ref: docs/daemon-state-store.md "Sessions that end with
+/// their program"
 pub fn create_session_launch(
     client: &Client,
     config: &GlobalConfig,
@@ -816,6 +819,47 @@ pub fn create_session_launch(
     base: String,
     argv: Vec<String>,
     initial_input: Option<String>,
+) -> Result<(SessionId, String)> {
+    create_launch(
+        client,
+        config,
+        worktree_path,
+        base,
+        argv,
+        initial_input,
+        true,
+    )
+}
+
+/// As `create_session_launch` for a session that is the owner's own: it stays when its
+/// program exits, and `wsx session restart` can revive it (the owner's shell, `task-<n>-hand`).
+pub fn create_owner_session(
+    client: &Client,
+    config: &GlobalConfig,
+    worktree_path: &Path,
+    base: String,
+    argv: Vec<String>,
+    initial_input: Option<String>,
+) -> Result<(SessionId, String)> {
+    create_launch(
+        client,
+        config,
+        worktree_path,
+        base,
+        argv,
+        initial_input,
+        false,
+    )
+}
+
+fn create_launch(
+    client: &Client,
+    config: &GlobalConfig,
+    worktree_path: &Path,
+    base: String,
+    argv: Vec<String>,
+    initial_input: Option<String>,
+    ends_with_program: bool,
 ) -> Result<(SessionId, String)> {
     let (snapshot, worktree_id) =
         snapshot_with_worktree(runtime_snapshot(client)?, worktree_path, || {
@@ -854,6 +898,7 @@ pub fn create_session_launch(
         initial_input,
         rows: 24,
         cols: 80,
+        ends_with_program,
     })?;
     let session_id = match response {
         Response::Created { id, .. } => SessionId(id),
@@ -903,7 +948,7 @@ pub fn project_shell(client: &Client, config: &GlobalConfig, main: &Path) -> Res
         }
     }
     let (session_id, _) =
-        create_session_launch(client, config, main, "shell".into(), Vec::new(), None)?;
+        create_owner_session(client, config, main, "shell".into(), Vec::new(), None)?;
     if let Some(dir) = record.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -1108,6 +1153,7 @@ mod tests {
                     second: Box::new(PaneLayout::Leaf { pane_id: PaneId(6) }),
                 },
                 revision: 4,
+                ends_with_program: false,
             }],
             panes: vec![
                 Pane {

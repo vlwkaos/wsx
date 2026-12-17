@@ -679,6 +679,7 @@ mod session_resolution_tests {
                     panes: vec![PaneId(4)],
                     layout: PaneLayout::Leaf { pane_id: PaneId(4) },
                     revision: 1,
+                    ends_with_program: false,
                 },
                 Session {
                     id: SessionId(12),
@@ -691,6 +692,7 @@ mod session_resolution_tests {
                         pane_id: PaneId(13),
                     },
                     revision: 1,
+                    ends_with_program: false,
                 },
             ],
             panes: vec![

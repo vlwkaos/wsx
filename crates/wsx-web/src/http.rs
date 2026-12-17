@@ -1045,6 +1045,7 @@ async fn session_start(
                 initial_input,
                 rows: 40,
                 cols: 120,
+                ends_with_program: false,
             },
         )? {
             DaemonResponse::Created { id, .. } => Ok(Json(Started { session_id: id })),

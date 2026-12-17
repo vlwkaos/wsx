@@ -170,6 +170,7 @@ pub(crate) fn synchronize_projects(
     Ok(Response::Ack { revision })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_session(
     daemon: &Arc<Daemon>,
     worktree_id: WorktreeId,
@@ -178,6 +179,7 @@ pub(crate) fn create_session(
     initial_input: Option<String>,
     rows: u16,
     cols: u16,
+    ends_with_program: bool,
 ) -> Result<Response, ApiError> {
     let label = bounded_label(label)?;
     let recipe = launch_recipe(command, initial_input, rows, cols)?;
@@ -229,6 +231,7 @@ pub(crate) fn create_session(
             panes: vec![pane_id],
             layout: PaneLayout::Leaf { pane_id },
             revision,
+            ends_with_program,
         });
         commit_publish(
             daemon,
@@ -485,14 +488,7 @@ pub(crate) fn close_session(
     expect_revision(session.revision, expected)?;
     let revision = state.revision.saturating_add(1);
     let mut persisted = state.persisted.clone();
-    terminate_agent_exchanges(
-        &mut persisted,
-        &session.panes,
-        AgentExchangeState::TargetExited,
-        revision,
-    );
-    persisted.panes.retain(|pane| pane.session_id != id);
-    persisted.sessions.retain(|session| session.id != id);
+    remove_session(&mut persisted, &session, revision);
     commit_persisted(daemon, &mut state, persisted)?;
     let runtimes = session
         .panes
@@ -505,6 +501,106 @@ pub(crate) fn close_session(
         runtime.terminate();
     }
     Ok(Response::Ack { revision })
+}
+
+/// Drops `session` and its panes from `persisted`; its open exchanges end as `TargetExited`.
+pub(crate) fn remove_session(persisted: &mut Persisted, session: &Session, revision: u64) {
+    terminate_agent_exchanges(
+        persisted,
+        &session.panes,
+        AgentExchangeState::TargetExited,
+        revision,
+    );
+    persisted.panes.retain(|pane| pane.session_id != session.id);
+    persisted
+        .sessions
+        .retain(|candidate| candidate.id != session.id);
+}
+
+/// Removes a session that ends with its program once every pane of it has exited: a program
+/// wsx launched itself leaves nothing for the owner to close (docs/daemon-state-store.md
+/// "Sessions that end with their program"). Runs under the state lock; the caller saves.
+/// Returns whether it removed one. The exited runtimes are dropped, not stopped.
+pub(crate) fn close_ended_session(
+    daemon: &Daemon,
+    state: &mut State,
+    session_id: SessionId,
+) -> bool {
+    let Some(session) = state
+        .persisted
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id && session.ends_with_program)
+        .cloned()
+    else {
+        return false;
+    };
+    let all_exited = state
+        .persisted
+        .panes
+        .iter()
+        .filter(|pane| pane.session_id == session_id)
+        .all(|pane| pane.exited);
+    if !all_exited {
+        return false;
+    }
+    let revision = state.revision.saturating_add(1);
+    remove_session(&mut state.persisted, &session, revision);
+    for pane_id in &session.panes {
+        state.forget_pane(*pane_id);
+    }
+    publish(daemon, state, revision, "session.closed", session_id.0);
+    true
+}
+
+/// The arguments after `task` of the programs wsx launches for itself: a task host, a chat
+/// host, a repo service and an approved run.
+const LAUNCHED_BY_WSX: [&str; 4] = ["host", "chat-host", "repo-host", "ran"];
+
+/// Marks a session an older wsxd created without the flag as ending with its program when its
+/// saved command is one of wsx's own (`wsx task host|chat-host|repo-host|ran`, also behind
+/// `env CLAUDE_CONFIG_DIR=..`). The command decides, not the label: `task-<n>-hand` and the
+/// owner's shell named `task-x` are the owner's and stay.
+pub(crate) fn flag_legacy_launch_sessions(persisted: &mut Persisted) {
+    let launched = persisted
+        .panes
+        .iter()
+        .filter(|pane| {
+            pane.recovery.as_ref().is_some_and(|recipe| {
+                recipe
+                    .command
+                    .windows(2)
+                    .any(|pair| pair[0] == "task" && LAUNCHED_BY_WSX.contains(&pair[1].as_str()))
+            })
+        })
+        .map(|pane| pane.session_id)
+        .collect::<HashSet<_>>();
+    for session in &mut persisted.sessions {
+        if launched.contains(&session.id) {
+            session.ends_with_program = true;
+        }
+    }
+}
+
+/// `close_ended_session` for every session that qualifies, then one save: the sweep after a
+/// handoff import, where an old wsxd kept the exited sessions of wsx's own programs.
+pub(crate) fn close_ended_sessions(daemon: &Daemon, state: &mut State) {
+    let ids = state
+        .persisted
+        .sessions
+        .iter()
+        .filter(|session| session.ends_with_program)
+        .map(|session| session.id)
+        .collect::<Vec<_>>();
+    let mut closed = false;
+    for id in ids {
+        closed |= close_ended_session(daemon, state, id);
+    }
+    if closed {
+        if let Err(error) = submit_state(&daemon.saver, &state.persisted) {
+            eprintln!("wsxd could not save the sweep of ended sessions: {error}");
+        }
+    }
 }
 
 // ^ [[Session Model]] An exited pane keeps its saved recipe, so a restart restores the transcript identity instead of leaving a hollow session.
@@ -858,6 +954,7 @@ pub(crate) fn record_terminal_exit(daemon: &Daemon, state: &mut State, pane_id: 
     else {
         return;
     };
+    let session_id = pane.session_id;
     state.revision = state.revision.saturating_add(1);
     let revision = state.revision;
     pane.exited = true;
@@ -873,6 +970,7 @@ pub(crate) fn record_terminal_exit(daemon: &Daemon, state: &mut State, pane_id: 
     );
     state.push_event(Event::Exited { revision, pane_id });
     state.push_plugin_event("terminal.exited", revision, pane_id.0);
+    close_ended_session(daemon, state, session_id);
     if let Err(error) = submit_state(&daemon.saver, &state.persisted) {
         eprintln!(
             "wsxd could not save the exit of pane {}: {error}",

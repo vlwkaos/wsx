@@ -38,6 +38,14 @@ One full drive flush per save, not three:
 
 On macOS a plain `fsync` "moves" data to the drive, but "the drive itself may not physically write the data ... for quite some time and it may be written in an out-of-order sequence" ([fsync(2)](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/fsync.2.html)). `F_FULLFSYNC` "drains the entire queue of the device ... data that had been fsync'd on the same device before is guaranteed to be persisted when this call returns". `F_BARRIERFSYNC` "does the same thing as fsync(2) then issues a barrier command to the drive" ([fcntl(2)](https://keith.github.io/xcode-man-pages/fcntl.2.html)).
 
+## Sessions that end with their program
+
+A session wsx launches for its own program is created with `ends_with_program` (`Request::SessionCreate`, `Session`, both defaulting to false; the capability `launch_session_ends`; `DAEMON_REVISION` 59). `ops::create_session_launch` is the one owner of it: approved runs `run-a<n>`, task hosts `task-<n>`, chat hosts `task-<chat>` and repo services `task-repo-<id>`. A session of the owner's (`ops::create_owner_session`: the project shell, `task-<n>-hand`, every session made from the TUI, the CLI or the web page) keeps the exited-and-restartable rule (`wsx session restart`, `wsx daemon close-exited`).
+
+- **At exit.** `record_terminal_exit` records the exit, and when every pane of a flagged session has exited it removes the session and its panes in the same step (`close_ended_session`, event `session.closed`, one save). A program that fails to start or ends at once leaves no half session either.
+- **Cold start.** A cold load drops every flagged session with its panes (`load_state_with_status`), so recovery never restarts one: its program is wsx's, which starts it when it needs it (`call_task_host` for a task host, `ensure_repo` and `ensure_lead` for the services and chats). A saved file with sessions older than the flag is cleaned once at the first start of the new wsxd, which saves the result at once.
+- **Sessions older than the flag.** An older wsxd saved no flag. The flag is read from the saved command of the pane (`wsx task host|chat-host|repo-host|ran`, also behind `env CLAUDE_CONFIG_DIR=…`), not from the label: `task-<n>-hand` and an owner's shell named `task-x` carry no such command and stay. A live handoff import sets the flag the same way, and after it restores its runtimes closes the exited flagged sessions (`close_ended_sessions`).
+
 ## Live handoff
 
 Before it exports its state, the old daemon holds the saver (`Saver::hold`): the write in progress ends, and later changes are not written. It then writes the newest state on its own thread (`flush_held`). After the commit the successor alone writes `state.json`. A rollback releases the saver, which writes what was held ([daemon-live-upgrade.md](daemon-live-upgrade.md)).

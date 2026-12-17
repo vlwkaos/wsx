@@ -3841,6 +3841,7 @@ fn reorder_test_persisted() -> Persisted {
                 pane_id: PaneId(pane_id),
             },
             revision: 7,
+            ends_with_program: false,
         });
         persisted.panes.push(PersistedPane {
             pane: Pane {
