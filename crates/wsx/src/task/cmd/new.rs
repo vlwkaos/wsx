@@ -265,6 +265,17 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
             Ok((parent_dir, record))
         })
         .transpose()?;
+    // ^ The lead names the reply it is at; the task belongs to that reply's thread.
+    let topic = topic
+        .map(|key| -> Result<String> {
+            let chat = match crate::task::actor().chat() {
+                Some(chat) => wsx_core::task::store::ChatDir::existing(chat)?,
+                None => wsx_core::task::store::ChatDir::main(&project_id)?,
+            };
+            let chat = chat.ok_or_else(|| anyhow::anyhow!("--thread: no chat to read {key} in"))?;
+            wsx_core::task::view::topic_root(&chat, &key)
+        })
+        .transpose()?;
     let wait = after
         .map(|(task, because)| -> Result<After> {
             let state = TaskDir::open(&project_id, task)?.read_record()?.state;

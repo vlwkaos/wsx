@@ -79,3 +79,34 @@ fn a_task_whose_thread_is_not_among_the_rows_stays_a_row_of_its_own() {
     arrange(&mut rows, &[], &[], &tasks, 1_000, 3);
     assert!(rows.iter().all(|row| row.tasks.is_empty() && !row.in_topic));
 }
+
+/// The lead names the reply it is at: a reply inside a thread is the thread's, not a thread of its
+/// own, so the task is a chip of the real thread.
+#[test]
+fn a_task_names_the_root_of_the_thread_of_the_reply_it_is_given() {
+    use wsx_core::task::store::ChatDir;
+    use wsx_core::task::view::topic_root;
+    let log = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "text": "#3 and #4.", "thread": "reply-2" }),
+        json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "owner", "text": "about the task", "thread": "task-3" }),
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    let text: String = log.iter().map(|line| format!("{line}\n")).collect();
+    std::fs::write(tmp.path().join("log.jsonl"), text).unwrap();
+    let dir = ChatDir {
+        project_id: "p".into(),
+        path: tmp.path().to_path_buf(),
+        chat: "demo".into(),
+    };
+    let root = |key| topic_root(&dir, key).map_err(|error| error.to_string());
+    assert_eq!(root("reply-4").unwrap(), "reply-2", "a reply inside the thread");
+    assert_eq!(root("message-3").unwrap(), "reply-2", "an owner message inside it");
+    assert_eq!(root("reply-2").unwrap(), "reply-2", "the root itself");
+    assert_eq!(root("message-1").unwrap(), "message-1", "a message that roots one");
+    assert!(root("reply-9").unwrap_err().contains("not in this chat"));
+    assert!(root("message-5").unwrap_err().contains("task #3"));
+    assert!(root("task-3").is_err());
+}

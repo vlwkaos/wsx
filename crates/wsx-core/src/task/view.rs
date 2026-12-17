@@ -176,11 +176,32 @@ pub fn checked_hold(reason: &str) -> Result<String> {
 /// The thread a task belongs to (`task new --thread`): a topic's key, `reply-<id>` or `message-<id>`.
 /// A task is not a topic of another.
 pub fn checked_topic(key: &str) -> Result<String> {
+    topic_id(key)?;
+    Ok(key.to_string())
+}
+
+fn topic_id(key: &str) -> Result<u64> {
     match key.parse::<super::chat_host::Thread>() {
-        Ok(super::chat_host::Thread::Reply(_) | super::chat_host::Thread::Message(_)) => {
-            Ok(key.to_string())
-        }
+        Ok(super::chat_host::Thread::Reply(id) | super::chat_host::Thread::Message(id)) => Ok(id),
         _ => anyhow::bail!("a thread is `reply-<id>` or `message-<id>`, not {key}"),
+    }
+}
+
+/// The key of the thread whose root is, or holds, the message or reply `key` names in `dir`'s log:
+/// the lead names the reply it is at, which may be one inside a thread, and the task belongs to
+/// that thread. A message in a task's thread has no topic of its own.
+pub fn topic_root(dir: &store::ChatDir, key: &str) -> Result<String> {
+    let id = topic_id(key)?;
+    let log = dir.read_holding(store::FIRST_READ_BYTES, &[id])?;
+    let Some(entry) = log.iter().find(|entry| entry.id() == Some(id)) else {
+        anyhow::bail!("{key} is not in this chat");
+    };
+    match entry.thread() {
+        Some(super::chat_host::Thread::Task(task)) => {
+            anyhow::bail!("{key} is in the thread of task #{task}, which is no topic")
+        }
+        Some(root) => Ok(root.to_string()),
+        None => Ok(key.to_string()),
     }
 }
 
