@@ -183,5 +183,5 @@ Only under `prefers-reduced-motion: no-preference` ([web-client.md](web-client.m
 | --- | --- |
 | Task in its topic, `#n` chips (`taskLink`) | A deploy note's `#n` opens the task in its topic thread (`Target::Thread`); a `#n` in a message still shows the task beside the chat (`Target::Task`); the web's `taskLink` opens the thread, so this is open (`docs/design/tui-parity/README.md`) |
 | A thread's opening place (`Opens`) | `ChatScreen::open_thread` reads it from the thread's root: `Top` opens at the head, the others at the newest line, where an ask is |
-| Task head: state with the model, *What changed*, *Proof*, *Left open*, no *More* | the head drawn as the first lines of the thread's first row (`ui::chat_head`, `ChatScreen::head`, from the ledger's row of the thread's task); the task detail beside the chat (`ui::chat_view::detail`) keeps the same order and the actions |
+| Task head: state with the model, *What changed*, *Proof*, *Left open*, no *More* | the head drawn as the first lines of the thread's first row (`ui::chat_head`, `ChatScreen::head`, from the task's own folder, read with the chat: `ledger::head_row`, never from the ledger's size-capped rows); the task detail beside the chat (`ui::chat_view::detail`) keeps the same order and the actions |
 | Deploy sheet | `ChatScreen::open_deploy` (see `web-client-chat.md` "TUI counterparts") |

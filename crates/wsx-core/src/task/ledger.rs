@@ -305,7 +305,7 @@ const REPORT_LINES: usize = 4;
 
 /// The row of a landed or closed task; its usage is added once the row stays.
 fn closed_row(record: &TaskRecord, title: &str, result: &Option<Value>) -> Value {
-    let mut row = json!({ "id": record.id, "title": title, "state": record.state, "revision": record.revision, "agent": task_agent(record) });
+    let mut row = json!({ "id": record.id, "title": title, "state": record.state, "revision": record.revision });
     // ^ The worker's memo, also in its land or close event (docs/tasks.md "Memo").
     if let Some(memo) = result
         .as_ref()
@@ -339,6 +339,32 @@ fn closed_row(record: &TaskRecord, title: &str, result: &Option<Value>) -> Value
         .map(|(command, outcome)| json!({ "command": command, "outcome": outcome }))
         .collect();
     row
+}
+
+/// The row of one task for the head of its thread (`wsx chat`'s TUI), read from its own folder:
+/// the ledger caps its size and drops rows, a thread's head must not depend on that. A landed
+/// task has its report's lists; an open one has its status as the ledger's row has it, without
+/// what only the whole project knows (approvals, waiters, chains).
+pub fn head_row(project_id: &str, id: u32) -> Option<Value> {
+    let dir = TaskDir::open(project_id, id).ok()?;
+    let record = dir.read_record().ok()?;
+    let summary = task_summary(&dir, &record);
+    let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
+    let result = read_result(&dir);
+    let mut row = closed_row(&record, &title, &result);
+    row["agent"] = json!(task_agent(&record));
+    if record.state.is_open() {
+        let facts = status::Facts::default();
+        let now = super::now_unix_ms();
+        row["status"] = json!(status::status_with_result(
+            &dir,
+            &record,
+            &facts,
+            Some(&result),
+            now
+        ));
+    }
+    Some(row)
 }
 
 /// What an open row reads of the other tasks: the project's records, the pending approvals and

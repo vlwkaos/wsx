@@ -221,7 +221,6 @@ impl ChatView {
             Ok(ledger) => {
                 self.rows = rows(&ledger);
                 self.chat.mentions.tasks = self.rows.clone();
-                self.chat.set_heads(heads(&ledger));
                 self.ledger = Some(ledger);
                 // ^ The ledger's open and recent tasks, not the rows' own: the detail follows its task.
                 if let Some(id) = self.detail.filter(|_| self.detail_task().is_none()) {
@@ -523,17 +522,6 @@ fn main_chat(ledger: &Value) -> Option<&str> {
         .iter()
         .find(|chat| chat["main"].as_bool() == Some(true))?["name"]
         .as_str()
-}
-
-/// The head of each task the ledger lists, open and recent (`ui::chat_head`).
-fn heads(ledger: &Value) -> std::collections::HashMap<u64, crate::ui::chat_head::Head> {
-    ["open", "recent"]
-        .iter()
-        .filter_map(|key| ledger[key].as_array())
-        .flatten()
-        .filter_map(crate::ui::chat_head::Head::from_ledger)
-        .map(|head| (head.id, head))
-        .collect()
 }
 
 /// The words of a ledger row's status (`status.label`) with where it goes (`flow.phrase`): what

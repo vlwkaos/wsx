@@ -485,6 +485,8 @@ struct View {
     oldest: Option<u64>,
     /// The pictures of the rows' looks, decoded, by the path of their file.
     pictures: HashMap<String, Arc<crate::picture::Bitmap>>,
+    /// The heads of the tasks the read was asked for (`ChatScreen::head_tasks`).
+    heads: HashMap<u64, crate::ui::chat_head::Head>,
 }
 
 /// The rows above the window read, paged in from the log as the chat is scrolled to its top
@@ -657,7 +659,7 @@ pub struct ChatScreen {
     /// most rows one takes (`chat.picture_rows`, as the last frame had it).
     pub pictures: HashMap<String, Arc<crate::picture::Bitmap>>,
     pub picture_rows: Cell<usize>,
-    /// The task heads the ledger read, by task number (`set_heads`): the open thread's task's
+    /// The task heads the last read made, by task number (`set_heads`): the open thread's task's
     /// head is drawn above its first row (`head`).
     heads: HashMap<u64, crate::ui::chat_head::Head>,
     /// Where the last frame's top line was, to hold it while the lines around it change.
@@ -832,6 +834,7 @@ impl ChatScreen {
         let (store, last, chat) = (self.store.clone(), self.stamp.clone(), self.chat.clone());
         let (searched, around) = (self.searched.clone(), self.around);
         let (main, project) = (self.main.clone(), self.project.clone());
+        let head_tasks = self.head_tasks();
         self.pending = Some(rx);
         std::thread::spawn(move || {
             let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
@@ -842,7 +845,7 @@ impl ChatScreen {
             let now = store::stamp(&store);
             let view = (last.as_ref() != Some(&now)).then(|| {
                 let window = Window::new(Some(&searched), None, around);
-                let view = read(&project, &store, &main, dir.as_ref(), &window)
+                let view = read(&project, &store, &main, dir.as_ref(), &window, &head_tasks)
                     .map_err(|error| format!("{error:#}"));
                 (now, view)
             });
@@ -923,7 +926,7 @@ impl ChatScreen {
         std::thread::spawn(move || {
             let dir = ChatDir::existing_in(&store, chat.as_deref()).ok().flatten();
             let window = Window::Around(from, entries);
-            let page = read(&project, &store, &main, dir.as_ref(), &window)
+            let page = read(&project, &store, &main, dir.as_ref(), &window, &[])
                 .map_err(|error| format!("{error:#}"));
             let _ = tx.send(page);
         });
@@ -1007,6 +1010,7 @@ impl ChatScreen {
                     self.all = rows;
                 }
                 self.add_pictures(view.pictures);
+                self.set_heads(view.heads);
                 self.show_rows();
                 self.private = view.private;
                 if (&view.shown, &view.name) != (&self.shown, &self.name) {
@@ -1085,12 +1089,8 @@ impl ChatScreen {
         self.answering = None;
         // ^ Opening a thread with an unread reply reads it (`wsx chat read-thread`).
         let unread = key.as_deref().and_then(|key| {
-            let rows = || self.all.iter().chain(&self.thread_rows);
-            let root = rows().find(|row| row.key == key)?;
-            let root = root.thread.as_deref().unwrap_or(&root.key);
-            rows()
-                .find(|row| row.key == root && row.unread)
-                .map(|row| row.key.clone())
+            let root = self.root_of(key)?;
+            root.unread.then(|| root.key.clone())
         });
         if let Some(root) = unread {
             let chat = self.chat.clone();
@@ -1108,17 +1108,26 @@ impl ChatScreen {
         let opens = key.as_deref().and_then(|key| self.opens(key));
         self.thread = key;
         self.link = None;
+        // ^ The thread's task heads are read from its folders: read now, not at the next change.
+        if !self.head_tasks().is_empty() {
+            self.read_again();
+        }
         self.opens_at(opens);
         self.show_items();
         self.show_rows();
     }
 
-    /// Where the thread of `key` opens (`Opens`), by its root row.
-    fn opens(&self, key: &str) -> Option<Opens> {
+    /// The root row of the thread `key` is in.
+    fn root_of(&self, key: &str) -> Option<&ChatRow> {
         let rows = || self.all.iter().chain(&self.thread_rows);
         let root = rows().find(|row| row.key == key)?;
         let root = root.thread.as_deref().unwrap_or(&root.key);
-        rows().find(|row| row.key == root)?.opens
+        rows().find(|row| row.key == root)
+    }
+
+    /// Where the thread of `key` opens (`Opens`), by its root row.
+    fn opens(&self, key: &str) -> Option<Opens> {
+        self.root_of(key)?.opens
     }
 
     /// Scroll to where a thread opens: a landed or closed task at its head, anything else at its
@@ -1133,8 +1142,16 @@ impl ChatScreen {
         }
     }
 
-    /// The heads of the tasks the ledger lists.
-    pub fn set_heads(&mut self, heads: HashMap<u64, crate::ui::chat_head::Head>) {
+    /// The tasks of the open thread's root row: the heads the next read builds.
+    fn head_tasks(&self) -> Vec<u32> {
+        let root = self.thread.as_deref().and_then(|key| self.root_of(key));
+        root.map_or_else(Vec::new, |root| {
+            root.tasks.iter().map(|chip| chip.id).collect()
+        })
+    }
+
+    /// The heads a read built (`head_row`), kept while the rows around them change.
+    fn set_heads(&mut self, heads: HashMap<u64, crate::ui::chat_head::Head>) {
         if heads != self.heads {
             self.heads = heads;
             self.forget_layout();
@@ -1142,13 +1159,9 @@ impl ChatScreen {
         }
     }
 
-    /// The head of the open thread's task: the first of its tasks the ledger lists.
+    /// The head of the open thread's task: the first of its tasks a read made one for.
     fn head(&self) -> Option<&crate::ui::chat_head::Head> {
-        let key = self.thread.as_deref()?;
-        let rows = || self.all.iter().chain(&self.thread_rows);
-        let root = rows().find(|row| row.key == key)?;
-        let root = root.thread.as_deref().unwrap_or(&root.key);
-        let root = rows().find(|row| row.key == root)?;
+        let root = self.root_of(self.thread.as_deref()?)?;
         root.tasks
             .iter()
             .find_map(|chip| self.heads.get(&u64::from(chip.id)))
@@ -1677,6 +1690,7 @@ fn read(
     main: &Path,
     dir: Option<&ChatDir>,
     window: &Window,
+    head_tasks: &[u32],
 ) -> anyhow::Result<View> {
     let settings = load_task_config(main).unwrap_or_default();
     let Reading {
@@ -1791,6 +1805,12 @@ fn read(
         agent,
         oldest: entries.iter().filter_map(ChatEntry::id).min(),
         pictures,
+        heads: head_tasks
+            .iter()
+            .filter_map(|id| wsx_core::task::ledger::head_row(store, *id))
+            .filter_map(|row| crate::ui::chat_head::Head::from_row(&row))
+            .map(|head| (head.id, head))
+            .collect(),
     })
 }
 

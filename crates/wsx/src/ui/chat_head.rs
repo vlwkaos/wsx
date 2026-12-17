@@ -13,7 +13,7 @@ use ratatui::{
 };
 use serde_json::Value;
 
-/// What the head says, read from the ledger's row of the task (`ledger::closed_row`).
+/// What the head says, read from the task's own row (`ledger::head_row`).
 #[derive(Clone, Debug, Default, PartialEq, Hash)]
 pub struct Head {
     pub id: u64,
@@ -29,7 +29,7 @@ pub struct Head {
 }
 
 impl Head {
-    pub fn from_ledger(task: &Value) -> Option<Self> {
+    pub fn from_row(task: &Value) -> Option<Self> {
         let strings = |key: &str| -> Vec<String> {
             task[key]
                 .as_array()

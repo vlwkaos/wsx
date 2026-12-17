@@ -270,3 +270,58 @@ fn a_paged_in_looks_picture_survives_the_next_read() {
     chat.add_pictures(HashMap::new());
     assert!(chat.pictures.is_empty());
 }
+
+/// A thread's head is read from its task's own folder: the ledger's size cap drops every recent
+/// row when ten landed tasks carry long reports, and the thread still has its head.
+#[test]
+fn a_thread_gets_its_head_from_its_task_folder_whatever_the_ledgers_size() {
+    use wsx_core::task::store::{self, TaskDir, RECORD_FILE, RESULT_FILE};
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("repo");
+    std::fs::create_dir_all(&main).unwrap();
+    // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
+    unsafe { std::env::set_var("WSX_HOME", tmp.path()) };
+    let project_id = store::project_id("demo", &main);
+    let long = |word: &str| format!("{word} {}", "words ".repeat(60));
+    let mut ids = Vec::new();
+    for n in 1..=10 {
+        let dir = TaskDir::allocate(&project_id).unwrap();
+        let record = serde_json::json!({
+            "id": dir.id, "project": "demo", "project_id": project_id, "project_path": main,
+            "default_branch": "main", "base": "abc", "branch": format!("wsx/t{n}"),
+            "working_copy": "/p-t", "pane_id": null, "adapter": "claude", "model": "sonnet",
+            "effort": "high", "checks": [], "agent_session": null, "state": "landed",
+            "revision": 1, "created_by": "owner", "created_unix_ms": 1, "updated_unix_ms": n,
+            "title": format!("Task {n}"),
+        });
+        let result = serde_json::json!({ "result": {
+            "status": "done", "summary": "done",
+            "changed": [long("changed one"), long("changed two"), long("changed three")],
+            "evidence": [{ "check": long("a check"), "proof": "cargo nextest run" }],
+            "left_open": [long("open one"), long("open two")],
+        }});
+        std::fs::write(dir.file(RECORD_FILE), record.to_string()).unwrap();
+        std::fs::write(dir.file(RESULT_FILE), result.to_string()).unwrap();
+        ids.push(dir.id);
+    }
+    let window = Window::new(Some(""), None, None);
+    let view = read("demo", &project_id, &main, None, &window, &ids).unwrap();
+    assert_eq!(view.heads.len(), 10, "every task asked for has its head");
+    let head = &view.heads[&u64::from(ids[9])];
+    assert_eq!(head.title, "Task 10");
+    assert_eq!(head.muted, "sonnet high");
+    assert_eq!((head.changed.len(), head.left_open.len()), (3, 2));
+    // ^ And the thread shows it.
+    let (mut chat, _) = short_chat(3);
+    let root = chat.all[0].key.clone();
+    chat.all[0].tasks = vec![wsx_core::task::chat::TaskChip {
+        id: ids[9],
+        title: "Task 10".into(),
+        word: wsx_core::task::needs::Word::Live,
+    }];
+    chat.open_thread(Some(root));
+    assert_eq!(chat.head_tasks(), [ids[9]]);
+    assert!(chat.head().is_none(), "no read yet");
+    chat.set_heads(view.heads);
+    assert_eq!(chat.head().map(|head| head.id), Some(u64::from(ids[9])));
+}
