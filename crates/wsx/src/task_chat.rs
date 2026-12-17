@@ -1819,6 +1819,7 @@ impl ChatScreen {
             need: match need.map_or(&[][..], |need| need.buttons) {
                 [needs::Press::Close] => Need::Close,
                 [needs::Press::Land] => Need::Land,
+                [needs::Press::Merged] => Need::Merged,
                 _ => Need::None,
             },
             choices: need.map_or(0, |need| need.options.len()),

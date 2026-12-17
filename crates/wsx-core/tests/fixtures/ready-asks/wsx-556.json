@@ -1,0 +1,97 @@
+{
+  "record": {
+    "id": 556,
+    "project": "wsx",
+    "default_branch": "main",
+    "base": "ad4bc75c7a16eef0fc32b2d1c4ff31019b34e860",
+    "branch": "wsx/t556",
+    "adapter": "claude",
+    "model": "sonnet",
+    "checks": [
+      "cargo fmt --all --check",
+      "cargo build -p wsx -p wsx-daemon",
+      "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings",
+      "cargo nextest run --workspace --locked"
+    ],
+    "agent_session": "e6adcc81-e731-4651-b353-8cee45e0c768",
+    "state": "ready",
+    "revision": 1,
+    "paths": [
+      "crates/wsx-core/src/task/status.rs",
+      "crates/wsx-core/src/task/store.rs",
+      "crates/wsx-core/src/task/text.rs",
+      "crates/wsx-core/tests/task_cut_reason.rs",
+      "crates/wsx/src/task/cmd/work.rs",
+      "crates/wsx/src/task/host.rs",
+      "scripts/fake-claude-stream.py",
+      "scripts/test-task.py"
+    ],
+    "paths_total": 8,
+    "created_by": "chat:wsx",
+    "title": "Owner waits keep the worker's whole question",
+    "created_unix_ms": 1795225452729,
+    "updated_unix_ms": 1795230160446,
+    "state_unix_ms": 1795230160446,
+    "project_id": "demo-0a1b2c3d",
+    "project_path": "/p",
+    "working_copy": "/p-t",
+    "pane_id": null
+  },
+  "result": {
+    "revision": 1,
+    "result": {
+      "decisions": [],
+      "evidence": [],
+      "human_verify": [],
+      "left_open": [],
+      "memo": "",
+      "notes": "",
+      "status": "done",
+      "summary": "An owner or paused wait now keeps the worker's whole summary as `waiting.reason`. `check-run task` is queued on the final head, so its answer is not in yet.\n\nReaders (each named below):\n- `status::words` keeps the whole question in `Status.facts`; the sentence still shows one clipped line. `ask()` returns all of it and `rest()` strips the clipped form.\n- `wsx task why` prints the full reason, indented.\n- `host.rs` `state_words` (used in bail and say lines) keeps the first line.\n- `stall.rs` alre",
+      "look": {
+        "say": "",
+        "pictures": []
+      },
+      "artifacts": []
+    },
+    "checks": [
+      {
+        "command": "cargo fmt --all --check",
+        "exit": 0,
+        "ms": 2577,
+        "output": "",
+        "queued_ms": 0,
+        "timed_out": false,
+        "width": 1
+      },
+      {
+        "command": "cargo build -p wsx -p wsx-daemon",
+        "exit": 0,
+        "ms": 763,
+        "output": "",
+        "queued_ms": 0,
+        "timed_out": false,
+        "width": 1
+      },
+      {
+        "command": "cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings",
+        "exit": 0,
+        "ms": 59660,
+        "output": "",
+        "queued_ms": 0,
+        "timed_out": false,
+        "width": 1
+      },
+      {
+        "command": "cargo nextest run --workspace --locked",
+        "exit": 0,
+        "ms": 112150,
+        "output": "",
+        "queued_ms": 0,
+        "timed_out": false,
+        "width": 1
+      }
+    ],
+    "denials": []
+  }
+}

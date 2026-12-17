@@ -25,7 +25,6 @@ use wsx_core::memory::{manage as memory_manage, Store};
 use wsx_core::model::workspace::{TurnGate, WorkflowStep};
 use wsx_core::runtime;
 use wsx_core::skill::{SkillStore, Use};
-use wsx_core::task::chat_host::asks_owner;
 use wsx_core::task::phase::{self, AnswerTo, SettleTo};
 use wsx_core::task::profile;
 use wsx_core::task::replace::{Binary, HANDOFF_FILE};
@@ -44,7 +43,7 @@ use wsx_core::task::{
     pictures, report, stall,
     store::{self, TaskDir, RECORD_FILE, REPORT_FILE, RESULT_FILE},
     view, Actor, After, AfterKind, CheckResult, Evidence, HostRequest, HostResponse, LogEvent,
-    MessageKind, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
+    MessageKind, PullRequest, TaskRecord, TaskState, TurnTrigger, WaitOn, Waiting, WorkerResult,
     MAX_MESSAGE_BYTES,
 };
 use wsx_core::task::{ReviewVerdict, TurnUsage};
@@ -173,10 +172,27 @@ const MAX_ROTATE_NOTES_BYTES: u64 = 16 * 1024;
 /// Why a worker's result cannot stand, if it cannot: a `waits_on` waits on nothing when no
 /// check-run is out (a background job of its own wakes the worker by itself). The one rule
 /// for a reported result and a turn's own. ref: docs/tasks.md "Check-run"
-fn result_refused(result: &WorkerResult, run_out: bool) -> Option<&'static str> {
-    (result.status == "waits_on" && !run_out).then_some(
-        "status waits_on needs a check-run out, and none is: return done, blocked or failed",
-    )
+fn result_refused(result: &WorkerResult, run_out: bool, copy: &Path) -> Option<String> {
+    if result.status == "waits_on" && !run_out {
+        return Some(
+            "status waits_on needs a check-run out, and none is: return done, blocked or failed"
+                .into(),
+        );
+    }
+    // ^ A pull request names the commit its own work starts from, and that commit is in the
+    // branch: `base..HEAD` is then the pull request's work.
+    let pr = &result.pull_request;
+    match (pr.url.trim().is_empty(), pr.base.trim().is_empty()) {
+        (true, true) => None,
+        (false, false) => match copy::is_ancestor(copy, pr.base.trim(), "HEAD") {
+            Ok(true) => None,
+            _ => Some(format!(
+                "pull_request.base {} is not a commit of this branch: name the commit of the remote's default branch the branch starts from, or leave pull_request empty",
+                pr.base.trim()
+            )),
+        },
+        _ => Some("pull_request needs both its url and its base, or neither".into()),
+    }
 }
 
 const RESULT_RETRY: &str = "Your turn ended without a result. Return your result now: \
@@ -1577,6 +1593,7 @@ impl Host {
             status: "done".into(),
             summary,
             memo: previous.memo,
+            pull_request: previous.pull_request,
             ..WorkerResult::default()
         };
         self.last_denials.clear();
@@ -2021,7 +2038,9 @@ impl Host {
         // corrects it once, else it settles as it is (an orphan its chat hears of).
         if let Some(why) = structured
             .as_ref()
-            .and_then(|result| result_refused(result, self.check_run.is_some()))
+            .and_then(|result| {
+                result_refused(result, self.check_run.is_some(), &self.record.working_copy)
+            })
             .filter(|_| !std::mem::replace(&mut self.result_asked, true))
         {
             self.say(&format!("the result was refused: {why}"));
@@ -2045,6 +2064,8 @@ impl Host {
         if turn.is_error && result.status == "done" {
             result.status = "failed".into();
         }
+        // ^ A done result that asks the owner something is a blocked one.
+        let result = result.normalized();
         let reexec = std::mem::take(&mut self.carried);
         self.log(LogEvent::Result {
             status: result.status.clone(),
@@ -2269,7 +2290,7 @@ impl Host {
                 self.log(LogEvent::Blocked {
                     denials: self.last_denials.clone(),
                 });
-                self.wait(WaitOn::Owner, question(&result.summary));
+                self.wait(WaitOn::Owner, question(result.asked()));
                 // ^ A worker stopped by a full disk continues once there is space again.
                 self.wait_for_disk(DiskWait::Turn(
                     "The disk was full; there is space again. Continue the task where it stopped."
@@ -3179,9 +3200,10 @@ impl Host {
             let valid = serde_json::from_value::<WorkerResult>(value.clone()).map(|result| {
                 match result.status.as_str() {
                     "done" | "blocked" | "failed" | "waits_on" => {
-                        result_refused(&result, run_out).map_or(Ok(()), Err)
+                        result_refused(&result, run_out, &self.record.working_copy)
+                            .map_or(Ok(()), Err)
                     }
-                    _ => Err("status must be done, blocked, waits_on or failed"),
+                    _ => Err("status must be done, blocked, waits_on or failed".to_string()),
                 }
             });
             (value, valid)
@@ -3194,7 +3216,7 @@ impl Host {
                     code: 0,
                 }
             }
-            Ok((_, Ok(Err(why)))) => broker::refused(why.into()),
+            Ok((_, Ok(Err(why)))) => broker::refused(why),
             Ok((_, Err(error))) | Err(error) => {
                 broker::refused(format!("the result is not valid: {error}"))
             }
@@ -3849,19 +3871,6 @@ impl Host {
                 let landed = self.land(true);
                 self.finish_landing(landed, state);
             }
-            // ^ A result that ends with a question for the owner is the owner's need, not the
-            // review job's: the task waits ready on the answer. ref: docs/tasks.md "Chat host"
-            None if state == TaskState::Ready && asks_owner(&result.summary) => {
-                let question = result.summary.trim_end().lines().last().unwrap_or_default();
-                self.move_to(
-                    state,
-                    Some(Waiting {
-                        on: WaitOn::Owner,
-                        reason: question.trim().to_string(),
-                        until_ms: None,
-                    }),
-                );
-            }
             None => self.set_state(state),
             // ^ An add is new work from its sender: a task with one waiting does not land by
             // itself. It goes to the worker next (`deliver_pending`) and takes the usual way
@@ -3881,7 +3890,7 @@ impl Host {
     /// Whether a done result ends the task as delivered: it declares artifacts and the task
     /// changed nothing in the repository. None: the result goes the usual way (no artifacts,
     /// commits to land, or something that keeps the task open: a hold, a wait, a queued
-    /// message, an open child, a question to the owner). `Err`: why the declared artifacts
+    /// message, an open child). `Err`: why the declared artifacts
     /// do not end it. ref: docs/tasks.md "Artifacts"
     fn delivery(&self, result: &WorkerResult) -> Option<Result<Vec<String>, String>> {
         let record = &self.record;
@@ -3890,7 +3899,6 @@ impl Host {
             || record.hold.is_some()
             || record.after.is_some()
             || !self.pending.is_empty()
-            || asks_owner(&result.summary)
             || view::refuse_open_children(&record.project_id, record.id, "end").is_err()
         {
             return None;
@@ -4303,6 +4311,9 @@ impl Host {
         }
         view::refuse_open_children(&self.record.project_id, self.record.id, "land")?;
         self.require_committed()?;
+        if let Some(pr) = self.record.pull_request.clone() {
+            return self.end_at_pull_request(&pr);
+        }
         self.require_contracts_kept(auto)?;
         if let Some(refusal) = self.leak_refusal()? {
             bail!("{refusal}; nothing was landed");
@@ -4597,6 +4608,24 @@ impl Host {
         ))
     }
 
+    /// The owner merged the task's pull request on the remote: the task ends as landed, and the
+    /// default branch does not move (as after `open_pr`). ref: docs/tasks.md "Ready"
+    fn end_at_pull_request(&mut self, pr: &PullRequest) -> Result<String> {
+        let working_copy = &self.record.working_copy;
+        let revision = format!("refs/wsx/task/{}/r{}", self.record.id, self.record.revision);
+        if copy::tree(working_copy, &revision)? != copy::tree(working_copy, "HEAD")? {
+            bail!("HEAD moved after the ready revision; the pull request is not this revision");
+        }
+        let head = copy::resolve_commit(working_copy, "HEAD")?;
+        self.log(LogEvent::PrOpened {
+            url: pr.url.clone(),
+            branch: self.record.branch.clone(),
+            commit: head.clone(),
+        });
+        self.settle_landed(&head, false, Vec::new());
+        Ok(format!("ended with {} at {head:.12}", pr.url))
+    }
+
     /// Tell each open task that shares files with this land to rebase onto `commit` at its
     /// next step boundary, without a check-run. ref: docs/tasks.md "Landing"
     fn tell_overlaps(&self, commit: &str) {
@@ -4818,6 +4847,17 @@ impl Host {
         // ^ After a rebase the fork point moved: base..r<k> must name only the task's own work.
         if let Ok(base) = copy::fork_point(working_copy, &commit, &self.record.default_branch) {
             self.record.base = base;
+        }
+        // ^ A branch the worker moved onto the remote's main and pushed as a pull request is
+        // measured from that commit: the commits between it and the local fork point are the
+        // remote's, not the task's. `result_refused` checked the base is an ancestor.
+        let pr = self.current_result().pull_request;
+        self.record.pull_request = (!pr.url.is_empty() && !pr.base.is_empty()).then_some(pr);
+        let working_copy = &self.record.working_copy;
+        if let Some(pr) = &self.record.pull_request {
+            if copy::is_ancestor(working_copy, &pr.base, &commit).unwrap_or(false) {
+                self.record.base = pr.base.clone();
+            }
         }
         let (paths, paths_total) = copy::changed_paths(working_copy, &self.record.base, &commit)?;
         self.record.commits =
@@ -5477,5 +5517,54 @@ mod rotation_tests {
             "N",
         );
         assert!(!started.contains("You are in step"), "{started}");
+    }
+}
+
+#[cfg(test)]
+mod pull_request_tests {
+    use super::*;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    // ref: docs/tasks.md "Ready"
+    #[test]
+    fn a_pull_request_base_must_be_a_commit_of_the_branch() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.work")
+            .join(format!("pr-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "remote"]);
+        let base = git(&dir, &["rev-parse", "HEAD"]);
+        git(&dir, &["commit", "-q", "--allow-empty", "-m", "own"]);
+        let with = |url: &str, base: &str| WorkerResult {
+            status: "done".into(),
+            pull_request: PullRequest {
+                url: url.into(),
+                base: base.into(),
+            },
+            ..WorkerResult::default()
+        };
+        let refused = |result: &WorkerResult| result_refused(result, false, &dir);
+        assert_eq!(refused(&with("", "")), None);
+        assert_eq!(refused(&with("https://github.com/o/r/pull/3", &base)), None);
+        for bad in [
+            with("https://github.com/o/r/pull/3", &"0".repeat(40)),
+            with("https://github.com/o/r/pull/3", ""),
+            with("", &base),
+        ] {
+            assert!(refused(&bad).is_some(), "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

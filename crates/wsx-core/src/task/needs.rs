@@ -181,19 +181,22 @@ pub enum Press {
     Dismiss,
     Land,
     Close,
+    /// A pull request task's end: it is merged on the remote, and this ends the task here.
+    Merged,
 }
 
 impl AskKind {
     /// The one table of what each kind offers where it is answered, read by the web and the TUI.
     /// No default arm: a new kind does not compile until it says. `closes`: the task changed
     /// nothing; `in_task`: asked in a task's thread.
-    pub fn buttons(self, closes: bool, in_task: bool) -> &'static [Press] {
+    pub fn buttons(self, (closes, merges): (bool, bool), in_task: bool) -> &'static [Press] {
         match self {
             Self::Approval => &[Press::Deny, Press::Approve],
             // ^ A task's question stands until its task goes on: only another one can be dropped.
             Self::Question if !in_task => &[Press::Dismiss],
             Self::Question => &[],
             Self::Land if closes => &[Press::Close],
+            Self::Land if merges => &[Press::Merged],
             Self::Land => &[Press::Land],
             // ^ Its choices are its `options`.
             Self::Stopped => &[],
@@ -267,6 +270,9 @@ pub struct Ask {
     /// It changed nothing: its button is Close, not Land.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub close: bool,
+    /// Its deliverable is a pull request: its button is Merged, which ends the task.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge: bool,
     pub since_unix_ms: u64,
     /// The ask whole, in markdown; empty for a look.
     pub text: String,
@@ -400,8 +406,8 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         };
         text = format!("**{}**\n\n{lands}{text}", ready.head);
     }
-    let (check, lands, close) = ready.map_or_else(Default::default, |ready| {
-        (ready.check, ready.lands, ready.close)
+    let (check, lands, close, merge) = ready.map_or_else(Default::default, |ready| {
+        (ready.check, ready.lands, ready.close, ready.merge)
     });
     Ask {
         chat: String::new(),
@@ -417,6 +423,7 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         check,
         lands,
         close,
+        merge,
         since_unix_ms: lead.as_ref().map_or_else(
             || record.state_unix_ms.max(record.created_unix_ms),
             |ask| ask.unix_ms,
@@ -727,7 +734,7 @@ impl Attention {
         attention.unowned.open += waiting;
         for ask in &mut attention.asks {
             let in_task = ask.thread.starts_with("task-");
-            ask.buttons = ask.kind.buttons(ask.close, in_task);
+            ask.buttons = ask.kind.buttons((ask.close, ask.merge), in_task);
         }
         let settings = tasks
             .first()

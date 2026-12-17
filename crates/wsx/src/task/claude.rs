@@ -308,23 +308,11 @@ impl Launch {
             .adapter(&adapter, root.as_deref())
             .reach(&adapter, &model, &env);
         let structured = adapter == "claude";
-        let mut instructions = format!(
-            "You review a task before it lands on {}. You read; you change nothing. The user \
-             message holds what the task was asked and its diff; read more of the working copy \
-             ({}) when the diff alone does not show whether the change is right. Land it when it \
-             does what was asked, its checks prove it, and it adds no bug, no security hole and no \
-             dead code. Otherwise ask for changes: each finding names the file and line, what is \
-             wrong and what to do, at most 10, most important first. Do not ask for style changes \
-             or for work the task was not asked to do.",
-            record.default_branch,
-            record.working_copy.display()
+        let mut instructions = wsx_core::task::review_instructions(
+            (&record.default_branch, &record.working_copy),
+            &settings.workflow.review,
+            &record.paths,
         );
-        if !settings.workflow.review.trim().is_empty() {
-            instructions.push_str(&format!(
-                " The project says: {}",
-                settings.workflow.review.trim()
-            ));
-        }
         if !structured {
             instructions.push_str(&format!(
                 " End with one JSON object that matches this JSON Schema as your last text: {}",
@@ -399,18 +387,23 @@ fn worker_instructions(
          secrets, wsx's config and state, other tasks' copies and the default branch's ref \
          (wsx lands). Keep your work in this working copy. {setuid} \
          When you cannot continue, return status blocked and say what you need: the chat that \
-         owns the task answers, else the owner. The first line of a blocked summary, and a question \
-         that ends a done one, is what the reader must do, in at most 70 characters (`pick a layout`, \
-         `look at the settings mockups`). Choices end a blocked summary as a list, `- ` and at most \
-         80 characters each: they become buttons. Pictures to look at go in `look`. A run the boundary refuses because it is a sandbox (a \
+         owns the task answers, else the owner. The first line of a blocked summary is what the reader must do, in at most 70 \
+         characters (`pick a layout`, `look at the settings mockups`). Choices end a blocked summary as a \
+         list, `- ` and at most 80 characters each: they become buttons. Pictures to look at go in `look`. A run the boundary refuses because it is a sandbox (a \
          nested `sandbox-exec`, a test that starts its own boundary) \
          blocks nothing: the host runs a declared scenario outside it (`wsx task check-run \
          <name>`); with none declared, put the unproved part in `left_open` and go on. When \
          the boundary refuses something else the task needs, name it. When you need the answer of \
          a `check-run` that is still out to go on, return status waits_on with what is left: its \
          answer, pass or failure, is your next turn. When \
-         your finished work leaves a question only the owner can answer, end the summary \
-         with that question. \
+         your finished work leaves a question only the owner can answer (push a branch, pick one of \
+         two ways), put it in `question`: its first line is the question in at most 70 characters, \
+         choices below it as `- ` lines. A result with a `question` waits on the owner as a \
+         blocked one, however its status reads; the question is never left in the summary. \
+         When your branch is a pull request on the remote, give its `url` and `base` in \
+         `pull_request`: `base` is the commit of the remote's default branch your branch \
+         starts from (an ancestor of HEAD), so the count of your commits and files starts \
+         there; leave both empty otherwise. \
          {steps}Write the summary and the report by this rule. {presentation}",
         record.branch,
         steps = steps_note(record),
@@ -432,7 +425,7 @@ fn steps_note(record: &TaskRecord) -> String {
         "The task runs in steps, one turn each: {}. Each turn names its step: do that step \
          only, then return status done as the turn's last call: nothing runs after it. When \
          a step needs a decision that is the owner's, return status blocked with the \
-         question; otherwise decide yourself and go on. ",
+         `question`; otherwise decide yourself and go on. ",
         names.join(", ")
     )
 }

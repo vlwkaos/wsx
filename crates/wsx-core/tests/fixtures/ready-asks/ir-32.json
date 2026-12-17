@@ -1,0 +1,57 @@
+{
+  "record": {
+    "id": 32,
+    "project": "ir",
+    "default_branch": "main",
+    "base": "3f01c1027e53d269b242ea5a31a26101473787a0",
+    "branch": "wsx/t32",
+    "adapter": "claude",
+    "model": "opus",
+    "checks": [],
+    "agent_session": "b0edd1c4-1b9c-44e4-a94a-5cd7eacd24f5",
+    "state": "ready",
+    "revision": 1,
+    "paths": [
+      "src/llm/download.rs"
+    ],
+    "paths_total": 4,
+    "commits": 1,
+    "created_by": "chat:ir",
+    "title": "CI - evaluation: live HuggingFace checks survive HTTP 429",
+    "created_unix_ms": 1797475174730,
+    "updated_unix_ms": 1797475916475,
+    "state_unix_ms": 1797475916475,
+    "reviewed": true,
+    "project_id": "demo-0a1b2c3d",
+    "project_path": "/p",
+    "working_copy": "/p-t",
+    "pane_id": null,
+    "pull_request": {
+      "url": "https://github.com/vlwkaos/ir/pull/33",
+      "base": "360cc9a7f0d4f4aaa59148f2befcc10aa57e4d5f"
+    }
+  },
+  "result": {
+    "revision": 1,
+    "result": {
+      "status": "done",
+      "summary": "PR #33 is not merged yet because CI is still running. Merge it with \"Rebase and merge\" once CI - check passes.\n\nI read the vet skill and reviewed the change against its lenses. It found nothing to change, so there is no new commit. The skill also asks for a blind reviewer, but no tool here can start one, so only my own pass ran.\n\n| Lens | Finding |\n|---|---|\n| Recovery | The retry stops after 5 tries and returns the existing `download failed … cause` error. Each wait prints one stderr line, so i",
+      "decisions": [],
+      "changed": [
+        "Nightly evaluation no longer fails when Hugging Face rate-limits it",
+        "First-run model download waits and retries on HTTP 429 instead of failing"
+      ],
+      "evidence": [],
+      "look": {
+        "say": "",
+        "pictures": []
+      },
+      "left_open": [],
+      "artifacts": [],
+      "notes": "",
+      "memo": ""
+    },
+    "checks": [],
+    "denials": []
+  }
+}

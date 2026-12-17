@@ -83,7 +83,11 @@ check?: string, lands?: string,
 /**
  * It changed nothing: its button is Close, not Land.
  */
-close?: boolean, since_unix_ms: number, 
+close?: boolean, 
+/**
+ * Its deliverable is a pull request: its button is Merged, which ends the task.
+ */
+merge?: boolean, since_unix_ms: number, 
 /**
  * The ask whole, in markdown; empty for a look.
  */
@@ -322,7 +326,11 @@ check?: string, lands?: string,
 /**
  * It changed nothing: its button is Close, not Land.
  */
-close?: boolean, since_unix_ms: number, 
+close?: boolean, 
+/**
+ * Its deliverable is a pull request: its button is Merged, which ends the task.
+ */
+merge?: boolean, since_unix_ms: number, 
 /**
  * The ask whole, in markdown; empty for a look.
  */
@@ -544,7 +552,7 @@ band: Band,
  * A child's number among its parent's children that did not close: `{at, of}`.
  */
 sibling: Sibling | null, };
-export type Press = "deny" | "approve" | "dismiss" | "land" | "close";
+export type Press = "deny" | "approve" | "dismiss" | "land" | "close" | "merged";
 export type Progress = { steps: Array<string>, step: number, stuck: string | null, last_unix_ms: number, now: ProgressNow | null, running: Array<string> | null, };
 export type ProgressNow = { line: string, said: boolean, };
 export type ProjectAdded = { added: string, };
@@ -553,6 +561,12 @@ export type ProjectId = number;
 export type ProjectRef = { id: ProjectId, name: string, };
 export type ProjectRemoved = { removed: number, halted: number, };
 export type ProjectView = { id: ProjectId, name: string, worktrees: Array<WorktreeView>, };
+export type PullRequest = { url: string, 
+/**
+ * The commit of the remote's default branch the branch was moved onto: an ancestor of the
+ * branch's head, so `base..head` is the pull request's own work.
+ */
+base: string, };
 export type PushView = { public_key: string, choices: Choices, muted: Array<number>, };
 export type Question = { stamp: string, options: Array<QuestionOption>, screen: Array<string>, request: QuestionRequest | null, };
 export type QuestionOption = { key: string, label: string, };
@@ -963,6 +977,17 @@ look: Look, left_open: Array<string>,
  * no change to the repository ends the task. ref: docs/tasks.md "Artifacts"
  */
 artifacts: Array<string>, notes: string, 
+/**
+ * The one question only the owner can answer; empty for none. A done result with a question
+ * is a blocked one: the task waits on the owner with this as its row.
+ * ref: docs/tasks.md "Ready"
+ */
+question: string, 
+/**
+ * The pull request on the remote that is this task's deliverable, when the worker pushed
+ * its branch to one; both empty for none. ref: docs/tasks.md "Ready"
+ */
+pull_request: PullRequest, 
 /**
  * Durable project knowledge a later task needs; empty when there is none. The lead
  * folds it into its notes on rotation. ref: docs/tasks.md "Memo"

@@ -6,8 +6,10 @@
 use super::chat_host::ApprovalLine;
 use super::needs::what;
 use super::store::TaskDir;
-use super::view::{check_outcomes, clip, read_result, resolving_conflict};
-use super::{AfterKind, LogEvent, ReviewVerdict, TaskRecord, TaskState, WaitOn, Waiting};
+use super::view::{check_outcomes, clip, read_result, readable_title, resolving_conflict};
+use super::{
+    AfterKind, LogEvent, PullRequest, ReviewVerdict, TaskRecord, TaskState, WaitOn, Waiting,
+};
 use crate::config::project::load_task_config;
 use serde::Serialize;
 use serde_json::Value;
@@ -264,7 +266,9 @@ pub fn stopped(dir: &TaskDir, record: &TaskRecord) -> bool {
 /// Whether the task's project lands by itself (`tasks.land.auto`); an unreadable config does
 /// not. ref: docs/tasks.md "Landing"
 pub fn land_auto(record: &TaskRecord) -> bool {
-    load_task_config(&record.project_path).is_ok_and(|settings| settings.land_auto)
+    // ^ A pull request is merged on the remote by the owner: nothing lands by itself.
+    record.pull_request.is_none()
+        && load_task_config(&record.project_path).is_ok_and(|settings| settings.land_auto)
 }
 
 /// Whether a ready task is the review job's: the project lands by itself, it changed the
@@ -1015,8 +1019,10 @@ fn ready(
     status.sentence.pop();
     status.sentence.push_str(&format!(": {}", ask.label));
     status.head_len = status.sentence.len();
+    // ^ A label that is a question ends itself: no full stop after its mark.
+    let stop = if ask.label.ends_with('?') { "" } else { "." };
     status.sentence.push_str(&format!(
-        ". {}.",
+        "{stop} {}.",
         upper_first(&checks).trim_end_matches('.')
     ));
     status.label = format!("Ready: {}", ask.label);
@@ -1043,13 +1049,26 @@ pub struct ReadyAsk {
     pub lands: String,
     /// It changed nothing: a close ends it.
     pub close: bool,
+    /// Its deliverable is a pull request: the owner merges it there, and the button then ends
+    /// the task here (`Press::Merged`).
+    pub merge: bool,
 }
 
-/// Where a ready task's change goes: "on main", or "into #4" for a child.
+/// The longest "what it is" of a ready ask's line.
+const READY_WHAT_CHARS: usize = 60;
+
+/// "GitHub PR 33", or "its pull request" when the url has no number.
+fn pull_request_name(pr: &PullRequest) -> String {
+    pr.number()
+        .map_or_else(|| "its pull request".into(), |n| format!("GitHub PR {n}"))
+}
+
+/// Where a ready task's change goes: "on main", "into #4" for a child, or "in GitHub PR 33".
 pub fn target(record: &TaskRecord) -> String {
-    match record.parent {
-        Some(parent) => format!("into #{parent}"),
-        None => format!("on {}", record.default_branch),
+    match (&record.pull_request, record.parent) {
+        (Some(pr), _) => format!("in {}", pull_request_name(pr)),
+        (None, Some(parent)) => format!("into #{parent}"),
+        (None, None) => format!("on {}", record.default_branch),
     }
 }
 
@@ -1070,6 +1089,7 @@ pub fn ready_ask(
             count(files as usize, "file")
         ),
     };
+    let merge = record.pull_request.is_some() && !unchanged;
     let ask = |row: &str, label: &str, head: &str, check: String| ReadyAsk {
         row: row.into(),
         label: label.into(),
@@ -1077,6 +1097,7 @@ pub fn ready_ask(
         check,
         lands: lands.clone(),
         close: false,
+        merge,
     };
     if let Some(waiting) = &record.waiting {
         if waiting.on == WaitOn::LandStopped {
@@ -1129,12 +1150,38 @@ pub fn ready_ask(
                 total if total == passed => "the checks passed".into(),
                 total => format!("{passed} of {total} checks passed"),
             };
-            ask(
-                "open and Land",
-                "Land it",
-                &format!("Land it: {ran}."),
-                upper_first(&ran),
-            )
+            // ^ What it is, in one line the owner reads without opening the task.
+            let what = clip(
+                &readable_title(dir, record).unwrap_or_else(|| format!("task #{}", record.id)),
+                READY_WHAT_CHARS,
+            );
+            match &record.pull_request {
+                Some(pr) => {
+                    let name = pull_request_name(pr);
+                    // ^ Only wsx's own checks prove anything here; GitHub's CI is not read.
+                    let proof = match outcomes.len() {
+                        0 => "no check proves it".to_string(),
+                        _ => ran.clone(),
+                    };
+                    let head = format!("{name} ({what}): {proof}; merge it?");
+                    ask(
+                        &head,
+                        &format!("{name}: merge it?"),
+                        &head,
+                        upper_first(&ran),
+                    )
+                }
+                None => {
+                    let decision = match load_task_config(&record.project_path)
+                        .is_ok_and(|settings| settings.land_pr && record.parent.is_none())
+                    {
+                        true => format!("open a pull request into {}?", record.default_branch),
+                        false => format!("land it {}?", target(record)),
+                    };
+                    let head = format!("{what}: {decision}");
+                    ask(&head, &decision, &head, upper_first(&ran))
+                }
+            }
         }
     };
     let close = unchanged;

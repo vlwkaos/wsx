@@ -71,7 +71,7 @@ pub mod usage;
 pub mod view;
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Largest prompt, steer or add, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -347,6 +347,11 @@ pub struct TaskRecord {
     /// change; overlaps use them with `paths` (docs/tasks.md "Store").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
+    /// The pull request the worker's branch is the deliverable of: the work ends there, the
+    /// merge is GitHub's, and the count of `commits` and `paths` is from its `base`.
+    /// ref: docs/tasks.md "Ready"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PullRequest>,
     /// `task new --title`; without one the title comes from the prompt (`view::title`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -1399,9 +1404,53 @@ pub struct WorkerResult {
     /// no change to the repository ends the task. ref: docs/tasks.md "Artifacts"
     pub artifacts: Vec<String>,
     pub notes: String,
+    /// The one question only the owner can answer; empty for none. A done result with a question
+    /// is a blocked one: the task waits on the owner with this as its row.
+    /// ref: docs/tasks.md "Ready"
+    pub question: String,
+    /// The pull request on the remote that is this task's deliverable, when the worker pushed
+    /// its branch to one; both empty for none. ref: docs/tasks.md "Ready"
+    pub pull_request: PullRequest,
     /// Durable project knowledge a later task needs; empty when there is none. The lead
     /// folds it into its notes on rotation. ref: docs/tasks.md "Memo"
     pub memo: String,
+}
+
+impl WorkerResult {
+    /// What the owner is asked: the question, else a blocked result's summary.
+    pub fn asked(&self) -> &str {
+        match self.question.trim().is_empty() {
+            true => &self.summary,
+            false => &self.question,
+        }
+    }
+
+    /// A done result that asks the owner is a blocked one: the host knows the question.
+    pub fn normalized(mut self) -> Self {
+        if self.status == "done" && !self.question.trim().is_empty() {
+            self.status = "blocked".into();
+        }
+        self
+    }
+}
+
+/// A pull request on the remote: its page and the commit its own commits start from.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(default)]
+pub struct PullRequest {
+    pub url: String,
+    /// The commit of the remote's default branch the branch was moved onto: an ancestor of the
+    /// branch's head, so `base..head` is the pull request's own work.
+    pub base: String,
+}
+
+impl PullRequest {
+    /// The number at the end of its url, `33` of `.../pull/33`.
+    pub fn number(&self) -> Option<&str> {
+        let last = self.url.trim_end_matches('/').rsplit('/').next()?;
+        (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then_some(last)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1433,6 +1482,43 @@ pub struct Look {
     /// The path of each image or short MP4 video under `.work/look/` in the working copy, kept
     /// with the task; never committed.
     pub pictures: Vec<String>,
+}
+
+/// The reader's pass of a review: added to the review job's prompt when the diff changes what
+/// a person reads or clicks (`skills::kinds` names `ui`), not otherwise. ref: docs/tasks.md "Review"
+pub const READER_PASS: &str = "The diff changes words or screens a person reads or clicks, so \
+    also read them from the reader's side. Render the changed words with real current examples \
+    (the status of live tasks through the changed code, or the strings the tests produce). Each \
+    line must say what the thing is and what to do without opening anything. No internal term \
+    (land, open, revision, r3, base) may be its only explanation. A line that fails is a finding: \
+    the line, what a reader would misread, and better words.";
+
+/// What a review job is told: it reads and changes nothing, lands what does what was asked, and
+/// asks for changes otherwise. `paths`: the files of the diff, which decide the reader's pass.
+/// `project`: `tasks.workflow.review`.
+pub fn review_instructions(
+    (default_branch, working_copy): (&str, &Path),
+    project: &str,
+    paths: &[String],
+) -> String {
+    let mut text = format!(
+        "You review a task before it lands on {default_branch}. You read; you change nothing. The \
+         user message holds what the task was asked and its diff; read more of the working copy \
+         ({}) when the diff alone does not show whether the change is right. Land it when it \
+         does what was asked, its checks prove it, and it adds no bug, no security hole and no \
+         dead code. Otherwise ask for changes: each finding names the file and line, what is \
+         wrong and what to do, at most 10, most important first. Do not ask for style changes \
+         or for work the task was not asked to do.",
+        working_copy.display()
+    );
+    if skills::kinds(paths).contains(&"ui") {
+        text.push(' ');
+        text.push_str(READER_PASS);
+    }
+    if !project.trim().is_empty() {
+        text.push_str(&format!(" The project says: {}", project.trim()));
+    }
+    text
 }
 
 /// JSON Schema of a review job's answer: `land` or `changes`, with the findings a change
@@ -1492,7 +1578,7 @@ pub fn worker_result_schema() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["status", "summary", "changed", "decisions", "evidence", "look", "left_open", "artifacts", "notes", "memo"],
+        "required": ["status", "summary", "changed", "decisions", "evidence", "look", "left_open", "artifacts", "notes", "question", "pull_request", "memo"],
         "properties": {
             "status": { "type": "string", "enum": ["done", "blocked", "waits_on", "failed"] },
             "summary": text,
@@ -1508,6 +1594,8 @@ pub fn worker_result_schema() -> serde_json::Value {
             "left_open": { "type": "array", "items": text },
             "artifacts": { "type": "array", "items": text },
             "notes": text,
+            "question": text,
+            "pull_request": pair("url", "base"),
             "memo": text,
         },
     })

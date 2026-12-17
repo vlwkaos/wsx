@@ -39,8 +39,8 @@ export function useRowAction(key) {
 
 // wsx's own buttons (wsx-core `AskKind::buttons`): each one's word and tone, and what the
 // pressed one reads while its press runs.
-const BUTTONS = { deny: ["Deny", "danger"], approve: ["Approve", "accent"], dismiss: ["Dismiss"], land: ["Land", "accent"], close: ["Close", "accent"] };
-const PRESSING = { Approve: "Approving…", Deny: "Denying…", Land: "Landing…", Close: "Closing…", Dismiss: "Dismissing…" };
+const BUTTONS = { deny: ["Deny", "danger"], approve: ["Approve", "accent"], dismiss: ["Dismiss"], land: ["Land", "accent"], close: ["Close", "accent"], merged: ["It is merged: end the task", "accent"] };
+const PRESSING = { Approve: "Approving…", Deny: "Denying…", Land: "Landing…", Close: "Closing…", "It is merged: end the task": "Ending…", Dismiss: "Dismissing…" };
 
 // The buttons of one ask and its error: `button` makes one that reads what it is doing once
 // pressed (docs/web-client-tasks.md "Presses").
@@ -78,7 +78,8 @@ export function AskActions({ project, room, need }) {
   const quote = need.ask ?? (need.task != null ? { task: need.task, line: need.line } : null);
   const send = (words) => () => api(`api/tasks/${project}/say`, { method: "POST", json: { text: words, ...(quote != null && { quote }), ...asThread(need.thread), ...(room ? { chat: room } : {}) }, timeout: 60_000 });
   const item = { kind: need.kind, task: need.task, approval: need.id, ask: need.ask };
-  const decide = (action) => () => act(project, item, action);
+  // ^ Merged ends the task as a land does: the host's land of a pull request task ends it.
+  const decide = (action) => () => act(project, item, action === "merged" ? "land" : action);
   const own = (press) => button(BUTTONS[press][0], decide(press), BUTTONS[press][1]);
   return html`
     ${need.options.length > 0 && html`<div class="ask-options" role="group" aria-label="Choices">${need.options.map((option) => button(option, send(option), null, false))}</div>`}

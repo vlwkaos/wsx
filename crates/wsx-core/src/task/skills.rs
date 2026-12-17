@@ -225,8 +225,18 @@ pub fn kinds(paths: &[String]) -> Vec<&'static str> {
         let (stem, ext) = file.rsplit_once('.').unwrap_or((file, ""));
         let dirs = &parts[..parts.len().saturating_sub(1)];
         let in_dir = |names: &[&str]| dirs.iter().any(|dir| names.contains(dir));
-        if in_dir(&["ui", "web", "views", "components", "pages", "tui"])
-            || ["tsx", "jsx", "vue", "svelte", "css", "scss", "html"].contains(&ext)
+        // ^ Words a person reads also live in files named for them (`status.rs`, `strings.json`).
+        if in_dir(&[
+            "ui",
+            "web",
+            "views",
+            "components",
+            "pages",
+            "tui",
+            "i18n",
+            "locales",
+        ]) || ["tsx", "jsx", "vue", "svelte", "css", "scss", "html"].contains(&ext)
+            || ["status", "messages", "strings", "labels", "words"].contains(&stem)
         {
             found.push("ui");
         }

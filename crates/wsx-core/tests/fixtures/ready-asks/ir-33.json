@@ -1,0 +1,82 @@
+{
+  "record": {
+    "id": 33,
+    "project": "ir",
+    "default_branch": "main",
+    "base": "783ca99918442e8c1589e9c0f982267917d9f538",
+    "branch": "wsx/t33",
+    "adapter": "claude",
+    "model": "opus",
+    "checks": [],
+    "agent_session": "53c10052-01a0-4ef9-8a89-37e44d42d455",
+    "state": "waiting",
+    "revision": 1,
+    "paths": [
+      ".gitignore",
+      "AGENTS.md",
+      "CHANGELOG.md",
+      "Cargo.lock",
+      "Cargo.toml",
+      "research/phonetic-matching.md",
+      "research/phonetic-set-spec.md",
+      "scripts/eval-matrix.sh",
+      "scripts/kaggle/ci.sh",
+      "scripts/kaggle/lib.sh",
+      "scripts/phonetic/bm25-arms.sh",
+      "scripts/phonetic/build.py",
+      "scripts/phonetic/fires.py",
+      "scripts/phonetic/subset.py",
+      "src/daemon.rs",
+      "src/main.rs",
+      "src/search/hybrid.rs",
+      "src/search/mod.rs",
+      "src/search/phonetic.rs",
+      "test-data/phonetic/corpus.jsonl",
+      "test-data/phonetic/qrels/test.tsv",
+      "test-data/phonetic/queries.jsonl",
+      "tests/e2e_phonetic.rs",
+      "tests/support/mod.rs"
+    ],
+    "paths_total": 24,
+    "commits": 3,
+    "created_by": "chat:ir",
+    "title": "research: phonetic matching of unseen terms",
+    "created_unix_ms": 1797475372742,
+    "updated_unix_ms": 1797482860688,
+    "state_unix_ms": 1797482858922,
+    "reviewed": true,
+    "project_id": "demo-0a1b2c3d",
+    "project_path": "/p",
+    "working_copy": "/p-t",
+    "pane_id": null,
+    "waiting": {
+      "on": "owner",
+      "reason": "May I push wsx/t33, and will you push the workflow commit 95e16d9?"
+    }
+  },
+  "result": {
+    "revision": 1,
+    "result": {
+      "status": "done",
+      "summary": "May I push wsx/t33, and will you push the workflow commit 95e16d9? The vector and hybrid numbers can't run until both are on GitHub.\n\nI re-ran vet from the skill file. This pass found nothing new, so there was nothing to commit; the review fixes are already in 56f3cd4 and 948aba6. Turning `IR_PHONETIC` on now changes only what a result holds, never which tier answers:\n- **Filtered searches:** both tiers decide the shortcut, including its filter count, before the phonetic hits join (`src/main.rs`",
+      "decisions": [],
+      "changed": [
+        "Names written in another script can find their passage (IR_PHONETIC)",
+        "Cross-script name test set (600 queries) with bm25 results and a report",
+        "Turning the channel on never changes which search tier answers"
+      ],
+      "evidence": [],
+      "look": {
+        "say": "",
+        "pictures": []
+      },
+      "left_open": [],
+      "artifacts": [],
+      "notes": "",
+      "memo": "",
+      "question": "May I push wsx/t33, and will you push the workflow commit 95e16d9?"
+    },
+    "checks": [],
+    "denials": []
+  }
+}

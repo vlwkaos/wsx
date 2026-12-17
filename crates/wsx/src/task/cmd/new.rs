@@ -372,6 +372,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         paths: Vec::new(),
         paths_total: 0,
         commits: 0,
+        pull_request: None,
         files,
         title,
         created_by: actor(),

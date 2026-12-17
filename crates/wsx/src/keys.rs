@@ -144,6 +144,8 @@ pub enum Need {
     None,
     Land,
     Close,
+    /// A pull request task: the owner merged it on the remote, and this ends the task.
+    Merged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -261,6 +263,7 @@ pub const CHAT: &[Key] = &[
     key(Cmd::Apply, &[C('a')], |c| c.item == Card::Copy, "(a)pply", "Apply a private chat's changes (y confirms)"),
     key(Cmd::Drop, &[C('D')], |c| c.item == Card::Copy, "(D)rop", "Drop a private chat's changes (y confirms)"),
     key(Cmd::Land, &[C('L')], |c| c.need == Need::Land, "(L)and", "Land the task of this thread (y confirms)"),
+    key(Cmd::Land, &[C('L')], |c| c.need == Need::Merged, "(L) merged, end task", "The pull request of this thread is merged: end the task (y confirms)"),
     key(Cmd::Close, &[C('c'), C('L')], |c| c.need == Need::Close, "(c)lose", "Close the task of this thread (y confirms)"),
     Key { label: "1-6", ..key(Cmd::Choose, DIGITS, |c| c.choices > 0, "(1-{n})choose", "Send that choice of the thread's question") },
     key(Cmd::Open, &[Enter, C('l')], |c| c.openable, "(enter)open", "Open what is selected: a task, a question, changes, a link, a #n, a thread"),

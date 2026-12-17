@@ -48,7 +48,9 @@ Each user message is a small script of words:
   DRIP <file>  (worker) write a text line every second of the turn until <file> exists: a long turn with output
   BIG          a model call of 400k tokens (two lines of one call), past the worker's rotateTokens; none
                in a conversation that opens with handoff notes
-  OWNERQ       (worker) the summary's last line is a question for the owner
+  OWNERQ       (worker) a done result whose `question` asks the owner
+  PRSTACK <file>  (worker) first commit <file> as the remote's own work, then name that commit as the
+               `base` of the result's pull request (WORK's commit is the task's own)
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
   SIMPLIFY     (worker) a Read of the simplify skill's SKILL.md in the turn; SKILL <name> reads that
                skill's SKILL.md; PSKILL <name> reads the project's own skill of that name
@@ -712,6 +714,16 @@ def main():
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(1)
         blocked = bool(denials) and 'NEEDS' in words
+        pr_base = ''
+        if 'PRSTACK' in words:
+            own_repo()
+            name = words[words.index('PRSTACK') + 1]
+            with open(name, 'w') as out:
+                out.write('upstream\n')
+            subprocess.run(['git', 'add', name], check=True)
+            subprocess.run(['git', '-c', 'user.name=fake', '-c', 'user.email=fake@example.invalid',
+                            'commit', '-q', '-m', 'upstream ' + name], check=True)
+            pr_base = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
         if not blocked and 'WORK' in words:
             name = words[words.index('WORK') + 1]
             emit({'type': 'assistant', 'message': {'content': [
@@ -792,8 +804,8 @@ def main():
         summary = 'did: ' + text + (' | steers: ' + '; '.join(steers) if steers else '')
         if 'THREEQ' in words:
             summary = 'Three questions for you:\n1. Which type, 15 or 13?\n2. Keep the old name?\n3. Land it as it is?'
-        if 'OWNERQ' in words:
-            summary += '\nWhich of the two layouts do you want?'
+        question = 'Which of the two layouts do you want?' if 'OWNERQ' in words else ''
+        pull_request = {'url': 'https://github.com/o/r/pull/33' if pr_base else '', 'base': pr_base}
         if 'BGRESULT' in words:
             emit({'type': 'system', 'subtype': 'background_tasks_changed', 'session_id': session,
                   'tasks': [{'task_id': 'bg1', 'task_type': 'local_bash', 'description': 'check-run wait'}]})
@@ -806,6 +818,7 @@ def main():
                                         'evidence': [{'check': 'the fixture ran', 'proof': 'fake-claude-stream.py'}] if status == 'done' else [],
                                         'look': look,
                                         'left_open': ['nothing real'], 'artifacts': artifacts, 'notes': '',
+                                        'question': question, 'pull_request': pull_request,
                                         'memo': rest_of_line(text, 'MEMO') if 'MEMO' in words else ''}})
         if 'BGRESULT' in words:
             # ^ The job ends after the result; this fixture starts no turn for its notice.
