@@ -205,14 +205,18 @@ pub fn stop_host(dir: &ChatDir, main: &Path) -> anyhow::Result<()> {
 /// `projects` whose session is gone starts again (it resumes its wait: a usage limit, the
 /// check queue, an `after` dependency, an auto land), and so does the repo service of each
 /// project that has a task store. `wsx` is the file the sessions run. Each error names the
-/// task or service that did not start.
+/// task or service that did not start. `keep_going` is asked before each project, task and
+/// service: a daemon that is stopping ends the pass.
 /// ref: docs/tasks.md "Host" (After a wsxd cold start)
-pub fn revive(wsx: &Path, projects: &[PathBuf]) -> Vec<String> {
+pub fn revive(wsx: &Path, projects: &[PathBuf], keep_going: &dyn Fn() -> bool) -> Vec<String> {
     let mut errors = Vec::new();
     let Ok((config, _)) = crate::config::global::GlobalConfig::load() else {
         return errors;
     };
     for project in &config.projects {
+        if !keep_going() {
+            break;
+        }
         if !projects
             .iter()
             .any(|known| crate::fs_util::same_folder(known, &project.path))
@@ -221,6 +225,9 @@ pub fn revive(wsx: &Path, projects: &[PathBuf]) -> Vec<String> {
         }
         let project_id = store::project_id(&project.name, &project.path);
         for (dir, record) in super::view::project_tasks(&project_id).unwrap_or_default() {
+            if !keep_going() {
+                return errors;
+            }
             let Ok(record) = record else { continue };
             let silent = || {
                 super::call_host(
@@ -237,7 +244,7 @@ pub fn revive(wsx: &Path, projects: &[PathBuf]) -> Vec<String> {
                 }
             }
         }
-        if store::project_dir(&project_id).is_ok_and(|dir| dir.is_dir()) {
+        if keep_going() && store::project_dir(&project_id).is_ok_and(|dir| dir.is_dir()) {
             let launch = |label, argv| {
                 crate::ops::create_session_launch(
                     &crate::runtime::Client::local(),

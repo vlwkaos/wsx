@@ -309,7 +309,9 @@ pub(crate) fn spawn_cold_recovery(
                 .map(|project| project.path.clone())
                 .collect()
         };
-        revive_task_hosts(&projects);
+        // ^ On its own thread, which shutdown never joins: a stopped accept loop answers nobody,
+        // so each call revive makes back to this daemon would wait out `IO_TIMEOUT`.
+        thread::spawn(move || revive_task_hosts(&daemon, &projects));
     })
 }
 
@@ -317,8 +319,9 @@ pub(crate) fn spawn_cold_recovery(
 /// so the task hosts and repo services that were running come back here, without a request
 /// to them: a task waiting on a limit, the check queue, an `after` dependency or an auto land
 /// would otherwise stay stuck. They start through the wsx file beside wsxd, as clients of this
-/// daemon; a wsxd with no wsx beside it starts none.
-fn revive_task_hosts(projects: &[PathBuf]) {
+/// daemon; a wsxd with no wsx beside it starts none. It gives up once the daemon is stopping
+/// (a stop, a signal or a handoff).
+fn revive_task_hosts(daemon: &Daemon, projects: &[PathBuf]) {
     let Some(wsx) = std::env::current_exe()
         .ok()
         .and_then(|exe| Some(exe.parent()?.join("wsx")))
@@ -326,7 +329,8 @@ fn revive_task_hosts(projects: &[PathBuf]) {
     else {
         return;
     };
-    for error in wsx_core::task::replace::revive(&wsx, projects) {
+    for error in wsx_core::task::replace::revive(&wsx, projects, &|| !lock(&daemon.state).stopping)
+    {
         eprintln!("wsxd revive: {error}");
     }
 }
