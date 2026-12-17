@@ -12,6 +12,7 @@
 use crate::fs_util::{write_atomic, AtomicWrite};
 use anyhow::{bail, Context, Result};
 use std::fs;
+use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 
 /// A saved file of one owner.
@@ -116,4 +117,31 @@ pub fn open_all(rows: &[&Saved], owner: &str, dir: &Path) -> Result<()> {
 /// The rows of wsx-core's owners; wsxd and the web server keep their own.
 pub fn core_rows() -> Vec<&'static Saved> {
     crate::task::chat_saved::ROWS.to_vec()
+}
+
+/// `bytes` of the JSON file `what` as a `T`. One field of its top level that no longer parses is
+/// dropped for its default, with a note on stderr, so a change to one field's type stops no
+/// owner; `strict` names the fields whose loss does harm (an id that would repeat, a record's
+/// identity): those fail the read as they always did. `T` must have a default for what is dropped.
+pub fn tolerant<T: DeserializeOwned>(bytes: &[u8], what: &Path, strict: &[&str]) -> Result<T> {
+    let first = match serde_json::from_slice(bytes) {
+        Ok(value) => return Ok(value),
+        Err(error) => error,
+    };
+    let context = || format!("cannot parse {}", what.display());
+    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_slice(bytes) else {
+        return Err(first).with_context(context);
+    };
+    let keys: Vec<String> = fields.keys().cloned().collect();
+    for key in keys.iter().filter(|key| !strict.contains(&key.as_str())) {
+        let alone = serde_json::Map::from_iter([(key.clone(), fields[key].clone())]);
+        if let Err(error) = serde_json::from_value::<T>(alone.into()) {
+            // ^ A field alone fails for a missing sibling too: only a field's own error drops it.
+            if !error.to_string().starts_with("missing field") {
+                eprintln!("note: {}: dropped {key}: {error}", what.display());
+                fields.remove(key);
+            }
+        }
+    }
+    serde_json::from_value(fields.into()).map_err(|_| first).with_context(context)
 }

@@ -757,8 +757,11 @@ impl TaskDir {
 
     pub fn read_record(&self) -> Result<TaskRecord> {
         let bytes = read_bounded(&self.file(RECORD_FILE), MAX_RECORD_BYTES)?;
-        let record: TaskRecord = serde_json::from_slice(&bytes)
-            .with_context(|| format!("cannot parse {}", self.file(RECORD_FILE).display()))?;
+        let record: TaskRecord = crate::saved::tolerant(
+            &bytes,
+            &self.file(RECORD_FILE),
+            &["id", "project_id", "state", "revision"],
+        )?;
         if record.id != self.id || record.project_id != self.project_id {
             bail!("{} names another task", self.file(RECORD_FILE).display());
         }
@@ -1606,8 +1609,8 @@ impl ChatDir {
         let Some(bytes) = self.read_state_bytes()? else {
             return Ok(Default::default());
         };
-        serde_json::from_slice(&bytes)
-            .with_context(|| format!("cannot parse {}", self.state_file().display()))
+        // ^ Its `next_id` stays strict: a lost one would give an id twice.
+        crate::saved::tolerant(&bytes, &self.state_file(), &["next_id"])
     }
 
     /// `state.json` as written, none before a host's first write; the topics move reads it raw.

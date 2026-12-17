@@ -304,8 +304,8 @@ impl Turn {
 
     /// The record in `folder`, if a turn ran there.
     pub fn read(folder: &Path) -> Option<Self> {
-        let bytes = std::fs::read(folder.join(TURN_FILE)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        let path = folder.join(TURN_FILE);
+        crate::saved::tolerant(&std::fs::read(&path).ok()?, &path, &[]).ok()
     }
 
     /// The open turn in `folder` past its deadline: its host did not end it (an older host,
