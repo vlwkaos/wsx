@@ -77,6 +77,15 @@ pub enum Action {
         row: u16,
         delta: i8,
     },
+    /// The left button moved while it is down, and let go (a selection in the chat's messages).
+    MouseDrag {
+        col: u16,
+        row: u16,
+    },
+    MouseUp {
+        col: u16,
+        row: u16,
+    },
     Resize,
     FocusGained,
     None,

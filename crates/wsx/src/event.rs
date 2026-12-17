@@ -490,6 +490,14 @@ fn translate_mouse(mouse: MouseEvent) -> Action {
             col: mouse.column,
             row: mouse.row,
         },
+        MouseEventKind::Drag(MouseButton::Left) => Action::MouseDrag {
+            col: mouse.column,
+            row: mouse.row,
+        },
+        MouseEventKind::Up(MouseButton::Left) => Action::MouseUp {
+            col: mouse.column,
+            row: mouse.row,
+        },
         MouseEventKind::ScrollUp | MouseEventKind::ScrollLeft => Action::MouseScroll {
             col: mouse.column,
             row: mouse.row,

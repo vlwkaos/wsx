@@ -136,7 +136,10 @@ impl App {
             // then entered or shown as a key's would be.
             if matches!(
                 action,
-                Action::MouseClick { .. } | Action::MouseScroll { .. }
+                Action::MouseClick { .. }
+                    | Action::MouseScroll { .. }
+                    | Action::MouseDrag { .. }
+                    | Action::MouseUp { .. }
             ) {
                 home.mouse(&action);
                 let Some(view) = &mut home.view else {
@@ -145,7 +148,14 @@ impl App {
                 if let Some(id) = view.chat.task.take() {
                     view.open_task(id);
                 }
-                if let Some(id) = view.chat.session.take() {
+                let session = view.chat.session.take();
+                // ^ What a drag selected goes to the terminal's clipboard.
+                if let Some(text) = view.chat.copied.take() {
+                    if let Err(error) = crate::tui::copy_to_clipboard(text.as_bytes()) {
+                        self.set_error(format!("Clipboard write failed: {error}"));
+                    }
+                }
+                if let Some(id) = session {
                     return self.action_open_session(runtime::SessionId(id), terminal);
                 }
                 return Ok(());

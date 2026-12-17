@@ -581,6 +581,10 @@ pub struct ChatScreen {
     pub scroll: usize,
     /// ^ The furthest scroll the last frame could show, so `k` stops at the oldest line.
     pub max_scroll: Cell<usize>,
+    /// What a drag selects in the messages, on the frame it began on (`ui::chat_select`).
+    pub select: Option<crate::ui::chat_select::Select>,
+    /// What a drag copied, for the app to put on the terminal's clipboard.
+    pub copied: Option<String>,
     pub focus: Focus,
     /// The selected link, as `links` names it; Enter opens it.
     pub link: Option<(u64, usize)>,
@@ -741,6 +745,8 @@ impl ChatScreen {
             notice: None,
             scroll: 0,
             max_scroll: Cell::new(0),
+            select: None,
+            copied: None,
             focus: Focus::Chat,
             link: None,
             session: None,
@@ -1225,6 +1231,66 @@ impl ChatScreen {
     }
 
     /// A click on the chat's messages: the keys go to them, and on a link it opens as Enter does.
+    /// The pointer went down on the messages at `line`, `col`, of the `rows` lines in view from
+    /// line `first`: a selection begins on that frame, and a click is told on release (`release`).
+    pub fn press(&mut self, first: usize, rows: usize, line: usize, col: usize) {
+        self.give_keys();
+        let width = self.area.get().0;
+        let (lines, _) = self.wrapped(width);
+        let end = (first + rows).min(lines.len());
+        self.select = Some(crate::ui::chat_select::Select::new(
+            lines.slice(first, end),
+            first,
+            width,
+            line,
+            col,
+        ));
+    }
+
+    /// The pointer moved with the button down, to `line`, `col`.
+    pub fn drag(&mut self, line: usize, col: usize) {
+        if let Some(select) = self.select.as_mut().filter(|select| !select.done) {
+            select.drag(line, col);
+        }
+    }
+
+    /// The button went up at `at`: a press that moved copied the words it selected, and stays lit
+    /// until a key or the wheel; one that did not is a click.
+    pub fn release(&mut self, at: Option<(usize, usize)>) {
+        let Some(mut select) = self.select.take().filter(|select| !select.done) else {
+            return;
+        };
+        if !select.moved() {
+            if let Some((line, col)) = at {
+                self.click_message(line, col);
+            }
+            return;
+        }
+        let text = select.text();
+        if !text.is_empty() {
+            let lines = text.lines().count();
+            self.notice = Some((
+                format!(
+                    "{lines} {} copied · Esc clears",
+                    if lines == 1 { "line" } else { "lines" }
+                ),
+                false,
+            ));
+            self.copied = Some(text);
+        }
+        select.done = true;
+        self.select = Some(select);
+    }
+
+    /// Back to the newest message: the chip over the messages, as `G` does.
+    pub fn to_newest(&mut self) {
+        if self.around.is_some() {
+            self.newest();
+        } else {
+            self.scroll_to(0);
+        }
+    }
+
     pub fn click_message(&mut self, line: usize, col: usize) {
         self.give_keys();
         if let Some(link) = self.link_at(line, col) {
@@ -1243,6 +1309,7 @@ impl ChatScreen {
     /// The wheel: the messages scroll, the message line having the keys or not; a file or the
     /// media list in place of them scrolls by its own keys.
     pub fn wheel(&mut self, delta: i8) {
+        self.select = None;
         let lines = i32::from(delta) * WHEEL_LINES;
         match self.focus {
             Focus::File => self.scroll_file(lines),
@@ -1728,6 +1795,11 @@ impl ChatScreen {
     /// One key of the chat (input-mode actions: every character comes as `InputChar`).
     /// False when the chat closes.
     pub fn key(&mut self, action: &Action) -> bool {
+        // ^ A key lets go of the selection; Esc only that.
+        if self.select.take().is_some() && *action == Action::InputEscape {
+            self.notice = None;
+            return false;
+        }
         // ^ A page is the chat's height less a line; it pages in the message line too.
         if matches!(self.focus, Focus::Chat | Focus::Compose) {
             let page = i32::from(self.area.get().1).saturating_sub(1).max(1);
@@ -1957,8 +2029,7 @@ impl ChatScreen {
                     self.scroll_by(-delta as i32);
                 }
             }
-            (Cmd::Newest, _) if self.around.is_some() => self.newest(),
-            (Cmd::Newest, _) => self.scroll_to(0),
+            (Cmd::Newest, _) => self.to_newest(),
             (Cmd::Top, _) => {
                 // ^ The oldest line of the whole conversation: all of it is laid out.
                 self.want.set(usize::MAX);
@@ -2898,9 +2969,15 @@ mod tests {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
         chat.show_rows();
+        // ^ The chip on the last row counts the lines below, which is what grew.
+        let unchipped = |rows: Vec<String>| -> Vec<String> {
+            rows.into_iter()
+                .map(|row| row.split('↓').next().unwrap_or_default().to_string())
+                .collect()
+        };
         assert_eq!(
-            drawn(&chat, &areas),
-            before,
+            unchipped(drawn(&chat, &areas)),
+            unchipped(before.clone()),
             "rows after the view move nothing in it"
         );
         // ^ The scroll the owner moves on is the one drawn: one line more is one line up.

@@ -3,6 +3,7 @@
 use super::tests::{drawn, short_chat};
 use super::*;
 use crate::ui::chat_head::Head;
+use wsx_core::task::chat::{chat_rows, Names};
 
 fn areas() -> crate::chat_areas::Areas {
     let areas = crate::chat_areas::Areas::default();
@@ -49,7 +50,11 @@ fn a_thread_opens_where_its_task_state_says() {
         let chat = thread_chat(opens);
         drawn(&chat, &areas);
         let lines = chat.wrapped(58).0;
-        assert_eq!(lines[0].to_string(), "Fix it", "{opens:?}: the head is first");
+        assert_eq!(
+            lines[0].to_string(),
+            "Fix it",
+            "{opens:?}: the head is first"
+        );
         assert_eq!(
             chat.drawn.get() > 0,
             top,
@@ -74,4 +79,84 @@ fn a_head_sits_above_the_first_rows_lines() {
     let head = with.len() - without.len();
     assert!(head >= 5, "the head has its title, state, parts and rule");
     assert_eq!(with[head].to_string(), without[0].to_string());
+}
+
+/// A drag copies the words under it, a row to a line and none of the indent; the frame it began on
+/// stays while rows come; a key lets go of it, and a press that did not move is a click.
+#[test]
+fn a_drag_selects_on_its_own_frame_and_copies_only_words() {
+    let (mut chat, mut log) = short_chat(30);
+    let areas = areas();
+    drawn(&chat, &areas);
+    let shown = areas.messages.get();
+    let rows = usize::from(shown.height);
+    let at = |row: u16, col: u16| areas.message_cell(shown.x + col, shown.y + row).unwrap();
+    let (line, col) = at(2, 0);
+    chat.press(areas.first.get(), rows, line, col);
+    let (line, col) = at(6, 30);
+    chat.drag(line, col);
+    chat.release(Some((line, col)));
+    let text = chat.copied.take().expect("a drag copies");
+    assert!(text.lines().count() >= 5, "a line for each row it crossed");
+    assert!(text.contains("message"), "{text:?}");
+    assert!(
+        text.lines().all(|line| !line.starts_with(' ')),
+        "no indent is copied: {text:?}"
+    );
+    assert!(chat
+        .notice
+        .as_ref()
+        .is_some_and(|(words, _)| words.contains("copied")));
+    // ^ Rows that come while it is lit change nothing in its frame.
+    let held = chat.select.as_ref().unwrap().paint();
+    log.push(
+        serde_json::from_value(serde_json::json!({ "unix_ms": 999, "kind": "message",
+            "id": 99, "from": "owner", "text": "a newer message" }))
+        .unwrap(),
+    );
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    chat.show_rows();
+    areas.clear();
+    drawn(&chat, &areas);
+    assert_eq!(chat.select.as_ref().unwrap().paint(), held);
+    assert_eq!(areas.first.get(), chat.select.as_ref().unwrap().first);
+    // ^ Esc lets go of it and goes no further.
+    assert!(!chat.key(&Action::InputEscape));
+    assert!(chat.select.is_none());
+    // ^ A press that does not move copies nothing.
+    chat.press(areas.first.get(), rows, line, col);
+    chat.release(Some((line, col)));
+    assert!(chat.copied.is_none() && chat.select.is_none());
+    // ^ The wheel lets go too.
+    chat.press(areas.first.get(), rows, line, col);
+    chat.drag(line, col + 3);
+    chat.wheel(1);
+    assert!(chat.select.is_none());
+}
+
+/// Scrolled up from the newest, a chip says how many lines are below and takes a click to them.
+#[test]
+fn a_scrolled_up_chat_shows_a_chip_that_goes_to_the_newest() {
+    let (mut chat, _) = short_chat(30);
+    let areas = areas();
+    drawn(&chat, &areas);
+    assert_eq!(areas.newest.get(), ratatui::layout::Rect::default());
+    chat.scroll_by(14);
+    areas.clear();
+    drawn(&chat, &areas);
+    let chip = areas.newest.get();
+    assert!(chip.width > 0);
+    assert_eq!(
+        areas.at(chip.x, chip.y),
+        Some(crate::chat_areas::Spot::Newest)
+    );
+    assert_eq!(
+        chip.y + 1,
+        areas.messages.get().y + areas.messages.get().height
+    );
+    chat.to_newest();
+    areas.clear();
+    drawn(&chat, &areas);
+    assert_eq!(areas.newest.get(), ratatui::layout::Rect::default());
 }

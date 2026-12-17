@@ -778,6 +778,19 @@ impl Home {
     /// opens it as Enter does; on a row of Home it opens that chat. A popup or form of Home's own
     /// takes the wheel only. The app then enters a session link or shows a task link's task.
     pub fn mouse(&mut self, action: &Action) {
+        // ^ The button held and let go: the selection in the messages follows, on its own frame.
+        if let Action::MouseDrag { col, row } | Action::MouseUp { col, row } = *action {
+            let Some(view) = &mut self.view else {
+                return;
+            };
+            let at = self.areas.message_cell(col, row);
+            match (action, at) {
+                (Action::MouseUp { .. }, at) => view.chat.release(at),
+                (_, Some((line, col))) => view.chat.drag(line, col),
+                _ => {}
+            }
+            return;
+        }
         let (col, row, wheel) = match *action {
             Action::MouseClick { col, row } => (col, row, None),
             Action::MouseScroll { col, row, delta } => (col, row, Some(delta)),
@@ -838,7 +851,9 @@ impl Home {
                     view.region = Region::Chat;
                 }
             }
-            (Some(Spot::Messages { .. } | Spot::Chat), Some(delta)) => view.chat.wheel(delta),
+            (Some(Spot::Messages { .. } | Spot::Chat | Spot::Newest), Some(delta)) => {
+                view.chat.wheel(delta)
+            }
             (Some(Spot::Offer(_)), Some(delta)) => {
                 view.chat.key(&step(delta));
             }
@@ -851,8 +866,10 @@ impl Home {
             }
             (Some(Spot::Messages { line, col }), None) => {
                 view.region = Region::Chat;
-                view.chat.click_message(line, col);
+                let rows = usize::from(self.areas.messages.get().height);
+                view.chat.press(self.areas.first.get(), rows, line, col);
             }
+            (Some(Spot::Newest), None) => view.chat.to_newest(),
             (Some(Spot::Chat), None) => {
                 view.region = Region::Chat;
                 view.chat.give_keys();

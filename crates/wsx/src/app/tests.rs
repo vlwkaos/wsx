@@ -5560,14 +5560,7 @@ fn a_click_on_a_link_opens_it() {
     let messages = chats_home(&mut app).areas.messages.get();
     // ^ The body line is the message's last: `  see #7 for it`, the link at columns 6 and 7.
     let line = messages.y + messages.height - 1;
-    app.dispatch(
-        Action::MouseClick {
-            col: messages.x + 7,
-            row: line,
-        },
-        &mut terminal,
-    )
-    .unwrap();
+    click_through(&mut app, &mut terminal, messages.x + 7, line);
     let view = chats_home(&mut app).view.as_ref().unwrap();
     assert_eq!(view.detail, Some(7), "the task of the link opened");
 }
@@ -5593,14 +5586,12 @@ fn a_click_on_a_link_after_wide_characters_opens_it() {
     // ^ `  한글 안내 the notes now`: two cells of indent and ten of Korean, the link is 12..21.
     let run = chats_home(&mut app).areas.urls.borrow()[0].clone();
     assert_eq!((run.col, run.text.as_str()), (messages.x + 12, "the notes"));
-    app.dispatch(
-        Action::MouseClick {
-            col: messages.x + 20,
-            row: messages.y + messages.height - 1,
-        },
+    click_through(
+        &mut app,
         &mut terminal,
-    )
-    .unwrap();
+        messages.x + 20,
+        messages.y + messages.height - 1,
+    );
     let view = chats_home(&mut app).view.as_ref().unwrap();
     assert_eq!(
         view.chat.notice,
@@ -6063,14 +6054,7 @@ fn a_click_on_a_web_link_shows_its_address() {
         !words.contains("https"),
         "the address is not drawn: {words}"
     );
-    app.dispatch(
-        Action::MouseClick {
-            col: messages.x + 9,
-            row: line,
-        },
-        &mut terminal,
-    )
-    .unwrap();
+    click_through(&mut app, &mut terminal, messages.x + 9, line);
     let chat = &chats_home(&mut app).view.as_ref().unwrap().chat;
     assert_eq!(
         chat.notice,
@@ -6418,14 +6402,7 @@ fn a_click_on_an_image_line_goes_to_the_opener() {
         (last - 2, "docs/none.png: "),
         (last, "../secret.png: not a file of the project"),
     ] {
-        app.dispatch(
-            Action::MouseClick {
-                col: messages.x + 4,
-                row,
-            },
-            &mut terminal,
-        )
-        .unwrap();
+        click_through(&mut app, &mut terminal, messages.x + 4, row);
         let notice = chats_home(&mut app)
             .view
             .as_ref()
@@ -6693,8 +6670,7 @@ fn a_deploy_note_opens_its_tasks_and_its_sheet_from_the_drawn_screen() {
     let (tasks, y) = marks_on_last_row(&mut app, "#");
     assert_eq!(tasks.len(), 2, "each #n of the note is on the row");
     let click = |app: &mut App, terminal: &mut Tui, col: u16| {
-        app.dispatch(Action::MouseClick { col, row: y }, terminal)
-            .unwrap();
+        click_through(app, terminal, col, y);
     };
     let thread = |app: &mut App| chats_home(app).view.as_ref().unwrap().chat.thread.clone();
     click(&mut app, &mut terminal, tasks[1]);
@@ -7183,4 +7159,15 @@ fn the_media_list_ends_in_a_load_more_line_the_cursor_reaches() {
         footer.contains("(f)ilter") && footer.contains("(F)ilter task"),
         "{footer}"
     );
+}
+
+/// A click as a terminal sends it: the button down, then up on the same cell (a press on the
+/// messages is a click only when it lets go without moving).
+fn click_through(app: &mut App, terminal: &mut Tui, col: u16, row: u16) {
+    for action in [
+        Action::MouseClick { col, row },
+        Action::MouseUp { col, row },
+    ] {
+        app.dispatch(action, terminal).unwrap();
+    }
 }

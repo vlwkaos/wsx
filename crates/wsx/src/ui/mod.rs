@@ -2,6 +2,7 @@
 
 pub mod chat_head;
 pub mod chat_markdown;
+pub mod chat_select;
 mod chat_table;
 pub mod chat_transcript;
 pub mod chat_view;

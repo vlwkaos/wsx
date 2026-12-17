@@ -81,7 +81,10 @@ impl Head {
                 Style::default().fg(theme::TEXT_SUBTLE).bold(),
             ));
             for item in items {
-                for (at, part) in hard_wrap(item, width.saturating_sub(4)).into_iter().enumerate() {
+                for (at, part) in hard_wrap(item, width.saturating_sub(4))
+                    .into_iter()
+                    .enumerate()
+                {
                     let lead = if at == 0 { "  • " } else { "    " };
                     lines.push(Line::from(vec![
                         Span::styled(lead, Style::default().fg(theme::TEXT_SUBTLE)),

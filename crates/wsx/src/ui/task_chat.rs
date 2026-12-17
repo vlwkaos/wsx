@@ -91,7 +91,15 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let scroll = chat.place(&lines, from, height, max_scroll);
     let first = lines.len().saturating_sub(height + scroll);
     let end = (first + height).min(lines.len());
-    let mut lines_shown = lines.slice(first, end);
+    // ^ A selection holds the frame it began on, painted: rows that come or go move nothing in it.
+    let frozen = chat
+        .select
+        .as_ref()
+        .filter(|select| select.width == width && select.rows() <= height);
+    let (first, end, mut lines_shown) = match frozen {
+        Some(select) => (select.first, select.first + select.rows(), select.paint()),
+        None => (first, end, lines.slice(first, end)),
+    };
     // ^ Every match reversed, the current one also in a color (docs/tasks.md "TUI").
     let current = chat.found.min(matches.len().saturating_sub(1));
     let from = matches.partition_point(|(line, _)| *line < first);
@@ -140,7 +148,7 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     areas.messages.set(messages);
     areas.first.set(first);
     // ^ The web links in view, as the terminal's hyperlinks write them after the frame.
-    if shown > 0 {
+    if shown > 0 && frozen.is_none() {
         let top = messages.y;
         let mut runs = areas.urls.borrow_mut();
         for (line, columns, url, selected) in chat.urls_in(first, end) {
@@ -156,6 +164,23 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
                 selected,
             });
         }
+    }
+    // ^ Scrolled up from the newest: a chip on the last row says how many lines are below, and a
+    // click on it goes there (`G` does too).
+    if chat.drawn.get() > 0 && frozen.is_none() && shown > 0 {
+        let text = format!(" ↓ {} newer · (G) ", chat.drawn.get());
+        let wide = (cells(&text) as u16).min(messages.width);
+        let chip = Rect {
+            x: messages.x + messages.width - wide,
+            y: messages.y + shown - 1,
+            width: wide,
+            height: 1,
+        };
+        let style = Style::default()
+            .fg(theme::ACCENT)
+            .add_modifier(Modifier::REVERSED);
+        frame.render_widget(Paragraph::new(Line::styled(text, style)), chip);
+        areas.newest.set(chip);
     }
     let composer_top = inner.height - composer_height;
     frame.render_widget(Paragraph::new(composed), row(composer_top, composer_height));

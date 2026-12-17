@@ -14,6 +14,8 @@ pub enum Spot {
     Heading(usize),
     /// A line of the chat's messages (an index into the wrapped lines) and the column in it.
     Messages { line: usize, col: usize },
+    /// The chip that takes the messages to the newest (`↓ N newer`).
+    Newest,
     /// An entry of the message line's list (`#`, `@`, `/`).
     Offer(usize),
     /// Elsewhere in the chat (its heading, status, message line).
@@ -37,6 +39,8 @@ pub struct Areas {
     pub chat: Cell<Rect>,
     pub messages: Cell<Rect>,
     pub first: Cell<usize>,
+    /// The chip over the messages' last row while they are scrolled up from the newest.
+    pub newest: Cell<Rect>,
     /// The message line's list and the entry at its top.
     pub offers: Cell<Rect>,
     pub offers_offset: Cell<usize>,
@@ -65,6 +69,7 @@ impl Areas {
             &self.list,
             &self.chat,
             &self.messages,
+            &self.newest,
             &self.offers,
             &self.task,
         ];
@@ -72,6 +77,21 @@ impl Areas {
         self.owners.borrow_mut().clear();
         self.headings.borrow_mut().clear();
         self.urls.borrow_mut().clear();
+    }
+
+    /// The line and cell of the messages under `(col, row)`, held to the messages' edge when the
+    /// pointer is outside them (a drag that runs past them); none while no messages are drawn.
+    pub fn message_cell(&self, col: u16, row: u16) -> Option<(usize, usize)> {
+        let messages = self.messages.get();
+        if messages.width == 0 || messages.height == 0 {
+            return None;
+        }
+        let row = row.clamp(messages.y, messages.y + messages.height - 1);
+        let col = col.clamp(messages.x, messages.x + messages.width - 1);
+        Some((
+            self.first.get() + usize::from(row - messages.y),
+            usize::from(col - messages.x),
+        ))
     }
 
     /// The region at `(col, row)`: the topmost drawn one first, the task, then the messages,
@@ -85,6 +105,9 @@ impl Areas {
             return Some(Spot::Offer(
                 self.offers_offset.get() + usize::from(row - offers.y),
             ));
+        }
+        if inside(self.newest.get(), col, row) {
+            return Some(Spot::Newest);
         }
         let messages = self.messages.get();
         if inside(messages, col, row) {
