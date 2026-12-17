@@ -3,7 +3,7 @@
 //! `routines/logs/<key>/<run id>/` with each run's output. wsxd writes; others only read.
 
 use super::{Routine, RoutineError, RoutineErrorKind, RunRecord};
-use crate::fs_util::{private_dir, write_atomic, AtomicWrite};
+use crate::fs_util::private_dir;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -158,7 +158,7 @@ pub fn save(root: &Path, routines: &ProjectRoutines) -> Result<(), RoutineError>
     let bytes = serde_json::to_vec_pretty(routines)
         .map_err(|error| RoutineError::new(RoutineErrorKind::Corrupt, error.to_string()))?;
     private_dir(path.parent().expect("a project file has a folder"))?;
-    write_atomic(&path, &bytes, AtomicWrite::replace().mode(0o600))?;
+    super::saved::ROUTINES.write_io(&path, &bytes)?;
     Ok(())
 }
 

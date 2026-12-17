@@ -1,0 +1,7 @@
+{
+  "project_path": "/saved",
+  "revision": 1,
+  "routines": [
+    {"name": "nightly", "trigger": {"cron": "0 3 * * *"}, "command": ["make", "check"], "prompt": "look"}
+  ]
+}

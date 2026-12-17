@@ -38,8 +38,13 @@ pub const PRIVATE: AtomicWrite = AtomicWrite::replace().mode(0o600);
 
 impl Saved {
     pub fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        write_atomic(path, bytes, self.write)
+        self.write_io(path, bytes)
             .with_context(|| format!("cannot write {}", path.display()))
+    }
+
+    /// Like `write`, with the error as the file system gave it.
+    pub fn write_io(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        write_atomic(path, bytes, self.write)
     }
 }
 
@@ -125,6 +130,7 @@ pub fn core_rows() -> Vec<&'static Saved> {
     let mut rows = crate::task::chat_saved::ROWS.to_vec();
     rows.extend(crate::task::task_saved::ROWS);
     rows.extend(crate::cache::saved::ROWS);
+    rows.extend(crate::routine::saved::ROWS);
     rows.extend(crate::config::global::saved::ROWS);
     rows
 }

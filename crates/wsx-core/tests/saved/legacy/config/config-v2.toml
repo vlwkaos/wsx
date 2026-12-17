@@ -1,4 +1,4 @@
-# ^ A config as an older wsx wrote it: a project, and a section whose key a later release removed.
+# ^ A config as an older wsx wrote it.
 notification_timeout_seconds = 9
 
 [[projects]]

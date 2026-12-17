@@ -1,0 +1,98 @@
+{
+  "claims": {
+    "nightly": 28333333
+  },
+  "event_receipts": [
+    {
+      "event_id": "e-1",
+      "kind": "task.landed"
+    }
+  ],
+  "project_path": "/saved",
+  "revision": 4,
+  "routines": [
+    {
+      "command": [
+        "make",
+        "check"
+      ],
+      "enabled": false,
+      "findings_exit": [
+        1
+      ],
+      "name": "nightly",
+      "post": false,
+      "prompt": "look",
+      "to": "other",
+      "trigger": {
+        "cron": "0 3 * * *"
+      }
+    },
+    {
+      "command": [],
+      "enabled": true,
+      "name": "on-land",
+      "prompt": "tell",
+      "trigger": {
+        "event": {
+          "kind": "task.landed"
+        }
+      }
+    }
+  ],
+  "runs": {
+    "nightly": [
+      {
+        "cause": {
+          "cron": {
+            "scheduled_epoch_minute": 28333333
+          }
+        },
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-1",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "findings",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      },
+      {
+        "cause": {
+          "event": {
+            "event_id": "e-1",
+            "kind": "task.landed"
+          }
+        },
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-2",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "failed",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      },
+      {
+        "cause": "manual",
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-3",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "succeeded",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      }
+    ]
+  }
+}

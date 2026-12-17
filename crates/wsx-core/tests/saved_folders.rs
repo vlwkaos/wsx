@@ -7,7 +7,7 @@ use std::path::Path;
 use wsx_core::saved;
 
 /// The owners that are opened as they are.
-const OWNERS: [&str; 3] = ["task", "cache", "config"];
+const OWNERS: [&str; 4] = ["task", "cache", "config", "routine"];
 
 #[test]
 fn every_saved_shape_of_each_owner_opens() {
