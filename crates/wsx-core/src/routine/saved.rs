@@ -2,7 +2,7 @@
 //! longer parses is not dropped, since that is a schedule lost without the owner knowing; the read
 //! says which file is corrupt (`read_dropping`). ref: docs/saved-formats.md
 
-use super::store::{self, ProjectRoutines};
+use super::store;
 use crate::saved::{Saved, PRIVATE};
 use serde_json::{json, Value};
 
@@ -50,6 +50,7 @@ pub static ROWS: [&Saved; 1] = [&ROUTINES];
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routine::store::ProjectRoutines;
 
     #[test]
     fn the_sample_writes_back_as_it_is() {
