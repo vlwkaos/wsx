@@ -2654,6 +2654,9 @@ pub(crate) fn age(unix_ms: u64) -> String {
 }
 
 #[cfg(test)]
+mod bench;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Instant;
