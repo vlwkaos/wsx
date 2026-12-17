@@ -1,0 +1,14 @@
+{
+  "next_id": 12,
+  "projects": [{"id": 1, "path": "/saved", "name": "saved", "revision": 1}],
+  "worktrees": [{"id": 2, "project_id": 1, "path": "/saved", "branch": "main", "revision": 1}],
+  "sessions": [{"id": 3, "worktree_id": 2, "label": "shell", "primary_pane": 4, "focused_pane": 4,
+                "panes": [4], "layout": {"kind": "leaf", "pane_id": 4}, "revision": 1}],
+  "panes": [{"id": 4, "terminal_id": 5, "session_id": 3, "label": "shell", "agent": null,
+             "exited": false, "revision": 1}],
+  "agent_exchanges": [{"id": 9, "pane_id": 4, "session_id": 3, "worktree_id": 2, "project_id": 1,
+                       "agent_id": 8, "provider": "claude", "runtime_generation": "g", "round": 1,
+                       "access": "read_only", "state": "completed", "evidence": "request_bound",
+                       "created_unix_ms": 1, "updated_unix_ms": 2, "deadline_unix_ms": 3,
+                       "delivery_revision": 1, "revision": 2}]
+}

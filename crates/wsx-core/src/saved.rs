@@ -15,6 +15,9 @@ use std::fs;
 use serde::de::DeserializeOwned;
 use std::path::{Path, PathBuf};
 
+/// What `open` fails with: an owner crate without `anyhow` names it here.
+pub use anyhow::Error;
+
 /// A saved file of one owner.
 pub struct Saved {
     /// The folder of the owner's files in a fixture folder (`chat`, `task`).
@@ -99,7 +102,10 @@ pub fn stage(folder: &Path, owner: &str, into: &Path) -> Result<bool> {
     }
     fs::create_dir_all(into)?;
     for file in fs::read_dir(&from)?.flatten() {
-        fs::copy(file.path(), into.join(file.file_name()))?;
+        let to = into.join(file.file_name());
+        fs::copy(file.path(), &to)?;
+        // ^ A store that checks its file's owner and mode (wsxd's state) takes only this.
+        fs::set_permissions(&to, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     }
     Ok(true)
 }

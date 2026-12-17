@@ -4,7 +4,7 @@
 //! field or variant fails there. ref: docs/saved-formats.md
 
 use super::store::{TaskDir, LOG_FILE, RECORD_FILE, RESULT_FILE};
-use super::{LogEntry, LogEvent, ResultFile};
+use super::{LogEntry, ResultFile};
 use crate::saved::{Saved, PRIVATE};
 use anyhow::{bail, Context};
 use serde_json::{json, Value};
@@ -115,8 +115,8 @@ fn lines() -> Vec<Value> {
 /// A number for each kind of event: no wildcard, so a new kind is a compile error here and
 /// `every_event_is_sampled` then asks for its line.
 #[cfg(test)]
-fn kind_of(event: &LogEvent) -> usize {
-    use LogEvent::*;
+fn kind_of(event: &crate::task::LogEvent) -> usize {
+    use crate::task::LogEvent::*;
     match event {
         Created { .. } => 0,
         Message { .. } => 1,
