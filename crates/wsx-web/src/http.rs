@@ -2158,7 +2158,10 @@ fn raw_type(head: &[u8], path: &str, download: bool) -> (&'static str, String) {
     if download || !shows_inline(mime) {
         let name = Path::new(path)
             .file_name()
-            .map_or_else(String::new, |name| name.to_string_lossy().replace('"', "_"));
+            .map_or_else(String::new, |name| {
+                name.to_string_lossy()
+                    .replace(|c: char| c.is_control() || c == '"', "_")
+            });
         (mime, attachment_disposition(&name))
     } else {
         (mime, "inline".to_owned())
@@ -3185,10 +3188,12 @@ mod saved_files {
             (&b"<script>alert(1)</script>"[..], "a.html"),
             (b"PK\x03\x04", "dist/pack.zip"),
             (b"<svg onload=x>", "x.svg"),
+            (b"PK", "a\nb\".zip"),
         ] {
             let (mime, how) = raw_type(head, name, false);
             assert_eq!(mime, "application/octet-stream", "{name}");
             assert!(how.starts_with("attachment;"), "{name}: {how}");
+            assert!(HeaderValue::from_str(&how).is_ok(), "{name}: {how}");
         }
     }
 }
