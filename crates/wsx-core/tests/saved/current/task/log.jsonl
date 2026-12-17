@@ -32,5 +32,7 @@
 {"child":4,"commits":1,"kind":"child_landed","unix_ms":1700000000031}
 {"by":"owner","chat":"other","kind":"moved","unix_ms":1700000000032}
 {"by":"owner","kind":"hold","reason":"wait","unix_ms":1700000000033}
-{"because":"needs","by":"owner","kind":"after","task":2,"text":"after #2","unix_ms":1700000000034}
-{"kind":"after_ended","landed":true,"task":2,"unix_ms":1700000000035}
+{"kind":"after_ended","landed":true,"task":2,"unix_ms":1700000000034}
+{"because":"needs","by":"owner","kind":"after","task":2,"text":"after #2","unix_ms":1700000000035}
+{"because":"files","by":"owner","kind":"after","task":2,"text":"after #2","unix_ms":1700000000036}
+{"because":"check","by":"owner","kind":"after","task":2,"text":"after #2","unix_ms":1700000000037}

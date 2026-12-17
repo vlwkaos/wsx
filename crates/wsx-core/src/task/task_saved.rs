@@ -4,7 +4,7 @@
 //! field or variant fails there. ref: docs/saved-formats.md
 
 use super::store::{TaskDir, LOG_FILE, RECORD_FILE, RESULT_FILE};
-use super::{LogEntry, ResultFile};
+use super::{AfterKind, LogEntry, ResultFile};
 use crate::saved::{Saved, PRIVATE};
 use anyhow::{bail, Context};
 use serde_json::{json, Value};
@@ -67,7 +67,7 @@ fn check() -> Value {
 /// One line for each kind of event, every optional field filled, in the order of `LogEvent`.
 fn lines() -> Vec<Value> {
     let stopped = json!([{"pid": 4242, "path": "/saved-t3/target"}]);
-    vec![
+    let mut lines = vec![
         json!({"kind": "created", "base": "0a1b2c3", "branch": "wsx/t3"}),
         json!({"kind": "message", "mode": "add", "text": "also this"}),
         json!({"kind": "agent", "text": "working", "said": true}),
@@ -107,9 +107,14 @@ fn lines() -> Vec<Value> {
         json!({"kind": "child_landed", "child": 4, "commits": 1}),
         json!({"kind": "moved", "chat": "other", "by": "owner"}),
         json!({"kind": "hold", "reason": "wait", "by": "owner"}),
-        json!({"kind": "after", "task": 2, "text": "after #2", "because": "needs", "by": "owner"}),
         json!({"kind": "after_ended", "task": 2, "landed": true}),
-    ]
+    ];
+    // ^ One line for each reason a task waits on another: a reason that is gone is a line gone.
+    for because in AfterKind::ALL {
+        lines.push(json!({"kind": "after", "task": 2, "text": "after #2", "because": because,
+                          "by": "owner"}));
+    }
+    lines
 }
 
 /// A number for each kind of event: no wildcard, so a new kind is a compile error here and
@@ -246,6 +251,7 @@ mod tests {
             })
             .collect();
         kinds.sort_unstable();
+        kinds.dedup();
         assert_eq!(kinds, (0..=35).collect::<Vec<_>>());
     }
 }
