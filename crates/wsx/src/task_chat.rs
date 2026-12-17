@@ -9,6 +9,7 @@ use crate::{
     open_file,
     refresh::{self, Due},
     ui::{
+        chat_transcript::Lines,
         input::InputState,
         text_form::{self, dispatch_text_edit},
     },
@@ -638,6 +639,13 @@ pub struct ChatScreen {
     /// ^ The rows wrapped for the last width and link, until the rows change; the draw, a key
     /// and the find's count all read it, so a frame wraps nothing new.
     wrapped: RefCell<Option<Wrapped>>,
+    /// What each of `rows` is made of, hashed once when the rows are set (`show_rows`): a row's
+    /// layout is kept by it, so a frame does not format the row again.
+    digests: Vec<u64>,
+    /// Where the last frame's top line was, to hold it while the lines around it change.
+    view: RefCell<Option<Anchor>>,
+    /// The scroll the last frame drew (`place`).
+    pub drawn: Cell<usize>,
     /// Each row's lines, kept while the row, the width and what shows in it stand (`layout`): a
     /// scroll lays out nothing, a link step the two rows whose selection changed.
     layouts: RefCell<HashMap<u64, Arc<crate::ui::task_chat::RowLayout>>>,
@@ -670,10 +678,19 @@ struct Wrapped {
     marked: Option<u64>,
     /// The id of the selected card (`Item::id`).
     card: Option<String>,
-    lines: Arc<Vec<Line<'static>>>,
+    lines: Arc<Lines>,
     selected: Option<usize>,
-    hits: crate::ui::task_chat::Hits,
     found: Option<(String, Found)>,
+}
+
+/// The row a frame's top line was in and how far into it, while the owner has not moved since:
+/// the next frame keeps that line at the top (`ChatScreen::place`).
+struct Anchor {
+    key: String,
+    offset: usize,
+    /// `scroll` when the frame took this, and the scroll it drew.
+    scroll: usize,
+    drawn: usize,
 }
 
 /// An action's words, whether it failed, and a sent message to give back to the composer.
@@ -752,6 +769,9 @@ impl ChatScreen {
             marked: None,
             opened: HashSet::new(),
             wrapped: RefCell::new(None),
+            digests: Vec::new(),
+            view: RefCell::new(None),
+            drawn: Cell::new(0),
             layouts: RefCell::new(HashMap::new()),
             laid: Cell::new(0),
             links_at: RefCell::new(None),
@@ -1009,6 +1029,11 @@ impl ChatScreen {
                 .cloned()
                 .collect(),
         };
+        self.digests = self
+            .rows
+            .iter()
+            .map(|row| digest(&format!("{row:?}")))
+            .collect();
         self.bars = match self.thread {
             Some(_) => HashMap::new(),
             None => thread_bars(&self.all, &self.rows),
@@ -1043,7 +1068,7 @@ impl ChatScreen {
         }
         self.thread = key;
         self.link = None;
-        self.scroll = 0;
+        self.scroll_to(0);
         self.show_items();
         self.show_rows();
     }
@@ -1124,7 +1149,7 @@ impl ChatScreen {
     /// The link drawn at column `col` of wrapped line `line`.
     fn link_at(&self, line: usize, col: usize) -> Option<(u64, usize)> {
         let cache = self.wrapped.borrow();
-        let hits = cache.as_ref()?.hits.get(&line)?;
+        let hits = cache.as_ref()?.lines.hits_at(line)?;
         hits.iter()
             .find(|(columns, _)| columns.contains(&col))
             .map(|(_, link)| *link)
@@ -1134,13 +1159,13 @@ impl ChatScreen {
     /// whether the link is the selected one (the terminal's hyperlinks, `hyperlink::emit`).
     pub fn urls_in(&self, from: usize, to: usize) -> Vec<(usize, Range<usize>, String, bool)> {
         let cache = self.wrapped.borrow();
-        let Some(hits) = cache.as_ref().map(|cache| &cache.hits) else {
+        let Some(lines) = cache.as_ref().map(|cache| &cache.lines) else {
             return Vec::new();
         };
         let mut out = Vec::new();
         let mut urls = None;
         for line in from..to {
-            for (columns, link) in hits.get(&line).into_iter().flatten() {
+            for (columns, link) in lines.hits_at(line).into_iter().flatten() {
                 let urls = urls.get_or_insert_with(|| self.links());
                 if let Some((.., Target::Url(url))) =
                     urls.iter().find(|(ms, nth, _)| (*ms, *nth) == *link)
@@ -1184,6 +1209,7 @@ impl ChatScreen {
     }
 
     pub fn scroll_by(&mut self, delta: i32) {
+        self.settle();
         self.scroll = self
             .scroll
             .saturating_add_signed(delta as isize)
@@ -1192,6 +1218,24 @@ impl ChatScreen {
         if delta > 0 && self.scroll == self.max_scroll.get() && !self.partial() {
             self.page_older();
         }
+    }
+
+    /// The scroll is where the last frame drew the chat: while an anchor held the top line (`place`)
+    /// that is not the number `scroll` holds. A move starts from what the owner saw.
+    fn settle(&mut self) {
+        let held = self
+            .view
+            .take()
+            .filter(|anchor| anchor.scroll == self.scroll);
+        if let Some(anchor) = held {
+            self.scroll = anchor.drawn;
+        }
+    }
+
+    /// Scroll to `scroll` lines up from the newest: the top line is a new one to hold.
+    fn scroll_to(&mut self, scroll: usize) {
+        self.scroll = scroll;
+        self.view.take();
     }
 
     /// Run `act` off the UI thread unless an action runs; its answer comes through `poll`.
@@ -1270,7 +1314,7 @@ impl ChatScreen {
     /// Say `text` to the chat.
     fn say(&mut self, text: String, quote: Option<Quote>, thread: Option<Thread>) {
         self.newest();
-        self.scroll = 0;
+        self.scroll_to(0);
         let chat = self.chat.clone();
         self.sending = std::mem::take(&mut self.files);
         self.sent_quote.clone_from(&quote);
@@ -1867,11 +1911,11 @@ impl ChatScreen {
                 }
             }
             (Cmd::Newest, _) if self.around.is_some() => self.newest(),
-            (Cmd::Newest, _) => self.scroll = 0,
+            (Cmd::Newest, _) => self.scroll_to(0),
             (Cmd::Top, _) => {
                 // ^ The oldest line of the whole conversation: all of it is laid out.
                 self.want.set(usize::MAX);
-                self.scroll = usize::MAX / 4;
+                self.scroll_to(usize::MAX / 4);
             }
             (Cmd::Open, _) if self.link.is_some() => self.open_link(),
             (Cmd::Open, Some(Item::Task { key, .. })) => self.open_thread(Some(key)),
@@ -2073,7 +2117,7 @@ impl ChatScreen {
     /// Back to the newest part of the conversation, from a read around a quoted message.
     fn newest(&mut self) {
         if self.around.take().is_some() {
-            self.scroll = 0;
+            self.scroll_to(0);
             self.read_again();
         }
         self.marked = None;
@@ -2360,7 +2404,7 @@ impl ChatScreen {
         // ^ Back to the newest part: its read drops the old rows, and the scroll counted
         // lines of the find's read.
         if !self.searched.is_empty() {
-            self.scroll = 0;
+            self.scroll_to(0);
         }
         self.search();
     }
@@ -2389,7 +2433,7 @@ impl ChatScreen {
 
     /// The chat's lines at `width` and the line of the selected link: wrapped once per rows,
     /// width and link.
-    pub fn wrapped(&self, width: usize) -> (Arc<Vec<Line<'static>>>, Option<usize>) {
+    pub fn wrapped(&self, width: usize) -> (Arc<Lines>, Option<usize>) {
         let from = self.first_laid();
         let mut cache = self.wrapped.borrow_mut();
         let card = self.selected_item().map(|item| item.id().to_string());
@@ -2400,54 +2444,59 @@ impl ChatScreen {
                 && cache.card == card
         });
         if !fresh {
-            let (mut lines, mut selected, mut hits) =
-                (Vec::new(), None, crate::ui::task_chat::Hits::new());
+            let (mut lines, mut selected) = (Lines::default(), None);
             let lit = self.selected_item().and_then(|item| self.card_row(item));
-            let mut lit_lines = None;
+            let mut lit_start = None;
             for index in from..self.rows.len() {
                 let row = self.layout(index, width);
                 selected = selected.or(row.selected.map(|line| lines.len() + line));
-                for (line, found) in &row.hits {
-                    hits.insert(lines.len() + line, found.clone());
-                }
+                // ^ The selected card's row is lit across the width, as a selected task row is.
                 if lit == Some(index) {
-                    lit_lines = Some(lines.len()..lines.len() + row.lines.len());
+                    lit_start = Some(lines.len());
+                    let mut row = (*row).clone();
+                    crate::ui::task_chat::light(&mut row.lines, width);
+                    lines.push(Arc::new(row));
+                } else {
+                    lines.push(row);
                 }
-                lines.extend(row.lines.iter().cloned());
             }
-            // ^ The selected card's row is lit across the width, as a selected task row is.
-            if let Some(range) = lit_lines {
-                selected = selected.or(Some(range.start));
-                crate::ui::task_chat::light(&mut lines[range], width);
-            }
+            selected = selected.or(lit_start);
+            // ^ What no row owns ends the log, in a part of its own.
+            let mut tail = crate::ui::task_chat::RowLayout::default();
+            let base = lines.len();
             if let Some((_, words, held)) = self.replying() {
                 let on = self.link == Some((REPLYING, 0));
                 let (line, columns) = crate::ui::task_chat::replying_line(&words, on, !held, width);
-                lines.push(Line::raw(""));
+                tail.lines.push(Line::raw(""));
                 if on {
-                    selected = selected.or(Some(lines.len()));
+                    selected = selected.or(Some(base + tail.lines.len()));
                 }
-                hits.insert(lines.len(), vec![(columns, (REPLYING, 0))]);
-                lines.push(line);
+                tail.hits
+                    .insert(tail.lines.len(), vec![(columns, (REPLYING, 0))]);
+                tail.lines.push(line);
             }
             // ^ The lead's turn holds a message of this place: its working line ends the log.
             if let Some(words) = self.working() {
-                lines.push(Line::raw(""));
-                lines.push(crate::ui::task_chat::working_line(&words, width));
+                tail.lines.push(Line::raw(""));
+                tail.lines
+                    .push(crate::ui::task_chat::working_line(&words, width));
             }
             // ^ The items that have no row of their own stand after the last row, set apart by a blank line.
             if self.items.iter().any(|item| self.card_row(item).is_none()) {
-                lines.push(Line::raw(""));
+                tail.lines.push(Line::raw(""));
             }
             for (at, item) in self.items.iter().enumerate() {
                 if self.card_row(item).is_none() {
                     let on = at == self.selected;
                     let card = crate::ui::task_chat::card_lines(item, on, width);
                     if on {
-                        selected = selected.or(Some(lines.len()));
+                        selected = selected.or(Some(base + tail.lines.len()));
                     }
-                    lines.extend(card);
+                    tail.lines.extend(card);
                 }
+            }
+            if !tail.lines.is_empty() {
+                lines.push(Arc::new(tail));
             }
             *cache = Some(Wrapped {
                 width,
@@ -2457,7 +2506,6 @@ impl ChatScreen {
                 card,
                 lines: Arc::new(lines),
                 selected,
-                hits,
                 found: None,
             });
         }
@@ -2467,6 +2515,10 @@ impl ChatScreen {
 
     /// The first row of the window: the newest `want` rows, and every row from the selected link's
     /// or the marked one's; a find reads the whole conversation.
+    pub fn laid_from(&self) -> usize {
+        self.wrapped.borrow().as_ref().map_or(0, |cache| cache.from)
+    }
+
     fn first_laid(&self) -> usize {
         let total = self.rows.len();
         if !self.find.value().is_empty() {
@@ -2565,7 +2617,10 @@ impl ChatScreen {
         let row = &self.rows[index];
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         width.hash(&mut hasher);
-        format!("{row:?}").hash(&mut hasher);
+        match self.digests.get(index) {
+            Some(digest) => digest.hash(&mut hasher),
+            None => format!("{row:?}").hash(&mut hasher),
+        }
         // ^ What a row's lines also hold: the row above (a blank line parts them), its selected
         // link, the marked heading, the open diagrams and notes, its thread's bar.
         index
@@ -2620,6 +2675,41 @@ impl ChatScreen {
         self.reveal();
     }
 
+    /// The scroll a frame draws, from the rows' `lines` laid out from row `from`, `height` lines
+    /// in view: the one `scroll` holds, unless the owner has not moved since the last frame, then
+    /// the one that keeps the same line of the same row at the top while rows come, grow or
+    /// shrink around it. The frame's top line is then the next frame's anchor.
+    pub fn place(&self, lines: &Lines, from: usize, height: usize, most: usize) -> usize {
+        let mut view = self.view.borrow_mut();
+        let rows = self.rows.len().saturating_sub(from);
+        let held = view
+            .take()
+            .filter(|anchor| anchor.scroll == self.scroll && self.scroll > 0)
+            .and_then(|anchor| {
+                let part = self.rows[from..]
+                    .iter()
+                    .position(|row| row.key == anchor.key)?;
+                let top = lines.start_of(part)?
+                    + (lines.lead(part) + anchor.offset)
+                        .min(lines.part_len(part).saturating_sub(1));
+                Some(lines.len().saturating_sub(top + height))
+            });
+        let scroll = held.unwrap_or(self.scroll).min(most);
+        if scroll > 0 {
+            let top = lines.len().saturating_sub(height + scroll);
+            if let Some((part, offset)) = lines.part_at(top).filter(|(part, _)| *part < rows) {
+                *view = Some(Anchor {
+                    key: self.rows[from + part].key.clone(),
+                    offset: offset.saturating_sub(lines.lead(part)),
+                    scroll: self.scroll,
+                    drawn: scroll,
+                });
+            }
+        }
+        self.drawn.set(scroll);
+        scroll
+    }
+
     /// Scroll so the current match sits mid-chat; `found` past the end means the newest.
     fn reveal(&mut self) {
         let matches = self.matches();
@@ -2639,8 +2729,16 @@ impl ChatScreen {
         // ^ `scroll` counts lines up from the newest: the line's distance from the end, less half the chat.
         let below = total.saturating_sub(line + 1);
         let scroll = below.saturating_sub(height / 2);
-        self.scroll = scroll.min(total.saturating_sub(height));
+        self.scroll_to(scroll.min(total.saturating_sub(height)));
     }
+}
+
+/// A hash of `text`: what a row's layout is kept by.
+fn digest(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// How long ago `unix_ms` was, in one short word: 5m, 3h, 2d.
@@ -2680,6 +2778,106 @@ mod tests {
         assert_eq!(
             with_picture_paths(&row, path),
             "one\n/t/a.png\n\ntwo\n/t/b.png"
+        );
+    }
+
+    /// A chat of `count` short messages by the owner, drawn at 60x20 by `draw`.
+    fn short_chat(count: u64) -> (ChatScreen, Vec<ChatEntry>) {
+        let log: Vec<ChatEntry> = (1..=count)
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({ "unix_ms": 100 + id, "kind": "message",
+                    "id": id, "from": "owner", "text": format!("message {id}") }))
+                .unwrap()
+            })
+            .collect();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        (chat, log)
+    }
+
+    fn drawn(chat: &ChatScreen, areas: &crate::chat_areas::Areas) -> Vec<String> {
+        let mut screen =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        screen
+            .draw(|frame| crate::ui::task_chat::render(frame, frame.area(), chat, areas))
+            .unwrap();
+        let buffer = screen.backend().buffer();
+        (0..20)
+            .map(|y| (0..60).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    /// The top line of the view stays where it is while rows come after it, and a view at the
+    /// newest line follows them; a move after that starts from what was drawn.
+    #[test]
+    fn a_view_scrolled_up_holds_its_top_row_while_new_rows_come() {
+        let (mut chat, mut log) = short_chat(40);
+        let areas = crate::chat_areas::Areas::default();
+        areas.composer_lines.set(5);
+        areas.window_margin.set(40);
+        drawn(&chat, &areas);
+        chat.scroll_by(30);
+        let before = drawn(&chat, &areas);
+        let more = |log: &mut Vec<ChatEntry>, id: u64| {
+            log.push(
+                serde_json::from_value(serde_json::json!({ "unix_ms": 100 + id, "kind": "message",
+                    "id": id, "from": "owner", "text": format!("message {id}") }))
+                .unwrap(),
+            );
+        };
+        for id in 41..=43 {
+            more(&mut log, id);
+        }
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        assert_eq!(
+            drawn(&chat, &areas),
+            before,
+            "rows after the view move nothing in it"
+        );
+        // ^ The scroll the owner moves on is the one drawn: one line more is one line up.
+        chat.scroll_by(1);
+        let up = drawn(&chat, &areas);
+        assert_ne!(up, before);
+        assert_eq!(
+            up[3..15],
+            before[2..14],
+            "one line up shifts the view by one line"
+        );
+        // ^ At the newest line the view follows the rows that come.
+        chat.scroll_by(-1_000);
+        assert_eq!(chat.scroll, 0);
+        let last = |lines: &[String]| lines.iter().any(|line| line.contains("message 43"));
+        assert!(last(&drawn(&chat, &areas)));
+        more(&mut log, 44);
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.show_rows();
+        assert!(drawn(&chat, &areas)
+            .iter()
+            .any(|line| line.contains("message 44")));
+    }
+
+    /// A link step lays out and rebuilds nothing but the rows whose selection changed: the others
+    /// are the very layouts of the frame before.
+    #[test]
+    fn a_link_step_keeps_the_layouts_of_the_other_rows() {
+        let (mut chat, _) = short_chat(20);
+        let width = 58;
+        chat.want.set(100);
+        let kept: Vec<_> = (0..chat.rows.len())
+            .map(|at| chat.layout(at, width))
+            .collect();
+        chat.wrapped(width);
+        chat.link = Some((chat.rows[5].unix_ms, 0));
+        chat.wrapped(width);
+        let same = |at: usize| Arc::ptr_eq(&kept[at], &chat.layout(at, width));
+        assert!(
+            same(0) && same(10) && same(19),
+            "rows apart from the link keep their layouts"
         );
     }
 
@@ -3209,7 +3407,8 @@ mod tests {
         let text = |chat: &ChatScreen, scroll: usize| -> Vec<String> {
             let (lines, _) = chat.wrapped(width);
             let end = lines.len() - scroll;
-            lines[end.saturating_sub(height)..end]
+            lines
+                .slice(end.saturating_sub(height), end)
                 .iter()
                 .map(|line| {
                     line.spans

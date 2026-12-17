@@ -2,6 +2,7 @@
 
 pub mod chat_markdown;
 mod chat_table;
+pub mod chat_transcript;
 pub mod chat_view;
 pub mod config_modal;
 pub mod confirm;

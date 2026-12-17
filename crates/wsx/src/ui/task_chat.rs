@@ -72,11 +72,13 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     if chat.want.get() != usize::MAX || chat.scroll < usize::MAX / 8 {
         chat.want.set(
             chat.scroll
+                .max(chat.drawn.get())
                 .saturating_add(height)
                 .saturating_add(areas.window_margin.get()),
         );
     }
     let (lines, _) = chat.wrapped(width);
+    let from = chat.laid_from();
     let matches = chat.matches();
     // ^ Only the lines in view are copied and marked; the scroll is a `usize`, as a whole-log
     // chat has more lines than a `u16` counts.
@@ -86,10 +88,10 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
         false => lines.len().saturating_sub(height),
     };
     chat.max_scroll.set(max_scroll);
-    let scroll = chat.scroll.min(max_scroll);
+    let scroll = chat.place(&lines, from, height, max_scroll);
     let first = lines.len().saturating_sub(height + scroll);
     let end = (first + height).min(lines.len());
-    let mut lines_shown = lines[first..end].to_vec();
+    let mut lines_shown = lines.slice(first, end);
     // ^ Every match reversed, the current one also in a color (docs/tasks.md "TUI").
     let current = chat.found.min(matches.len().saturating_sub(1));
     let from = matches.partition_point(|(line, _)| *line < first);
@@ -1032,7 +1034,10 @@ pub struct RowLayout {
 
 /// Where the links of a line are, by line: the columns each takes and the link (a message's time
 /// and its place in the message, as `ChatScreen::link`). A click reads it (`ChatScreen::link_at`).
-pub type Hits = HashMap<usize, Vec<(Range<usize>, (u64, usize))>>;
+pub type Hits = HashMap<usize, Vec<Hit>>;
+
+/// A link's columns on its line and the link.
+pub type Hit = (Range<usize>, (u64, usize));
 
 /// What each approval a row asked came to, under its words: waiting, its id (the keys are the
 /// items' `y` and `n`); decided, the line that stays.
@@ -1320,7 +1325,7 @@ pub(super) fn chunk_by_style(cells: &[text::Cell]) -> Vec<(Option<usize>, Style,
 
 /// Where `query` shows in `lines`, case-insensitive: each match's line and byte range in
 /// the line's text, oldest first. An empty query finds nothing.
-pub fn find_in(lines: &[Line], query: &str) -> Vec<(usize, Range<usize>)> {
+pub fn find_in(lines: &super::chat_transcript::Lines, query: &str) -> Vec<(usize, Range<usize>)> {
     let query = query.to_lowercase();
     if query.is_empty() {
         return Vec::new();
