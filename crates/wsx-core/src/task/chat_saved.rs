@@ -47,6 +47,7 @@ pub static CHAT: Saved = Saved {
         Ok(())
     },
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 pub static STATE: Saved = Saved {
@@ -91,6 +92,7 @@ pub static STATE: Saved = Saved {
     },
     open: |path| folder(path).read_state().map(drop),
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 pub static TURN: Saved = Saved {
@@ -116,6 +118,7 @@ pub static TURN: Saved = Saved {
             .context("turn.json does not parse")
     },
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 /// One line for each kind of event, every optional field filled, in the order of `ChatEvent`.
@@ -342,6 +345,7 @@ pub static LOG: Saved = Saved {
         Ok(())
     },
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 /// The row of each kind of file of a chat's folder: no wildcard, as in `ChatDir::files`.

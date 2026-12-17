@@ -1,11 +1,22 @@
-written_at_unix_ms = 1700000000000
-tree_selected = 3
+dismissed_integration_prompts = ["claude"]
 muted_terminals = ["5"]
 stale_collapsed_projects = ["/saved"]
-dismissed_integration_prompts = ["claude"]
+tree_selected = 3
+written_at_unix_ms = 1700000000000
 
-[worktree_expanded]
-"/saved" = true
+[acknowledged_outcomes]
+5 = 7
+
+[adaptive_collapse."/saved"]
+base_hours = 24
+last_activity_unix_ms = 1700000000002
+last_credit_unix_ms = 1700000000003
+window_hours = 36
+
+[cursor_identity.Session]
+pane_id = "4"
+terminal_id = "5"
+worktree_path = "/saved"
 
 [project_expanded]
 "/saved" = false
@@ -13,19 +24,8 @@ dismissed_integration_prompts = ["claude"]
 [project_touched_unix_ms]
 "/saved" = 1700000000001
 
-[adaptive_collapse."/saved"]
-base_hours = 24
-window_hours = 36
-last_activity_unix_ms = 1700000000002
-last_credit_unix_ms = 1700000000003
-
 [routines_expanded]
 "/saved" = true
 
-[acknowledged_outcomes]
-"5" = 7
-
-[cursor_identity.Session]
-worktree_path = "/saved"
-terminal_id = "5"
-pane_id = "4"
+[worktree_expanded]
+"/saved" = true

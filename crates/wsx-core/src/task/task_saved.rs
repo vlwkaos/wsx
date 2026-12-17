@@ -4,8 +4,12 @@
 //! field or variant fails there. ref: docs/saved-formats.md
 
 use super::store::{TaskDir, LOG_FILE, RECORD_FILE, RESULT_FILE};
-use super::{AfterKind, LogEntry, ResultFile};
-use crate::saved::{Saved, PRIVATE};
+use super::{
+    Actor, AfterKind, LogEntry, MessageKind, ResultFile, ReviewVerdict, TaskState, TurnTrigger,
+    WaitOn,
+};
+use crate::every_variant;
+use crate::saved::{spread, variants, Saved, PRIVATE};
 use anyhow::{bail, Context};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -44,12 +48,40 @@ fn record() -> Value {
     })
 }
 
+/// The record again for each value of what it holds once: its state, what it waits on, why it
+/// comes after another task, its topic's thread and who made it.
+fn record_more() -> Vec<Vec<u8>> {
+    let states = variants(every_variant!(
+        TaskState: Working, Waiting, Checking, Ready, Failed, Landed, Closed
+    ));
+    let waits = variants(every_variant!(
+        WaitOn: Owner, Disk, Plan, Hand, Load, CheckSlot, Limit, CheckRun, LandStopped
+    ));
+    spread(
+        &record(),
+        &[
+            ("/state", states),
+            ("/waiting/on", waits),
+            ("/after/because", variants(AfterKind::ALL)),
+            ("/topic", vec![json!("message-3"), json!("reply-40")]),
+            (
+                "/created_by",
+                variants([Actor::Owner, Actor::Chat("other".into())]),
+            ),
+        ],
+    )
+    .iter()
+    .map(|value| serde_json::to_vec_pretty(value).expect("a record serializes"))
+    .collect()
+}
+
 pub static RECORD: Saved = Saved {
     owner: OWNER,
     file: RECORD_FILE,
     sample: || serde_json::to_vec_pretty(&record()).expect("a record serializes"),
     open: |path| folder(path).read_record().map(drop),
     write: PRIVATE,
+    more: record_more,
 };
 
 fn usage() -> Value {
@@ -64,21 +96,23 @@ fn check() -> Value {
            "queued_ms": 100, "stored": true})
 }
 
+fn turn_triggers() -> Vec<Value> {
+    variants(every_variant!(
+        TurnTrigger: Step, Message, CheckRetry, Verify, ReviewSkill, CheckRun, Conflict,
+        ResultRetry, Limit, Rotation, Disk, Restart, Ping, Review
+    ))
+}
+
 /// One line for each kind of event, every optional field filled, in the order of `LogEvent`.
 fn lines() -> Vec<Value> {
     let stopped = json!([{"pid": 4242, "path": "/saved-t3/target"}]);
     let mut lines = vec![
         json!({"kind": "created", "base": "0a1b2c3", "branch": "wsx/t3"}),
-        json!({"kind": "message", "mode": "add", "text": "also this"}),
         json!({"kind": "agent", "text": "working", "said": true}),
         json!({"kind": "blocked", "denials": ["rm -rf"]}),
         json!({"kind": "orphan", "reason": "host gone"}),
-        json!({"kind": "result", "status": "done", "summary": "ok", "usage": usage(),
-               "denials": ["x"], "step": "plan", "trigger": "check_run", "reexec": true}),
         json!({"kind": "checks", "results": [check()]}),
         json!({"kind": "lock_cleared", "path": ".git/index.lock", "age_s": 120}),
-        json!({"kind": "review", "revision": 2, "round": 1, "verdict": "changes",
-               "findings": ["a"], "agent": "claude", "usage": usage()}),
         json!({"kind": "check_retry", "revision": 2, "attempt": 1, "commands": ["cargo test"]}),
         json!({"kind": "revision", "revision": 2, "commit": "0a1b2c4", "base": "0a1b2c3",
                "paths_total": 4}),
@@ -109,6 +143,22 @@ fn lines() -> Vec<Value> {
         json!({"kind": "hold", "reason": "wait", "by": "owner"}),
         json!({"kind": "after_ended", "task": 2, "landed": true}),
     ];
+    // ^ One line for each value of a field that is one of a few: a value that is gone is a line
+    // ^ that no longer parses.
+    for mode in variants(every_variant!(MessageKind: Prompt, Steer, Add)) {
+        lines.push(json!({"kind": "message", "mode": mode, "text": "also this"}));
+    }
+    for verdict in variants(every_variant!(ReviewVerdict: Land, Changes, None)) {
+        lines.push(
+            json!({"kind": "review", "revision": 2, "round": 1, "verdict": verdict,
+                          "findings": ["a"], "agent": "claude", "usage": usage()}),
+        );
+    }
+    for trigger in turn_triggers() {
+        lines.push(json!({"kind": "result", "status": "done", "summary": "ok",
+                          "usage": usage(), "denials": ["x"], "step": "plan",
+                          "trigger": trigger, "reexec": true}));
+    }
     // ^ One line for each reason a task waits on another: a reason that is gone is a line gone.
     for because in AfterKind::ALL {
         lines.push(
@@ -190,6 +240,7 @@ pub static LOG: Saved = Saved {
         Ok(())
     },
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 fn result() -> Value {
@@ -219,6 +270,7 @@ pub static RESULT: Saved = Saved {
             .with_context(|| format!("cannot parse {}", file.display()))
     },
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 /// The rows of a task's folder.
@@ -238,6 +290,9 @@ mod tests {
     #[test]
     fn the_samples_write_back_as_they_are() {
         same::<TaskRecord>(record());
+        for more in record_more() {
+            same::<TaskRecord>(serde_json::from_slice(&more).unwrap());
+        }
         same::<ResultFile>(result());
         for line in lines() {
             let mut line = line;

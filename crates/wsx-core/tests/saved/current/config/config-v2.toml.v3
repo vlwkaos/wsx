@@ -1,0 +1,104 @@
+attention_priority = "blocked_first"
+exclude_worktree_paths = [
+    ".claude/worktrees",
+    "build",
+]
+groups = [
+    "work",
+    "play",
+]
+notification_timeout_seconds = 9
+port_visibility = "all"
+resume_agents_on_restore = false
+show_release_status = false
+terminal_escape_chord = "ctrl+b w"
+terminal_prefix_shows_sidebar = false
+terminal_sidebar = "compact"
+terminal_title_position = "top"
+wake_mode = false
+
+[[agents]]
+adapter = "pi"
+budget_usd_per_day = 5
+command = [
+    "pi",
+    "-m",
+]
+extension = "/saved/ext.ts"
+may = [
+    "read",
+    "notify",
+    "answer",
+    "backlog",
+    "note",
+    "handoff",
+    "create_task",
+    "direct",
+    "close",
+    "discard",
+    "land",
+    "deploy",
+    "routine",
+    "approve",
+    "result",
+    "recall",
+    "remember",
+    "decide",
+    "ask",
+    "skill",
+]
+model = "m"
+name = "pi-local"
+
+[auto_collapse]
+base_hours = 24
+mode = "adaptive"
+
+[chat]
+composer_lines = 6
+page_entries = 41
+picture_rows = 17
+site = "https://saved.example.test"
+wide_columns = 111
+window_margin = 41
+
+[memory]
+backend = ["ir"]
+engine = "builtin"
+
+[[profiles]]
+claude_config_dir = "/saved/claude"
+name = "alt"
+
+[[projects]]
+groups = ["work"]
+name = "saved"
+path = "/saved"
+profile = "alt"
+worktree_order = ["/saved"]
+
+[projects.aliases]
+a = "b"
+
+[refresh]
+animation_ms = 501
+answer_ms = 5
+answer_window_ms = 251
+asks_ms = 2001
+chats_ms = 1001
+cursor_ms = 501
+git_ms = 15001
+input_batch = 65
+panels_ms = 1001
+probe_ms = 1001
+retry_ms = 10001
+review_ms = 3001
+selection_ms = 501
+tick_ms = 101
+usage_ms = 30001
+workspace_ms = 30001
+
+[skills]
+body_bytes = 8193
+evidence_sources = 4
+stale_days = 61

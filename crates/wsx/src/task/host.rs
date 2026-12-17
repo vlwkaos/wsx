@@ -4959,7 +4959,7 @@ impl Host {
             })
             .unwrap_or_default();
         }
-        if let Err(error) = self.dir.write_file(RESULT_FILE, &bytes) {
+        if let Err(error) = self.dir.write_result(&bytes) {
             self.say(&format!("cannot write the result: {error:#}"));
         }
     }

@@ -5,7 +5,6 @@
 
 use std::path::Path;
 use wsx_core::saved;
-use wsx_core::task::chat_host::Thread;
 use wsx_core::task::chat_migrate;
 use wsx_core::task::chat_saved::ROWS;
 use wsx_core::task::chat_topics::migrate_topics;
@@ -40,15 +39,17 @@ fn every_saved_shape_of_a_chat_folder_opens_after_its_migrations() {
         migrate_topics(&dir).unwrap();
         saved::open_all(&ROWS, "chat", &dir.path)
             .unwrap_or_else(|error| panic!("{name}: {error:#}"));
-        // ^ A reply the host named in `state.json` is still named there, without the task place.
-        let state = dir.read_state().unwrap();
+        // ^ The move rewrote `state.json`: it names no `task-<n>` place any more, and a reader that
+        // ^ drops what does not parse would not have told (`read_state` is one).
+        let raw = std::fs::read(dir.path.join("state.json")).unwrap_or_default();
         assert!(
-            state
-                .last_replies
-                .iter()
-                .all(|(_, place)| !matches!(place, Some(Thread::Message(0)))),
-            "{name}"
+            !String::from_utf8_lossy(&raw).contains("\"task-"),
+            "{name}: state.json still names a task place"
         );
+        if name == "legacy" {
+            let replies = dir.read_state().unwrap().last_replies;
+            assert_eq!(replies, vec![(5, None), (4, None)], "{name}");
+        }
     }
     let _ = std::fs::remove_dir_all(&scratch);
 }

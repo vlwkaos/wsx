@@ -4,7 +4,9 @@ A change to a format wsx saves may never stop a part of wsx from opening a file 
 
 ## The rows
 
-`wsx_core::saved::Saved` is one saved file: its owner's folder and name, `sample()` (the file as the current code writes it, every field and every enum variant filled), `open()` (the owner's own reader, or a strict twin where the real reader falls back to a default) and how it is written. Each owner names its rows in one place (`task::chat_saved`, `task::task_saved`, `cache::saved`, `config::global::saved`, `routine::saved`, `wsx-daemon/src/saved.rs`), and a file is written through its row (`Saved::write`).
+`wsx_core::saved::Saved` is one saved file: its owner's folder and name, `sample()` (the file as the current code writes it, every field filled), `more()` (the same file again for each value of a choice the sample holds once), `open()` (the owner's own reader, or a strict twin where the real reader falls back to a default) and how it is written. Each owner names its rows in one place (`task::chat_saved`, `task::task_saved`, `cache::saved`, `config::global::saved`, `routine::saved`, `wsx-daemon/src/saved.rs`), and a file is written through its row (`Saved::write`, `write_in_home` or `create_in_home` for the stores that own their folder). Two writes stay outside it on purpose: a log is appended (the task log's `append`), and wsxd's `state.json` goes through `state_store::write`, which rotates the backup.
+
+**Every variant.** A sample holds one value of each field, so the other variants go in `more()`: each copy is written next to the main file as `<file>.v<n>`, and `saved_golden` and the owner's open test walk them too. `every_variant!(Type: A, B, ..)` lists a unit enum's variants with an exhaustive `match`, so a variant added to the type and left out of the list does not compile; `spread(base, edits)` makes one copy per value of the longest list; a list that is `[]` for one value and a path for another keeps the copy valid (an exchange that is read only claims no path). `Actor` and `CursorIdentity` carry data and are listed by hand. A variant that is removed or renamed fails `saved_golden`, and the old folders keep proving the old names still open.
 
 An owner that has several files lists them once: `ChatDir::files` gives each file of a chat folder with a `ChatFileKind`. A migration walks that list with a `match` on the kind and no wildcard, so a new kind of file does not compile until the migration says what it does with it.
 
@@ -27,7 +29,7 @@ When `saved_golden` fails (`the saved shape of <file> changed`), run `scripts/sa
 | Read | On a field that no longer parses |
 |---|---|
 | chat `state.json`, `turn.json`, task `task.json` (`saved::tolerant`) | drops the field with a note on stderr; `next_id`, `id`, `project_id`, `state` and `revision` stay strict |
-| global config (`saved::tolerant_toml`) | drops the key with a warning; `RETIRED` keys go without one |
+| global config (`saved::tolerant_toml`) | drops the key with a warning; `RETIRED` keys go without one. `projects`, `profiles` and `agents` stay strict (they are checked against each other, and a dropped registry would be saved back as empty). A file that dropped a key is not written back |
 | wsxd `state.json` | refuses: the backup is read, a bad primary is kept as `.corrupt.<ms>`. A session dropped silently is a lost session |
 | routines | refuses and names the file: a dropped routine is a lost schedule |
 | chat logs, task logs | a line that does not parse is skipped by the readers; the row's `open` is strict, so a fixture line that stops parsing fails |

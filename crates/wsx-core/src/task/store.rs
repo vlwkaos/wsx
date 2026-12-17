@@ -954,8 +954,14 @@ impl TaskDir {
             .collect())
     }
 
+    /// A small file of the task's folder that is not a saved format of its own (a report, a note).
     pub fn write_file(&self, name: &str, bytes: &[u8]) -> Result<()> {
         write_atomic(&self.file(name), bytes)
+    }
+
+    /// `result.json`, through its row.
+    pub fn write_result(&self, bytes: &[u8]) -> Result<()> {
+        super::task_saved::RESULT.write(&self.file(RESULT_FILE), bytes)
     }
 
     pub fn read_file(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
@@ -1200,6 +1206,18 @@ pub(super) enum ChatFileKind {
     Config,
     /// `turn.json`: the agent turn's record.
     Turn,
+}
+
+impl ChatFileKind {
+    /// The most bytes a reader takes of such a file, the one its owner's reader keeps.
+    pub(super) fn limit(self) -> u64 {
+        match self {
+            // ^ A line past the roll size ends the file, so a whole one is a little over it.
+            Self::Log => 2 * MAX_MANAGER_LOG_BYTES,
+            Self::State | Self::Turn => MAX_MANAGER_STATE_BYTES,
+            Self::Config => 4096,
+        }
+    }
 }
 
 /// A chat's folder, `tasks/chats/<name>/` (docs/tasks.md "Chats"). `project_id` is the repo the

@@ -1,0 +1,135 @@
+{
+  "agent_exchanges": [
+    {
+      "access": "writer",
+      "agent_id": 8,
+      "command": true,
+      "continue_key": "key-2",
+      "created_unix_ms": 1700000000000,
+      "deadline_unix_ms": 1700000900000,
+      "delivery_revision": 6,
+      "evidence": "pane_lifecycle",
+      "failure": "none",
+      "id": 9,
+      "key": "key-1",
+      "pane_id": 4,
+      "project_id": 1,
+      "provider": "claude",
+      "revision": 7,
+      "round": 2,
+      "runtime_generation": "generation-1",
+      "session_id": 3,
+      "state": "interrupted",
+      "updated_unix_ms": 1700000001000,
+      "worktree_id": 2,
+      "write_claims": [
+        "/saved/src"
+      ]
+    }
+  ],
+  "next_id": 20,
+  "panes": [
+    {
+      "agent": {
+        "attached": true,
+        "capabilities": {
+          "escape_interrupts": true,
+          "lifecycle": true,
+          "prompt": true,
+          "prompt_receipts": true,
+          "resume": true
+        },
+        "compacting": true,
+        "conversation_id": "conversation-1",
+        "id": 8,
+        "presence_id": "presence-1",
+        "provider": "claude",
+        "session_ref": {
+          "kind": "path",
+          "launch": {
+            "cwd": "/saved",
+            "environment": {
+              "KEY": "value"
+            }
+          },
+          "transcript_path": "/saved/session.jsonl",
+          "value": "/saved/session.jsonl"
+        },
+        "source": "hook",
+        "state": "error",
+        "state_since_unix_ms": 1700000000000
+      },
+      "exited": false,
+      "id": 4,
+      "label": "claude",
+      "recovery": {
+        "cols": 120,
+        "command": [
+          "claude",
+          "--resume"
+        ],
+        "initial_input": "hello",
+        "rows": 40
+      },
+      "recovery_quarantined": true,
+      "revision": 4,
+      "session_id": 3,
+      "terminal_id": 5
+    },
+    {
+      "agent": null,
+      "exited": true,
+      "id": 6,
+      "label": "shell",
+      "revision": 1,
+      "session_id": 3,
+      "terminal_id": 7
+    }
+  ],
+  "projects": [
+    {
+      "id": 1,
+      "last_agent_active_unix_ms": 1700000000000,
+      "last_terminal_active_unix_ms": 1700000000001,
+      "name": "saved",
+      "path": "/saved",
+      "revision": 3
+    }
+  ],
+  "sessions": [
+    {
+      "focused_pane": 6,
+      "id": 3,
+      "label": "agent",
+      "layout": {
+        "axis": "vertical",
+        "first": {
+          "kind": "leaf",
+          "pane_id": 4
+        },
+        "kind": "split",
+        "ratio_millis": 600,
+        "second": {
+          "kind": "leaf",
+          "pane_id": 6
+        }
+      },
+      "panes": [
+        4,
+        6
+      ],
+      "primary_pane": 4,
+      "revision": 5,
+      "worktree_id": 2
+    }
+  ],
+  "worktrees": [
+    {
+      "branch": "main",
+      "id": 2,
+      "path": "/saved",
+      "project_id": 1,
+      "revision": 2
+    }
+  ]
+}

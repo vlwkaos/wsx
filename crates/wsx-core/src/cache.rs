@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::{
     config::global::{
-        atomic_write_private, GroupKey, ADAPTIVE_COLLAPSE_MAX_HOURS, ADAPTIVE_COLLAPSE_STEP_HOURS,
-        MILLIS_PER_HOUR,
+        GroupKey, ADAPTIVE_COLLAPSE_MAX_HOURS, ADAPTIVE_COLLAPSE_STEP_HOURS, MILLIS_PER_HOUR,
     },
     model::workspace::{FlatEntry, WorkspaceState},
     task::now_unix_ms,
@@ -222,7 +221,7 @@ impl WorkspaceCache {
         let mut cache = self.clone();
         cache.written_at_unix_ms = Some(now_unix_ms());
         let text = toml::to_string(&cache)?;
-        atomic_write_private(path, text.as_bytes(), sync)?;
+        saved::CACHE.write_in_home(path, text.as_bytes(), sync)?;
         Ok(())
     }
 }
@@ -324,7 +323,7 @@ fn save_group_selection_to(
     selection: &GroupSelection,
 ) -> anyhow::Result<()> {
     let text = toml::to_string(selection)?;
-    atomic_write_private(path, text.as_bytes(), true)?;
+    saved::SELECTION.write_in_home(path, text.as_bytes(), true)?;
     Ok(())
 }
 

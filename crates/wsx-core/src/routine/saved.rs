@@ -2,19 +2,34 @@
 //! longer parses is not dropped, since that is a schedule lost without the owner knowing; the read
 //! says which file is corrupt (`read_dropping`). ref: docs/saved-formats.md
 
-use super::store;
-use crate::saved::{Saved, PRIVATE};
+use super::{store, RunStatus};
+use crate::every_variant;
+use crate::saved::{variants, Saved, PRIVATE};
 use serde_json::{json, Value};
 
 const FILE: &str = "project.json";
 
 fn routines() -> Value {
-    let run = |id: &str, status: &str, cause: Value| {
+    // ^ One run for each status, the three causes in turn.
+    let statuses = variants(every_variant!(
+        RunStatus: Running, Succeeded, Findings, Failed, SpawnFailed, Cancelled, Interrupted
+    ));
+    let causes = [
+        json!({"cron": {"scheduled_epoch_minute": 28_333_333i64}}),
+        json!({"event": {"kind": "task.landed", "event_id": "e-1"}}),
+        json!("manual"),
+    ];
+    let run = |id: &str, status: &Value, cause: Value| {
         json!({"id": id, "routine": "nightly", "started_epoch": 1_700_000_000i64,
                "finished_epoch": 1_700_000_060i64, "cause": cause, "status": status,
                "exit_code": 1, "pid": 4242, "process_start": "Mon Jan  1 00:00:00 2024",
                "final_output": "findings", "stdout_path": "/saved/out", "stderr_path": "/saved/err"})
     };
+    let runs: Vec<Value> = statuses
+        .iter()
+        .enumerate()
+        .map(|(n, status)| run(&format!("run-{}", n + 1), status, causes[n % 3].clone()))
+        .collect();
     json!({
         "project_path": "/saved", "revision": 4,
         "routines": [
@@ -24,11 +39,7 @@ fn routines() -> Value {
              "prompt": "tell", "enabled": true},
         ],
         "claims": {"nightly": 28_333_333i64},
-        "runs": {"nightly": [
-            run("run-1", "findings", json!({"cron": {"scheduled_epoch_minute": 28_333_333i64}})),
-            run("run-2", "failed", json!({"event": {"kind": "task.landed", "event_id": "e-1"}})),
-            run("run-3", "succeeded", json!("manual")),
-        ]},
+        "runs": {"nightly": runs},
         "event_receipts": [{"kind": "task.landed", "event_id": "e-1"}],
     })
 }
@@ -42,6 +53,7 @@ pub static ROUTINES: Saved = Saved {
         Ok(())
     },
     write: PRIVATE,
+    more: crate::saved::no_more,
 };
 
 /// The rows of the routine store.

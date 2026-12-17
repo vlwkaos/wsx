@@ -77,11 +77,6 @@ const OTHER: &[(&str, usize, &str)] = &[
     ("wsx/src/task/slot.rs", 1, "a turn's learned cost, a number"),
     // Typed files with no row yet: each needs a sample, a fixture and a read test.
     (
-        "wsx-core/src/config/global.rs",
-        1,
-        "the global config's own write helper",
-    ),
-    (
         "wsx-core/src/media_store.rs",
         1,
         "media index.json: no row yet",
@@ -98,7 +93,7 @@ const OTHER: &[(&str, usize, &str)] = &[
     ),
     (
         "wsx-core/src/task/private_copy.rs",
-        3,
+        4,
         "a private copy's record: no row yet",
     ),
     (
@@ -111,7 +106,35 @@ const OTHER: &[(&str, usize, &str)] = &[
         1,
         "a routine run's result.json: no row yet",
     ),
-    ("wsx-web/src/devices.rs", 1, "devices.json: no row yet"),
+    (
+        "wsx-core/src/task/pictures.rs",
+        1,
+        "a picture's bytes in the task folder",
+    ),
+    ("wsx-core/src/task/replace.rs", 1, "the handoff note, text"),
+    (
+        "wsx-web/src/compact.rs",
+        2,
+        "compacted conversation text files",
+    ),
+    ("wsx-web/src/devices.rs", 2, "devices.json: no row yet"),
+    ("wsx-web/src/push.rs", 1, "push subscriptions: no row yet"),
+    ("wsx-web/src/queue.rs", 1, "the web queue: no row yet"),
+    (
+        "wsx/src/task/host.rs",
+        3,
+        "the handoff note, the check-run file (no row yet) and the report",
+    ),
+];
+
+/// The calls that write a whole file: the primitives and the wrappers over them that a store
+/// keeps (a wrapper's own call is one site, and each of its callers is another).
+const WRITES: &[&str] = &[
+    "write_atomic(",
+    "fs::write(",
+    "File::create(",
+    "write_private(",
+    "write_file(",
 ];
 
 /// The files of every crate's `src` that are not tests, and the saved module and `fs_util`, which
@@ -144,12 +167,8 @@ fn a_whole_file_is_written_through_a_row_or_a_listed_site() {
             let sites = body
                 .lines()
                 .map(str::trim)
-                .filter(|line| !line.starts_with("//") && !line.contains("fn write_atomic"))
-                .filter(|line| {
-                    ["write_atomic(", "fs::write(", "File::create("]
-                        .iter()
-                        .any(|write| line.contains(write))
-                })
+                .filter(|line| !line.starts_with("//") && !line.contains("fn "))
+                .filter(|line| WRITES.iter().any(|write| line.contains(write)))
                 .count();
             if sites > 0 {
                 let name = file

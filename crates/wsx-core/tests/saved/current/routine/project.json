@@ -56,7 +56,7 @@
         "process_start": "Mon Jan  1 00:00:00 2024",
         "routine": "nightly",
         "started_epoch": 1700000000,
-        "status": "findings",
+        "status": "running",
         "stderr_path": "/saved/err",
         "stdout_path": "/saved/out"
       },
@@ -75,7 +75,7 @@
         "process_start": "Mon Jan  1 00:00:00 2024",
         "routine": "nightly",
         "started_epoch": 1700000000,
-        "status": "failed",
+        "status": "succeeded",
         "stderr_path": "/saved/err",
         "stdout_path": "/saved/out"
       },
@@ -89,7 +89,76 @@
         "process_start": "Mon Jan  1 00:00:00 2024",
         "routine": "nightly",
         "started_epoch": 1700000000,
-        "status": "succeeded",
+        "status": "findings",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      },
+      {
+        "cause": {
+          "cron": {
+            "scheduled_epoch_minute": 28333333
+          }
+        },
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-4",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "failed",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      },
+      {
+        "cause": {
+          "event": {
+            "event_id": "e-1",
+            "kind": "task.landed"
+          }
+        },
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-5",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "spawn_failed",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      },
+      {
+        "cause": "manual",
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-6",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "cancelled",
+        "stderr_path": "/saved/err",
+        "stdout_path": "/saved/out"
+      },
+      {
+        "cause": {
+          "cron": {
+            "scheduled_epoch_minute": 28333333
+          }
+        },
+        "exit_code": 1,
+        "final_output": "findings",
+        "finished_epoch": 1700000060,
+        "id": "run-7",
+        "pid": 4242,
+        "process_start": "Mon Jan  1 00:00:00 2024",
+        "routine": "nightly",
+        "started_epoch": 1700000000,
+        "status": "interrupted",
         "stderr_path": "/saved/err",
         "stdout_path": "/saved/out"
       }

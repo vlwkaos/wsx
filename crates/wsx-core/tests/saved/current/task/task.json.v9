@@ -1,0 +1,85 @@
+{
+  "adapter": "claude",
+  "after": {
+    "because": "check",
+    "since_unix_ms": 1700000000000,
+    "task": 2,
+    "text": "after #2"
+  },
+  "agent_session": "session-1",
+  "base": "0a1b2c3",
+  "branch": "wsx/t3",
+  "check_timeout_secs": 600,
+  "checks": [
+    "cargo test"
+  ],
+  "commits": 2,
+  "created_by": "owner",
+  "created_unix_ms": 1700000000000,
+  "default_branch": "main",
+  "effort": "high",
+  "env": {
+    "KEY": "value"
+  },
+  "files": [
+    "src/**"
+  ],
+  "hold": "wait for review",
+  "id": 3,
+  "model": "sonnet",
+  "moved_to": "other",
+  "pane_id": 7,
+  "parent": 1,
+  "paths": [
+    "src/lib.rs"
+  ],
+  "paths_total": 4,
+  "plan": true,
+  "project": "saved",
+  "project_id": "saved-0a1b2c3d",
+  "project_path": "/saved",
+  "pull_request": {
+    "base": "0a1b2c3",
+    "url": "https://example.test/pull/9"
+  },
+  "review_asked": true,
+  "reviewed": true,
+  "revision": 2,
+  "skills": [
+    {
+      "kinds": [
+        "code"
+      ],
+      "picked": [
+        {
+          "own": true,
+          "skill": "develop",
+          "why": "code"
+        }
+      ],
+      "read": [
+        "develop"
+      ],
+      "step": "plan"
+    }
+  ],
+  "small": true,
+  "state": "waiting",
+  "state_unix_ms": 1700000050000,
+  "step": 1,
+  "steps": [
+    {
+      "name": "plan",
+      "prompt": "plan it with owner:develop"
+    }
+  ],
+  "title": "Saved shapes",
+  "topic": "message-3",
+  "updated_unix_ms": 1700000100000,
+  "waiting": {
+    "on": "land_stopped",
+    "reason": "usage limit",
+    "until_ms": 1700000900000
+  },
+  "working_copy": "/saved-t3"
+}

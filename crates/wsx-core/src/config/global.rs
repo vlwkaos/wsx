@@ -2,7 +2,6 @@
 // ref: toml crate — https://docs.rs/toml/
 // ^ [[wsx Architecture]] Groups are the sole project organization and workspace selection contract.
 
-use crate::fs_util::{write_atomic, AtomicWrite};
 use crate::task::policy::Role;
 use anyhow::{Context, Result};
 use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serialize, Serializer};
@@ -15,6 +14,10 @@ pub const ADAPTIVE_COLLAPSE_MIN_HOURS: u64 = 24;
 pub(crate) const ADAPTIVE_COLLAPSE_STEP_HOURS: u64 = 12;
 pub const ADAPTIVE_COLLAPSE_MAX_HOURS: u64 = 24 * 28;
 pub mod saved;
+
+/// Keys never dropped: the project registry, and the tables it is checked against (a project names
+/// a profile). One alone fails what the others make valid, and a lost registry saves as empty.
+const STRICT: &[&str] = &["projects", "profiles", "agents"];
 
 /// Keys a release removed on purpose: a file that still has one loses it without a warning.
 const RETIRED: &[&str] = &[];
@@ -975,7 +978,7 @@ impl GlobalConfig {
         // A key that does not parse is dropped with a warning; a file that does not parse at all
         // gives defaults and a warning, never an error. ref: docs/saved-formats.md
         let parse = |text: &str| {
-            crate::saved::tolerant_toml::<Self>(text, &[], RETIRED)
+            crate::saved::tolerant_toml::<Self>(text, STRICT, RETIRED)
                 .map(|(config, notes)| (config, (!notes.is_empty()).then(|| notes.join("; "))))
                 .map_err(|error| format!("config parse error (using defaults): {error}"))
         };
@@ -986,7 +989,8 @@ impl GlobalConfig {
                 Ok(parsed) => parsed,
                 Err(warning) => return Ok((Self::default(), Some(warning))),
             };
-            if stored_data_needs_migration(&text) {
+            // ^ A file with a dropped key is not written back: the key stays for the next release.
+            if warning.is_none() && stored_data_needs_migration(&text) {
                 config.save_to(canonical)?;
             }
             return Ok((config, warning));
@@ -1000,8 +1004,11 @@ impl GlobalConfig {
             Ok(parsed) => parsed,
             Err(warning) => return Ok((Self::default(), Some(warning))),
         };
+        if warning.is_some() {
+            return Ok((config, warning));
+        }
         let encoded = toml::to_string_pretty(&config)?;
-        match atomic_create_private(canonical, encoded.as_bytes(), true) {
+        match saved::CONFIG.create_in_home(canonical, encoded.as_bytes(), true) {
             Ok(()) => Ok((config, warning)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Self::load_from_paths(canonical, legacy)
@@ -1017,7 +1024,8 @@ impl GlobalConfig {
 
     fn save_to(&self, path: &Path) -> Result<()> {
         let text = toml::to_string_pretty(self)?;
-        atomic_write_private(path, text.as_bytes(), true)
+        saved::CONFIG
+            .write_in_home(path, text.as_bytes(), true)
             .with_context(|| format!("writing {}", path.display()))
     }
 
@@ -1181,35 +1189,15 @@ fn prepare_private_file_for_edit(path: &Path, bytes: &[u8]) -> io::Result<()> {
             }
             let existing = std::fs::read_to_string(path)?;
             if existing.trim().is_empty() {
-                atomic_write_private(path, bytes, true)?;
+                saved::CONFIG.write_in_home(path, bytes, true)?;
             }
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            atomic_create_private(path, bytes, true)
+            saved::CONFIG.create_in_home(path, bytes, true)
         }
         Err(error) => Err(error),
     }
-}
-
-fn atomic_create_private(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
-    write_private(path, bytes, AtomicWrite::create().mode(0o600).durable(sync))
-}
-
-pub(crate) fn atomic_write_private(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
-    write_private(
-        path,
-        bytes,
-        AtomicWrite::replace().mode(0o600).durable(sync),
-    )
-}
-
-fn write_private(path: &Path, bytes: &[u8], options: AtomicWrite) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no parent"))?;
-    std::fs::create_dir_all(parent)?;
-    write_atomic(path, bytes, options)
 }
 
 #[cfg(test)]

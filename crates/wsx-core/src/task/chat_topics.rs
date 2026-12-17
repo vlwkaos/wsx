@@ -60,12 +60,9 @@ fn replaced(line: &str, topics: &HashMap<u32, Thread>) -> (String, Option<u32>) 
 fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, ChatFileKind, Vec<u8>)>> {
     let mut files = Vec::new();
     for (path, kind) in dir.files() {
-        match std::fs::read(&path) {
-            Ok(bytes) => files.push((path, kind, bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("cannot read {}", path.display()))
-            }
+        // ^ Opened without following links and bounded, as its owner's readers do.
+        if let Some(bytes) = store::read_bounded_if_exists(&path, kind.limit())? {
+            files.push((path, kind, bytes));
         }
     }
     Ok(files)
