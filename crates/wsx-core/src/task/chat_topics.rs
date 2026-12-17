@@ -127,32 +127,36 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
             [other] => topics.get(other).copied(),
             _ => None,
         };
-        let topic = places.last().copied().or_else(from_events).or_else(|| {
-            let replies: Vec<&ChatEvent> = log[upto..]
-                .iter()
-                .map(|entry| &entry.event)
-                .filter(|event| matches!(event, ChatEvent::Reply { .. }))
-                .collect();
-            let event_of = |id: u64| {
-                log.iter().any(|entry| match &entry.event {
-                    ChatEvent::Message {
-                        id: of,
-                        from: super::chat_host::Author::Events,
-                        short,
-                        ..
-                    } => *of == id && short.iter().any(|line| line.task == Some(record.id)),
-                    _ => false,
-                })
-            };
-            announcing(record.id, &replies, event_of, true)
-        })
-        // ^ A task the owner made by hand, in a log with no reply for it: where the owner wrote
-        // newest by then.
-        .or_else(|| {
-            (record.created_by == super::Actor::Owner)
-                .then(|| super::view::home_topic(&log[..upto]))
-                .flatten()
-        });
+        let topic = places
+            .last()
+            .copied()
+            .or_else(from_events)
+            .or_else(|| {
+                let replies: Vec<&ChatEvent> = log[upto..]
+                    .iter()
+                    .map(|entry| &entry.event)
+                    .filter(|event| matches!(event, ChatEvent::Reply { .. }))
+                    .collect();
+                let event_of = |id: u64| {
+                    log.iter().any(|entry| match &entry.event {
+                        ChatEvent::Message {
+                            id: of,
+                            from: super::chat_host::Author::Events,
+                            short,
+                            ..
+                        } => *of == id && short.iter().any(|line| line.task == Some(record.id)),
+                        _ => false,
+                    })
+                };
+                announcing(record.id, &replies, event_of, true)
+            })
+            // ^ A task the owner made by hand, in a log with no reply for it: where the owner wrote
+            // newest by then.
+            .or_else(|| {
+                (record.created_by == super::Actor::Owner)
+                    .then(|| super::view::home_topic(&log[..upto]))
+                    .flatten()
+            });
         let Some(topic) = topic else { continue };
         let (Thread::Reply(root) | Thread::Message(root)) = topic;
         let same = record.project_id == dir.project_id;
