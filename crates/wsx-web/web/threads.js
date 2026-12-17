@@ -147,6 +147,7 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   const card = Number(/^task-(\d+)$/.exec(key)?.[1]) || null;
   const opened = useRef({ root, task: card });
   if (card) opened.current = { root, task: card };
+  else if (opened.current.root !== root) opened.current = { root, task: null };
   const task = card ?? (opened.current.root === root ? opened.current.task : null);
   return html`
     <div class="page thread-page">

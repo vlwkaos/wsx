@@ -256,4 +256,6 @@ test("a task's state stays after the aim rewrote the route from its card to its 
   assert.equal(state(second)?.props.task, 4, "the state stays once the route names the topic");
   item = "message-9";
   assert.equal(state(page.render()), undefined, "another thread has no task's state");
+  item = "message-7";
+  assert.equal(state(page.render()), undefined, "the topic opened plain does not bring the task's state back");
 });

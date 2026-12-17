@@ -271,9 +271,9 @@ pub const CHAT: &[Key] = &[
     key(Cmd::Dismiss, &[C('d')], |c| c.item == Card::Ask, "(d)ismiss", "Dismiss the selected question"),
     key(Cmd::Apply, &[C('a')], |c| c.item == Card::Copy, "(a)pply", "Apply a private chat's changes (y confirms)"),
     key(Cmd::Drop, &[C('D')], |c| c.item == Card::Copy, "(D)rop", "Drop a private chat's changes (y confirms)"),
-    Key { press: Some(Press::Land), ..key(Cmd::Land, &[C('L')], |c| c.need == Need::Land, "(L) {press}", "{press}: the task of this thread (y confirms)") },
-    Key { press: Some(Press::Merged), ..key(Cmd::Land, &[C('L')], |c| c.need == Need::Merged, "(L) {press}", "{press}: the task of this thread (y confirms)") },
-    Key { press: Some(Press::Close), ..key(Cmd::Close, &[C('c'), C('L')], |c| c.need == Need::Close, "(c) {press}", "{press}: the task of this thread (y confirms)") },
+    Key { press: Some(Press::Land), ..key(Cmd::Land, &[C('L')], |c| c.need == Need::Land, "(L) {press}", "{press} (y confirms; for the task this thread was opened at)") },
+    Key { press: Some(Press::Merged), ..key(Cmd::Land, &[C('L')], |c| c.need == Need::Merged, "(L) {press}", "{press} (y confirms; for the task this thread was opened at)") },
+    Key { press: Some(Press::Close), ..key(Cmd::Close, &[C('c'), C('L')], |c| c.need == Need::Close, "(c) {press}", "{press} (y confirms; for the task this thread was opened at)") },
     Key { label: "1-6", ..key(Cmd::Choose, DIGITS, |c| c.choices > 0, "(1-{n})choose", "Send that choice of the thread's question") },
     key(Cmd::Open, &[Enter, C('l')], |c| c.openable, "(enter)open", "Open what is selected: a task, a question, changes, a link, a #n, a thread"),
     key(Cmd::Write, &[C('w'), C('i'), Enter], always, "(w)rite", "Write a message (Esc leaves it, the draft stays)"),
@@ -551,9 +551,8 @@ mod tests {
             hints.contains(&"(c) Close #5: it changed nothing".to_string()),
             "{hints:?}"
         );
-        assert!(help(Screen::Chat)
-            .iter()
-            .any(|line| line.contains("Put into main: the task")));
+        assert!(help(Screen::Chat).iter().any(|line| line
+            .contains("Put into main (y confirms; for the task this thread was opened at)")));
     }
 
     #[test]

@@ -112,6 +112,14 @@ test("a task's card replaces its line held from an earlier read, newer than the 
   assert.deepEqual(rows.map((row) => [row.key, row.kind, row.at]), [["task-5", "need", 100], ["message-9", "message", 150]]);
 });
 
+test("a task's card made from a posted reply takes its place: a post with a word and no turn is one row", () => {
+  // ^ `thread::task_cards` picks a post as the card and keeps its kind, a message.
+  const entries = [{ kind: "message", key: "reply-8686", id: 8686, post: true, task: 697, author: "manager", unix_ms: 100, text: "#697 waits on you for 4 h 0 min: the worker wrote its plan" }];
+  const mark = { ...entries[0], key: "task-697", thread: "message-1", word: "in_progress", thread_state: "lead_working" };
+  const rows = conversation(entries, [], [], [mark]);
+  assert.deepEqual(rows.map((row) => row.key), ["task-697"]);
+});
+
 test("a main-chat question stays the message it is: its buttons are its thread's", () => {
   const entries = [{ kind: "message", key: "reply-2", id: 2, unix_ms: 100, author: "manager", text: "Which?" }];
   const mark = { ...entries[0], thread_state: "your_turn", turn: { kind: "question", task: null, options: ["Wide"], buttons: [{ press: "dismiss", label: "Dismiss", doing: "…" }] } };
