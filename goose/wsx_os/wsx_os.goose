@@ -15,7 +15,6 @@ extern fn wsx_read(fd: i32, out: u8[>..]&, max: i64) -> i64;
 extern fn wsx_fsync(fd: i32);
 extern fn wsx_close(fd: i32);
 extern fn wsx_poll3(a: i32, b: i32, w: i32, timeout_ms: i32) -> i32;
-extern fn wsx_process_start(pid: i32) -> i64;
 extern fn wsx_spawn(args: const u8[:], env: const u8[:], clear_env: bool, cwd: const u8[:], pidfile: const u8[:], in_fd: i32, out_fd: i32, err_fd: i32) -> i64;
 extern fn wsx_try_wait(pid: i32) -> i32;
 extern fn wsx_terminate_group(pgid: i32, grace_ms: i64);
