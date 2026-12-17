@@ -1161,7 +1161,8 @@ pub fn call_task_host(
             );
         }
     }
-    restart_host(dir, &record, || ()).with_context(|| format!("{error:#}"))?;
+    let exe = std::env::current_exe().context("cannot find the wsx binary")?;
+    restart_host(dir, &record, &exe, || ()).with_context(|| format!("{error:#}"))?;
     // ^ The new host loads the task, binds its socket and may start the agent again.
     call_retrying(
         &socket,
@@ -1222,7 +1223,9 @@ const LEFT_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 /// wsxd removes the session when the program exits (it ends with its program), so a start
 /// under the same label finds the label free. A session that stays live is left alone and the
 /// new host starts beside it under a suffixed label (a program that is no host, or a host
-/// started outside `store::lock_start`).
+/// started outside `store::lock_start`). A wsxd that does not advertise `launch_session_ends`
+/// (an older one a newer wsx runs against) keeps the exited session: it is closed here, else
+/// the start would take `<label>-2` and the exited ones pile up.
 fn wait_for_left_host(label: &str, folder: &std::path::Path) {
     let live = || {
         crate::ops::runtime_snapshot(&crate::runtime::Client::local())
@@ -1232,6 +1235,28 @@ fn wait_for_left_host(label: &str, folder: &std::path::Path) {
     while live() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    let client = crate::runtime::Client::local();
+    if let Ok(snapshot) = crate::ops::runtime_snapshot(&client) {
+        for id in kept_exited_sessions(&snapshot, label, folder) {
+            let _ = crate::ops::kill_session(&client, id);
+        }
+    }
+}
+
+/// The exited sessions `label` of the worktree at `folder` that this wsx must close itself: all
+/// of them when the daemon does not end a launched session with its program, none otherwise.
+fn kept_exited_sessions(
+    snapshot: &crate::runtime::Snapshot,
+    label: &str,
+    folder: &std::path::Path,
+) -> Vec<crate::runtime::SessionId> {
+    if snapshot.capabilities.launch_session_ends {
+        return Vec::new();
+    }
+    sessions_in(snapshot, label, folder)
+        .filter(|session| !pane_live(snapshot, session))
+        .map(|session| session.id)
+        .collect()
 }
 
 /// Close the sessions `label` of the worktree at `folder`; none is left to close when the
@@ -1253,13 +1278,13 @@ fn close_session(label: &str, folder: &std::path::Path) -> anyhow::Result<()> {
 fn restart_host(
     dir: &store::TaskDir,
     record: &TaskRecord,
+    wsx: &std::path::Path,
     between: impl FnOnce(),
 ) -> anyhow::Result<()> {
     use anyhow::Context;
     let label = format!("task-{}", record.id);
-    let exe = std::env::current_exe().context("cannot find the wsx binary")?;
     let argv = vec![
-        exe.to_string_lossy().into_owned(),
+        wsx.to_string_lossy().into_owned(),
         "task".into(),
         "host".into(),
         dir.project_id.clone(),
@@ -1595,4 +1620,52 @@ pub fn worker_result_schema() -> serde_json::Value {
             "memo": text,
         },
     })
+}
+
+#[cfg(test)]
+mod left_host_tests {
+    use super::kept_exited_sessions;
+    use crate::runtime::{SessionId, Snapshot};
+    use std::path::Path;
+
+    /// `task-alpha` in `/work`: session 1 exited, session 2 live, session 3 another label.
+    fn snapshot(launch_session_ends: bool) -> Snapshot {
+        let session = |id: u64, label: &str, pane: u64| {
+            serde_json::json!({
+                "id": id, "worktree_id": 1, "label": label, "primary_pane": pane,
+                "focused_pane": pane, "panes": [pane], "layout": {"kind": "leaf", "pane_id": pane},
+                "revision": 1,
+            })
+        };
+        let pane = |id: u64, session: u64, exited: bool| {
+            serde_json::json!({
+                "id": id, "terminal_id": id, "session_id": session, "label": "p",
+                "agent": null, "exited": exited, "revision": 1,
+            })
+        };
+        serde_json::from_value(serde_json::json!({
+            "protocol": 1, "epoch": 1, "revision": 1, "projects": [],
+            "worktrees": [{"id": 1, "project_id": 1, "path": "/work", "branch": "main", "revision": 1}],
+            "sessions": [session(1, "task-alpha", 1), session(2, "task-alpha", 2), session(3, "task-beta", 3)],
+            "panes": [pane(1, 1, true), pane(2, 2, false), pane(3, 3, true)],
+            "capabilities": {"launch_session_ends": launch_session_ends},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_older_wsxd_keeps_the_exited_session_so_this_wsx_closes_it() {
+        let snapshot = snapshot(false);
+        assert_eq!(
+            kept_exited_sessions(&snapshot, "task-alpha", Path::new("/work")),
+            vec![SessionId(1)],
+            "only the exited session of that label, never the live one or another label"
+        );
+    }
+
+    #[test]
+    fn a_wsxd_that_ends_launched_sessions_leaves_nothing_to_close() {
+        let snapshot = snapshot(true);
+        assert!(kept_exited_sessions(&snapshot, "task-alpha", Path::new("/work")).is_empty());
+    }
 }

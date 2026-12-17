@@ -298,10 +298,37 @@ pub(crate) fn spawn_cold_recovery(
         if let Err(error) = recover_runtimes(&daemon, resume_agents) {
             eprintln!("wsxd recovery: {error}");
         }
-        let mut state = lock(&daemon.state);
-        state.recovery_in_progress = false;
-        daemon.changed.notify_all();
+        let projects: Vec<_> = {
+            let mut state = lock(&daemon.state);
+            state.recovery_in_progress = false;
+            daemon.changed.notify_all();
+            state
+                .persisted
+                .projects
+                .iter()
+                .map(|project| project.path.clone())
+                .collect()
+        };
+        revive_task_hosts(&projects);
     })
+}
+
+/// A cold start drops the sessions wsx launched for its own program (`load_state_with_status`),
+/// so the task hosts and repo services that were running come back here, without a request
+/// to them: a task waiting on a limit, the check queue, an `after` dependency or an auto land
+/// would otherwise stay stuck. They start through the wsx file beside wsxd, as clients of this
+/// daemon; a wsxd with no wsx beside it starts none.
+fn revive_task_hosts(projects: &[PathBuf]) {
+    let Some(wsx) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("wsx")))
+        .filter(|wsx| wsx.is_file())
+    else {
+        return;
+    };
+    for error in wsx_core::task::replace::revive(&wsx, projects) {
+        eprintln!("wsxd revive: {error}");
+    }
 }
 
 pub(crate) fn recovery_launch(

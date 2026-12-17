@@ -124,7 +124,8 @@ pub(super) fn replace_hung_task(dir: &TaskDir) -> anyhow::Result<bool> {
     };
     let id = record.id.to_string();
     let pid = host_pid(&["task", "host", &dir.project_id, &id]);
-    super::restart_host(dir, &record, || {
+    let exe = std::env::current_exe()?;
+    super::restart_host(dir, &record, &exe, || {
         stop_tree(pid);
         let reason = hung.reason(now_ms);
         let _ = dir.append(LogEvent::Stopped {
@@ -196,6 +197,65 @@ pub fn stop_host(dir: &ChatDir, main: &Path) -> anyhow::Result<()> {
     super::close_session(&format!("task-{}", dir.name()), main)?;
     stop_tree(pid);
     Ok(())
+}
+
+/// After a wsxd cold start: bring back what the cold start did not restore, since a session
+/// wsx launched for its own program is not recreated (docs/daemon-state-store.md "Sessions that
+/// end with their program"). The host of every open task of the registered projects among
+/// `projects` whose session is gone starts again (it resumes its wait: a usage limit, the
+/// check queue, an `after` dependency, an auto land), and so does the repo service of each
+/// project that has a task store. `wsx` is the file the sessions run. Each error names the
+/// task or service that did not start.
+/// ref: docs/tasks.md "Host" (After a wsxd cold start)
+pub fn revive(wsx: &Path, projects: &[PathBuf]) -> Vec<String> {
+    let mut errors = Vec::new();
+    let Ok((config, _)) = crate::config::global::GlobalConfig::load() else {
+        return errors;
+    };
+    for project in &config.projects {
+        if !projects
+            .iter()
+            .any(|known| crate::fs_util::same_folder(known, &project.path))
+        {
+            continue;
+        }
+        let project_id = store::project_id(&project.name, &project.path);
+        for (dir, record) in super::view::project_tasks(&project_id).unwrap_or_default() {
+            let Ok(record) = record else { continue };
+            let silent = || {
+                super::call_host(
+                    &dir.socket_path(),
+                    &HostRequest::Status,
+                    std::time::Duration::from_secs(2),
+                )
+                .is_err()
+            };
+            if record.state.is_open() && !super::host_pane_live(&record).unwrap_or(true) && silent()
+            {
+                if let Err(error) = super::restart_host(&dir, &record, wsx, || ()) {
+                    errors.push(format!("task t{}: {error:#}", dir.id));
+                }
+            }
+        }
+        if store::project_dir(&project_id).is_ok_and(|dir| dir.is_dir()) {
+            let launch = |label, argv| {
+                crate::ops::create_session_launch(
+                    &crate::runtime::Client::local(),
+                    &config,
+                    &project.path,
+                    label,
+                    argv,
+                    None,
+                )
+                .map(drop)
+            };
+            if let Err(error) = super::owner::ensure_repo(&project.name, &project.path, wsx, launch)
+            {
+                errors.push(format!("repo service of {}: {error:#}", project.name));
+            }
+        }
+    }
+    errors
 }
 
 /// After a deploy and when a project's chat host starts: replace each hung host that runs
