@@ -3,6 +3,6 @@
 # entry here or in a project's config, never new code.
 rust:
   detect: [Cargo.toml]
-  quick: cargo check --workspace --all-targets --locked
+  quick: CARGO_INCREMENTAL=1 cargo check --workspace --all-targets --locked
   scoped: cargo nextest run --locked {units}
   unit: { marker: Cargo.toml, name: name, arg: "-p {name}" }

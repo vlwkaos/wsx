@@ -17,6 +17,7 @@ wsx task hold <n> "<why>" | --off --json         # the owner decides when it lan
 wsx task after <n> <m> "<then>" --because needs|files|check | <n> --off --json   # park <n> until <m> lands, then add <then>; see After another task
 wsx task hand <n> [--back [--owner-said <id>]] --json  # owner only (a chat: --back on the owner's message): work on the task by hand (see By hand); --back: its commits are checked as the next revision
 wsx task check-run [<n>...]                      # from a worker: run the checks as after its result
+wsx task scoped                                  # from a worker: the profile's test command over the parts its edits touched (see Profiles)
 wsx task close <n> [--discard] --json
 wsx project commit <file>... -m <message> [--owner-said <id>] --json   # commit main checkout files on the default branch once its light checks pass
 ```
@@ -364,6 +365,18 @@ A `ready` revision that changed nothing (`paths_total` 0) is never reviewed or l
 **Shared failure.** A check that fails the same way in two tasks fails on main: `task::failure` keys the command and its cause line (the last `FAIL`/`AssertionError` line, else the last `error` line, digits normalized; timeouts and full disks give none) and compares it with the project's other tasks of the last 24 h. With two or more, the lead gets one event a day that starts no turn, `checks fail the same way in #a, #b, likely on main: ...`, and the worker's answer says they are not its to fix.
 
 **Known failure.** When every failing check of a `check-run` is known (a key other tasks show), the worker gets one short turn instead: do not run it again, name it in the result and return again. When every one is outside the change on a clean unchanged tree, a `done` result gets the host's `failed outside the task's changed paths` evidence and no turn; the `ready` event lists it.
+
+**Profiles.** A worker's loop after an edit is the language's cheap check and the tests of the parts it touched; the host runs the full build and all the checks once, after its result. Measured: [check-first](design/check-first.md). A profile is data, `tasks.profiles.<name>`, and a new language is a new profile, never new code. Wsx ships `rust` (`wsx-core` `task/profiles.yml`); a project's entry of the same name changes it field by field (`env` by variable), and `detect: []` turns it off.
+
+| Field | Meaning |
+|---|---|
+| `detect` | Globs over the tree's tracked paths: `Cargo.toml` is the root's, `**/go.mod` any folder's. Every project whose tree matches has the profile, with no edit to the project. |
+| `env` | Set for the worker's commands and the checks, under `tasks.env` (`profile::task_env`, kept in the record's `env` when the task is made). |
+| `quick` | The check after each edit (`rust`: `CARGO_INCREMENTAL=1 cargo check --workspace --all-targets --locked`: incremental for the check only, see check-first). |
+| `scoped` | The tests of the touched parts, with `{units}` (`rust`: `cargo nextest run --locked {units}`). |
+| `unit` | `marker` is the file that makes a folder a part; `name` the key in it that names the part (`name = "x"`, `name: x`, `module x`); `arg` what the part adds to `{units}`: `{name}`, and `{dir}` (`.`, `./sub/dir`). `rust`: `-p {name}`. A path belongs to the nearest folder above it with the marker; one under none, or whose marker has no name, belongs to no part. |
+
+The worker's start block lists each detected profile's `quick` and says to test what it touched with `wsx task scoped`: the host answers (the worker's role grants it with `result`) with the `scoped` line over the paths that differ from the task's base in its working tree, committed, changed or new, or `no touched part has tests to run with `scoped``. A part's dependents are not tested by it: the host's checks are.
 
 **Free disk.** Before an agent turn and before checks the host needs `tasks.minFreeGb` (default 5; see Config "Build output") plus the build its copy will still write free on the copy's volume (0 turns the check off). The build is measured: a copy holds the bytes of its `target/` files written since it was made (a clone keeps its source's times, so what it was born with does not count); the expected build is the median of the project's copies that hold one, else the last measured, kept in `tasks/<project>/build-mb`; the copy adds the expected build less what it holds. Under that the host first takes the build folders of the project's idle copies (`tasks.reclaimBelowGb`, default 15, is the goal), then the task waits on `disk` (`4.0 GB free of the 5 GB a task needs (3 GB minimum + 2.0 GB for its build: a built copy holds 2.0 GB, this one 0.0 GB)`, log `disk_wait`), looks every 30 s and then runs the turn or checks, with no retry spent; messages meanwhile join the waiting turn. Tasks resume one at a time through the disk queue (`tasks/disk-slot/`), oldest first, each holding it at most 60 s; one behind reads `queued for disk behind <project> t<id>`. A check that says `No space left on device` waits and reruns, and so does a worker that returns `blocked` while the disk is low.
 
@@ -931,6 +944,7 @@ tasks:
   workflow: { build: "...", review: "...", idle: "" }   # see Workflow
   checks: ["cargo fmt --check"]
   env: { CARGO_INCREMENTAL: "0" }                                # for the worker's commands and the checks
+  profiles: { go: { detect: ["**/go.mod"], quick: "go vet ./...", scoped: "go test {units}", unit: { marker: go.mod, arg: "{dir}/..." } } }   # see Profiles
   checkTimeoutSeconds: 1200
   minFreeGb: 5                                                   # a turn also needs the build its copy will still write (Free disk)
   reclaimBelowGb: 15                                             # free disk under which idle copies lose their build folder

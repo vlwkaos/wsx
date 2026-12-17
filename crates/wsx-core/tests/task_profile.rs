@@ -85,7 +85,7 @@ fn a_tree_with_a_cargo_toml_gets_the_shipped_rust_profile_and_one_without_gets_n
     let profile = &settings.profiles["rust"];
     assert_eq!(
         profile.quick,
-        "cargo check --workspace --all-targets --locked"
+        "CARGO_INCREMENTAL=1 cargo check --workspace --all-targets --locked"
     );
     assert_eq!(profile.scoped, "cargo nextest run --locked {units}");
 

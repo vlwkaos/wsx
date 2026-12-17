@@ -47,7 +47,10 @@ tasks:
   workflow:
     # ^ The steps (context, plan, build, review, memo) are the owner's, in ~/.config/wsx/wsx.config.yml.
     build: >-
-      Follow CLAUDE.md and AGENTS.md. Keep the change lean: reuse what exists, remove what your
+      Follow CLAUDE.md and AGENTS.md. After an edit iterate with the cheap check and the tests
+      of the parts you touched (your start block names the commands, `wsx task scoped` prints
+      the tests'), not a full build: the host runs the full build and all the checks once,
+      after your result. Keep the change lean: reuse what exists, remove what your
       change makes dead; prefer removing code to adding it. Prove each change with an integration
       test at the feature's owner (AGENTS.md "Test placement"): no full end-to-end journey and no
       check of screen text; a screen's general design goes through the design lint. A scenario

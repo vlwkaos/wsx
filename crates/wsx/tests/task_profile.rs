@@ -64,7 +64,7 @@ fn a_project_with_a_cargo_toml_gets_the_rust_profile_and_its_touched_units() {
     let (instructions, scoped) = worker(&fixture, "SCOPED WORK crates/a/new.txt");
     assert!(
         instructions.contains(
-            "Edit loop (rust): after each edit run `cargo check --workspace --all-targets --locked`. \
+            "Edit loop (rust): after each edit run `CARGO_INCREMENTAL=1 cargo check --workspace --all-targets --locked`. \
              To test what you touched run `wsx task scoped`"
         ),
         "{instructions}"

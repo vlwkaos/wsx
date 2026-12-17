@@ -1,0 +1,8 @@
+{"setting": "A", "command": "quick", "edit": "wsx-core", "ok": true, "cpu_s": 28.4, "wall_s": 10.3, "written_mb": 23, "private_mb": 815}
+{"setting": "A", "command": "quick", "edit": "wsx", "ok": true, "cpu_s": 5.8, "wall_s": 3.4, "written_mb": 0, "private_mb": 815}
+{"setting": "A", "command": "scoped", "edit": "wsx-core", "ok": true, "cpu_s": 54.8, "wall_s": 25.9, "written_mb": 618, "private_mb": 1156}
+{"setting": "A", "command": "scoped", "edit": "wsx", "ok": true, "cpu_s": 25.1, "wall_s": 7.5, "written_mb": 371, "private_mb": 1364}
+{"setting": "A", "command": "full", "edit": "wsx-core", "ok": true, "cpu_s": 134.9, "wall_s": 59.9, "written_mb": 1622, "private_mb": 1933}
+{"setting": "A", "command": "full", "edit": "wsx", "ok": true, "cpu_s": 25.8, "wall_s": 14.2, "written_mb": 371, "private_mb": 1927}
+{"setting": "B", "command": "quick", "edit": "wsx-core", "ok": true, "cpu_s": 12.2, "wall_s": 4.2, "written_mb": 573, "private_mb": 3062}
+{"setting": "B", "command": "quick", "edit": "wsx", "ok": true, "cpu_s": 1.6, "wall_s": 1.0, "written_mb": 106, "private_mb": 3062}
