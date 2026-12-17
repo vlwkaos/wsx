@@ -160,6 +160,45 @@ fn a_hold_is_told_once_when_its_service_ends_before_telling() {
     assert_eq!(told(&fixture, &task), 1, "{}", chat_log(&fixture));
 }
 
+/// A copy a process holds is removed soon after the process ends, not at the next sweep an hour
+/// later: the sweep that found the hold looks again every `WSX_TEST_HELD_LOOK_SECS`.
+/// ref: docs/tasks.md "Close"
+#[test]
+fn a_held_copy_is_removed_when_its_holder_ends() {
+    let fixture = Fixture::new();
+    let task = fixture.new_task("NOOP");
+    let settled = fixture.settled(&task);
+    let copy = settled["record"]["working_copy"]
+        .as_str()
+        .expect("a working copy")
+        .to_string();
+    let project_id = settled["record"]["project_id"]
+        .as_str()
+        .expect("a project id");
+    let closed = fixture.wsx(&["task", "close", &task, "--discard"]);
+    assert!(closed.status.success(), "{closed:?}");
+    let left = leftover(&copy);
+    let mut service = fixture
+        .command(std::path::Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["task", "repo-host", project_id])
+        .env("WSX_TEST_HELD_LOOK_SECS", "1")
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("start the repo's service");
+    let held = within(Duration::from_secs(30), || {
+        fixture.log(&settled).contains("copy_held")
+    });
+    let _ = Command::new("kill").arg(left.pid.to_string()).status();
+    let gone = held
+        && within(Duration::from_secs(30), || {
+            !std::path::Path::new(&copy).exists()
+        });
+    let _ = service.kill();
+    let _ = service.wait();
+    assert!(held, "the sweep did not record the holder");
+    assert!(gone, "the copy stayed after its holder ended: {copy}");
+}
+
 /// The leftover process, in the closed task's copy: this test binary, run from there. Its pid,
 /// and the thread that reaps it as it ends (an unreaped child still answers `kill -0`). It ends
 /// with the test.

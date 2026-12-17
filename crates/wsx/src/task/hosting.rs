@@ -136,18 +136,8 @@ pub fn progress(started: std::time::Instant, text: &str) {
 pub fn spawn_wsx(args: &[&str], log: std::fs::File, keep: Option<&std::fs::File>) -> Result<()> {
     use std::os::unix::io::AsRawFd;
     use std::os::unix::process::CommandExt;
-    let path = std::env::args_os()
-        .next()
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .map_or_else(std::env::current_exe, Ok)
-        .context("cannot find the wsx binary")?;
-    let mut command = std::process::Command::new(path);
+    let mut command = wsx_command(args)?;
     command
-        .args(args)
-        .env_remove(wsx_core::task::owner::ACTOR_ENV)
-        // ^ A follow-up that outlives its caller is no task's (docs/tasks.md "Close").
-        .env_remove(wsx_core::process::OWNER_ENV)
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log);
@@ -170,4 +160,37 @@ pub fn spawn_wsx(args: &[&str], log: std::fs::File, keep: Option<&std::fs::File>
         .spawn()
         .with_context(|| format!("cannot start wsx {}", args.join(" ")))?;
     Ok(())
+}
+
+/// `wsx <args>` of the file this host runs as. Its folder is `/`, not the host's: a host runs in
+/// its task's copy, and what the follow-up started there (a deploy, the close) would hold the
+/// copy on disk for as long as it runs. ref: docs/tasks.md "Close"
+fn wsx_command(args: &[&str]) -> Result<std::process::Command> {
+    let path = std::env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map_or_else(std::env::current_exe, Ok)
+        .context("cannot find the wsx binary")?;
+    let mut command = std::process::Command::new(path);
+    command
+        .args(args)
+        .current_dir("/")
+        .env_remove(wsx_core::task::owner::ACTOR_ENV)
+        // ^ A follow-up that outlives its caller is no task's (docs/tasks.md "Close").
+        .env_remove(wsx_core::process::OWNER_ENV);
+    Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wsx_command;
+    use std::path::Path;
+
+    // ref: docs/tasks.md "Close"
+    #[test]
+    fn a_follow_up_does_not_start_in_the_hosts_folder() {
+        let command = wsx_command(&["task", "close"]).unwrap();
+        assert_eq!(command.get_current_dir(), Some(Path::new("/")));
+    }
 }

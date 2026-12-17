@@ -54,7 +54,7 @@ pub(super) fn target_groups(
     Ok(groups)
 }
 
-/// The project's seed: `<parent>/<repo>-seed`, a clone of the copy that landed last, built
+/// The project's seed: `<parent>/<repo>-seed`, a clone of the copy whose checks passed last, built
 /// with the tasks' settings. A new copy clones from it, not from main, so cargo finds main's
 /// new tree already built (docs/design/parallel-copies.md "What keeps a clone valid").
 pub fn seed_path(main: &Path) -> Option<PathBuf> {
@@ -116,6 +116,12 @@ pub fn reset_target(main: &Path, copy: &Path) -> bool {
     if fs::remove_dir_all(copy.join("target")).is_err() {
         return false;
     }
+    clone_seeded_target(main, copy);
+    true
+}
+
+/// Clone the seed's build folder into `copy`, which has none. Nothing is left of a failed clone.
+fn clone_seeded_target(main: &Path, copy: &Path) {
     if let (Some(seed), Some(id)) = (seed_path(main), seed_id(main)) {
         let cloned = target_groups(&seed.join("target"), &copy.join("target"))
             .and_then(|groups| super::copy::clone_all(&groups, true));
@@ -126,10 +132,18 @@ pub fn reset_target(main: &Path, copy: &Path) -> bool {
             }
         }
     }
-    true
 }
 
-/// Remove the seed once no land refreshed it for `drop_after` (never when it is zero), and any
+/// A copy whose build folder the host removed after its last check (`BuildRemoved`) gets the
+/// seed's again before it builds, as a new copy does; with no seed it builds from scratch. Does
+/// nothing for a copy that has a build folder. ref: docs/tasks.md "Build output"
+pub fn warm(main: &Path, copy: &Path) {
+    if fs::symlink_metadata(copy.join("target")).is_err() {
+        clone_seeded_target(main, copy);
+    }
+}
+
+/// Remove the seed once no passing check refreshed it for `drop_after` (never when it is zero), and any
 /// half-made seed of a host that ended. True when a seed went.
 pub fn drop_seed(main: &Path, drop_after: Duration) -> bool {
     let Some(seed) = seed_path(main) else {

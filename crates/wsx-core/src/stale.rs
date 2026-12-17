@@ -395,6 +395,21 @@ fn holders(dir: &TaskDir, copy: &Path, by: &str) -> Result<Vec<Stopped>> {
     Ok(found)
 }
 
+/// Whether a process holds the copy of an ended task of the project (`process::holding`): the
+/// service looks again soon, not at the next sweep, so the copy goes when the hold ends.
+/// ref: docs/tasks.md "Close"
+pub fn held(project_id: &str) -> bool {
+    let roots: Vec<PathBuf> = crate::task::view::project_tasks(project_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(_, record)| record.ok())
+        .filter(|record| !record.state.is_open())
+        .filter(|record| std::fs::symlink_metadata(&record.working_copy).is_ok())
+        .flat_map(|record| process::root_set(&[record.working_copy]))
+        .collect();
+    !roots.is_empty() && !process::holding(&process::scan(), &roots).is_empty()
+}
+
 /// How much of a task's log a look for its last `CopyHeld` record reads.
 const HELD_LOG_BYTES: u64 = 256 * 1024;
 

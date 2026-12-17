@@ -138,6 +138,13 @@ pub fn line(event: &LogEvent) -> Option<(&'static str, String)> {
                 crate::process::stopped_words(processes)
             ),
         ),
+        LogEvent::BuildRemoved { folders } => (
+            "removed",
+            format!(
+                "its build output is removed after the last check: {}",
+                folders.join(", ")
+            ),
+        ),
         _ => return None,
     })
 }

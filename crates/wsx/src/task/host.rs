@@ -823,6 +823,7 @@ impl Host {
         if self.check_run.is_none() {
             self.drop_check_run_mark();
         }
+        self.give_back_build();
     }
 
     /// Whether every check that failed in `results` is a failure `found` shows (in other tasks,
@@ -1625,6 +1626,7 @@ impl Host {
             return;
         }
         self.reported = None;
+        build::warm(&self.record.project_path, &self.record.working_copy);
         let carried;
         let text = if self.notices.is_empty() {
             text
@@ -3390,6 +3392,7 @@ impl Host {
             let _ = reply.send(check_run_response(&picked, &stored, &BTreeMap::new()));
             return;
         }
+        build::warm(&self.record.project_path, &working_copy);
         if let Some((free_mb, need)) = self.low_disk() {
             let _ = reply.send(broker::refused(format!(
                 "not run, disk space is low: {}",
@@ -3558,6 +3561,7 @@ impl Host {
             let _ = events.send(Event::ChecksDone(epoch, stored.into_values().collect()));
             return;
         }
+        build::warm(&self.record.project_path, &self.record.working_copy);
         let indexes: Vec<usize> = to_run.iter().map(|(index, _)| *index).collect();
         self.spawn_checks(
             Some(Want::new(Lane::Checks, priority)),
@@ -3886,6 +3890,46 @@ impl Host {
                 };
                 self.finish_landing(finished, state);
             }
+        }
+        self.give_back_build();
+    }
+
+    /// The last check passed: the copy's build output goes (`profile::outputs`), and the seed of
+    /// new copies is made from it first, which land used to make. Nothing builds in the copy
+    /// until a turn, a check-run or checks start it again (`build::warm`). It waits for what
+    /// still builds there: a turn, a message that starts one, a run of scenarios, whose end
+    /// comes back here. ref: docs/tasks.md "Build output"
+    fn give_back_build(&mut self) {
+        if self.record.state != TaskState::Ready
+            || self.turn.is_some()
+            || !self.pending.is_empty()
+            || self.check_run.is_some()
+        {
+            return;
+        }
+        let copy = self.record.working_copy.clone();
+        let folders: Vec<String> = profile::outputs(&copy, &self.settings().profiles)
+            .into_iter()
+            .filter(|folder| std::fs::symlink_metadata(copy.join(folder)).is_ok())
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .collect();
+        if folders.is_empty() {
+            return;
+        }
+        if let Err(error) = copy::seed(&self.record.project_path, &copy) {
+            self.say(&format!("{error:#}"));
+        }
+        let mut removed = Vec::new();
+        for folder in folders {
+            match wsx_core::fs_util::remove_tree(&copy.join(&folder)) {
+                Ok(()) => removed.push(folder),
+                Err(error) => {
+                    self.say(&format!("cannot remove its build output {folder}: {error}"))
+                }
+            }
+        }
+        if !removed.is_empty() {
+            self.log(LogEvent::BuildRemoved { folders: removed });
         }
     }
 
@@ -4708,7 +4752,8 @@ impl Host {
             self.tell_overlaps(commit);
         }
         if moved {
-            // ^ New copies clone this copy, which just built the new tree with the tasks' settings.
+            // ^ Normally the seed came at the last check (`give_back_build`) and the copy has no build
+            // output left: `copy::seed` leaves it then.
             if let Err(error) = copy::seed(&self.record.project_path, &self.record.working_copy) {
                 self.say(&format!("{error:#}"));
             }

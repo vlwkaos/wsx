@@ -422,7 +422,7 @@ usage?: TurnUsage | null, } | { "kind": "check_retry", revision: number, attempt
 /**
  * What the close dropped; none when the default branch had all of it.
  */
-dropped?: Dropped | null, } | { "kind": "processes_stopped", by: string, processes: Array<Stopped>, } | { "kind": "copy_held", by: string, processes: Array<Stopped>, } | { "kind": "conflict", onto: string, paths: Array<string>, } | { "kind": "land_stopped", reason: string, } | { "kind": "move_refused", reason: string, } | { "kind": "landed", commit: string, } | { "kind": "delivered", artifacts: Array<string>, } | { "kind": "undelivered", reason: string, } | { "kind": "pr_opened", url: string, branch: string, commit: string, } | { "kind": "disk_wait", free_mb: number, min_gb: number, } | { "kind": "rotated", tokens: number, 
+dropped?: Dropped | null, } | { "kind": "processes_stopped", by: string, processes: Array<Stopped>, } | { "kind": "copy_held", by: string, processes: Array<Stopped>, } | { "kind": "build_removed", folders: Array<string>, } | { "kind": "conflict", onto: string, paths: Array<string>, } | { "kind": "land_stopped", reason: string, } | { "kind": "move_refused", reason: string, } | { "kind": "landed", commit: string, } | { "kind": "delivered", artifacts: Array<string>, } | { "kind": "undelivered", reason: string, } | { "kind": "pr_opened", url: string, branch: string, commit: string, } | { "kind": "disk_wait", free_mb: number, min_gb: number, } | { "kind": "rotated", tokens: number, 
 /**
  * Set when an idle gap, not the size, rotated it: the prompt cache was gone.
  */

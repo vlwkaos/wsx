@@ -114,6 +114,45 @@ fn a_new_copy_clones_the_seed_and_the_reclaimer_clones_it_again() {
     assert!(!seed.exists());
 }
 
+/// The last check passed: the copy's build output is removed after the seed is made from it. The
+/// seed outlives it, a copy without output makes no seed that would replace it, and the copy's
+/// next build starts from the seed again (`build::warm`). ref: docs/tasks.md "Build output"
+#[test]
+fn the_seed_made_before_the_output_goes_warms_the_copy_again() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let main = root.join("proj");
+    fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    write(&main.join(".gitignore"), "target/\n");
+    write(&main.join("a.txt"), "a\n");
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-q", "-m", "start"]);
+    let first = root.join("first");
+    copy::create_detached(&main, "HEAD", &first).unwrap();
+    write(&first.join("target/debug/deps/lib.rlib"), "checked build");
+
+    copy::seed(&main, &first).unwrap();
+    fs::remove_dir_all(first.join("target")).unwrap();
+    // ^ Land finds no build output in the copy: the seed stays.
+    copy::seed(&main, &first).unwrap();
+    let seed = build::seed_path(&main).unwrap();
+    assert_eq!(
+        read(&seed.join("target/debug/deps/lib.rlib")),
+        "checked build"
+    );
+
+    // ^ A copy with its output keeps it; one without gets the seed's.
+    build::warm(&main, &first);
+    assert_eq!(
+        read(&first.join("target/debug/deps/lib.rlib")),
+        "checked build"
+    );
+    write(&first.join("target/debug/deps/lib.rlib"), "newer");
+    build::warm(&main, &first);
+    assert_eq!(read(&first.join("target/debug/deps/lib.rlib")), "newer");
+}
+
 #[test]
 fn a_folder_that_is_not_the_seed_is_never_read_replaced_or_removed() {
     let root = tempfile::tempdir().unwrap();

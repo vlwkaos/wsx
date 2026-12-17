@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use wsx_core::config::project::load_task_config;
-use wsx_core::task::profile::{note, scoped_lines, task_env};
+use wsx_core::task::profile::{note, outputs, scoped_lines, task_env};
 
 fn repo(files: &[(&str, &str)], config: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -260,4 +260,40 @@ fn a_marker_that_is_a_link_or_too_large_names_no_part() {
         &[("crates/z/Cargo.toml", &big), ("crates/z/s.rs", "\n")]
     )
     .starts_with("no touched part"));
+}
+
+/// The folders a project's build leaves are the profile's (`output`), merged like its other
+/// fields; a name that leaves the copy, or is the copy, is never one. ref: docs/tasks.md "Build output"
+#[test]
+fn a_profile_names_its_build_output_and_a_path_outside_the_copy_is_not_one() {
+    let rust = repo(
+        &[("Cargo.toml", "[package]\nname = \"a\"\n")],
+        "tasks: {}\n",
+    );
+    let profiles = |dir: &tempfile::TempDir| load_task_config(dir.path()).unwrap().profiles;
+    assert_eq!(
+        outputs(rust.path(), &profiles(&rust)),
+        [std::path::PathBuf::from("target")]
+    );
+
+    let go = repo(
+        &[("go.mod", "module x\n")],
+        "tasks:\n  profiles:\n    go: { detect: [\"go.mod\"], output: [bin, ../up, /abs, \".\", build/out] }\n    rust: { output: [out] }\n",
+    );
+    assert_eq!(
+        outputs(go.path(), &profiles(&go)),
+        [
+            std::path::PathBuf::from("bin"),
+            std::path::PathBuf::from("build/out")
+        ],
+        "rust does not apply without a Cargo.toml; the go profile's bad names are left out"
+    );
+    let changed = repo(
+        &[("Cargo.toml", "[package]\nname = \"a\"\n")],
+        "tasks:\n  profiles:\n    rust: { output: [out] }\n",
+    );
+    assert_eq!(
+        outputs(changed.path(), &profiles(&changed)),
+        [std::path::PathBuf::from("out")]
+    );
 }

@@ -300,9 +300,14 @@ fn ignored_entries(main: &Path) -> Vec<String> {
 
 /// Make the seed of `main`'s project from `landed`, a copy that just landed: its files and the
 /// build output its checks made with the tasks' settings, without `.work`. A host that cannot
-/// clone copy-on-write makes none. The old seed goes after the new one is whole.
+/// clone copy-on-write makes none. The old seed goes after the new one is whole. A copy whose
+/// build folder is gone (`LogEvent::BuildRemoved`) leaves the seed as it is: one without build
+/// output would take the place of a warm one.
 pub fn seed(main: &Path, landed: &Path) -> Result<()> {
     use super::build::SEED_MARK;
+    if fs::symlink_metadata(landed.join("target")).is_err() {
+        return Ok(());
+    }
     let seed = super::build::seed_path(main).context("no place for the seed")?;
     let next = working_copy_path_named(main, &format!("seed-new-{}", std::process::id()))?;
     // ^ A folder of these names without the mark is not wsx's: it stays and there is no seed.

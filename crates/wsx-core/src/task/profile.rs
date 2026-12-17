@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// One language's profile. Every field may be left out; a project's entry replaces the field
@@ -33,6 +33,10 @@ pub struct Profile {
     /// How a changed path names its part.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<Unit>,
+    /// The folders its build leaves in the copy, from the root (`target`). The host removes them
+    /// when the last check passed (docs/tasks.md "Build output").
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub output: Vec<String>,
 }
 
 /// A path belongs to the part of the nearest folder above it that holds `marker`.
@@ -65,6 +69,9 @@ impl Profile {
         }
         if other.unit.is_some() {
             self.unit = other.unit;
+        }
+        if !other.output.is_empty() {
+            self.output = other.output;
         }
     }
 }
@@ -123,6 +130,24 @@ pub fn task_env(
         .collect();
     env.extend(tasks_env);
     env
+}
+
+/// The build output folders of the profiles that apply to `repo`, as paths from its root. A name
+/// that is absolute, holds `..` or is the root itself is left out: the host removes what this
+/// names, and a project's config writes it.
+pub fn outputs(repo: &Path, profiles: &BTreeMap<String, Profile>) -> Vec<PathBuf> {
+    let found: BTreeSet<PathBuf> = detect(repo, profiles)
+        .into_iter()
+        .flat_map(|(_, profile)| profile.output.iter())
+        .map(PathBuf::from)
+        .filter(|path| {
+            path.components().next().is_some()
+                && path
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
+        .collect();
+    found.into_iter().collect()
 }
 
 /// What a worker is told about the profiles that apply to its copy; empty when none does.

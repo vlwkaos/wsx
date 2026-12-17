@@ -65,6 +65,14 @@ fn prune_sweep(settings: &wsx_core::model::workspace::TaskConfig) -> Duration {
     )
 }
 
+/// How soon a sweep looks again while a process holds an ended task's copy: it is removed when
+/// the hold ends, not at the next sweep. ref: docs/tasks.md "Close"
+const HELD_LOOK: Duration = Duration::from_secs(30);
+
+fn held_look() -> Duration {
+    test_secs("WSX_TEST_HELD_LOOK_SECS", HELD_LOOK)
+}
+
 enum Event {
     /// The news of this session did not reach the main chat: it is posted again.
     Unposted(u64),
@@ -75,7 +83,7 @@ enum Event {
     /// The running sweep of stale worktrees and sessions did or flagged this.
     Pruned(stale::Note),
     /// That sweep ended: the text it flagged for each path, or why the worktrees' part failed.
-    Swept(Result<BTreeMap<PathBuf, String>, String>),
+    Swept(Result<BTreeMap<PathBuf, String>, String>, bool),
     /// The chat `to` took the lines `lines` (`ok`), or did not: they go to the main chat, or
     /// come back for a new try when `to` is the main chat.
     Delivered {
@@ -133,6 +141,9 @@ struct Repo {
     pass_due: bool,
     /// `prune_sweep` as the last pass read it.
     sweep_every: Duration,
+    /// A process held the copy of an ended task when the last sweep ended: the next one comes
+    /// after `HELD_LOOK`, not `sweep_every`.
+    held: bool,
     /// The worktrees the last sweep left for the owner, with the text posted: posted again
     /// only when the text changes.
     flagged: BTreeMap<PathBuf, String>,
@@ -184,6 +195,7 @@ pub fn run(project_id: &str) -> Result<()> {
         pruning: false,
         pass_due: false,
         sweep_every: prune_sweep(&settings),
+        held: false,
         flagged: BTreeMap::new(),
         captures_swept: None,
         started: Instant::now(),
@@ -256,7 +268,7 @@ impl Repo {
                 }
                 Event::Tick => self.tick(),
                 Event::Pruned(note) => self.pruned_note(note),
-                Event::Swept(flags) => self.swept(flags),
+                Event::Swept(flags, held) => self.swept(flags, held),
                 Event::Delivered { to, lines, ok } => self.delivered(to, lines, ok),
                 Event::Unreminded(key) => {
                     self.owner_reminded.remove(&key);
@@ -993,10 +1005,11 @@ impl Repo {
     /// project's one cleanup pass (`wsx_core::stale::pass`), also when the prune rules are off,
     /// then the build folders of idle copies. ref: docs/tasks.md "Close"
     fn prune_stale(&mut self) {
-        let due = self.pass_due
-            || self
-                .pruned
-                .is_none_or(|at| at.elapsed() >= self.sweep_every);
+        let every = match self.held {
+            true => held_look().min(self.sweep_every),
+            false => self.sweep_every,
+        };
+        let due = self.pass_due || self.pruned.is_none_or(|at| at.elapsed() >= every);
         if self.pruning || !due {
             return;
         }
@@ -1063,6 +1076,7 @@ impl Repo {
             }
             let _ = events.send(Event::Swept(
                 swept.map(|()| flags).map_err(|e| format!("{e:#}")),
+                stale::held(&project_id),
             ));
         });
     }
@@ -1142,8 +1156,9 @@ impl Repo {
         self.emit("", (line, short.quiet()));
     }
 
-    fn swept(&mut self, flags: Result<BTreeMap<PathBuf, String>, String>) {
+    fn swept(&mut self, flags: Result<BTreeMap<PathBuf, String>, String>, held: bool) {
         self.pruning = false;
+        self.held = held;
         match flags {
             Ok(flags) => self.flagged = flags,
             // ^ A failed sweep found no flags: the ones on record stay, so none is told twice.

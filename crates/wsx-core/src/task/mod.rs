@@ -575,6 +575,12 @@ pub enum LogEvent {
         by: String,
         processes: Vec<crate::process::Stopped>,
     },
+    /// The host removed the copy's build output after the checks of its ready revision passed
+    /// (`folders`, from the copy's root, as the profiles name them). The next turn or check
+    /// builds again, from the seed. ref: docs/tasks.md "Build output"
+    BuildRemoved {
+        folders: Vec<String>,
+    },
     Conflict {
         onto: String,
         paths: Vec<String>,

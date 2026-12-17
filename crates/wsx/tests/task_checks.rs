@@ -191,3 +191,44 @@ fn a_check_run_that_exits_75_is_never_kept_and_one_that_exits_1_is() {
     );
     assert_eq!(runs("hardfail.log"), 1);
 }
+
+/// The last check that passes ends the build: the host removes the folders the profile names and
+/// logs it, and a task sent back builds them again, so the check that fails on a leftover passes.
+// ref: docs/tasks.md "Build output"
+#[test]
+fn the_last_check_that_passes_removes_the_build_output_and_a_sent_back_task_builds_it_again() {
+    // ^ The check fails when the output of an earlier build is still there.
+    let fixture = Fixture::with_tasks_config(
+        "  checks: [\"test ! -e out/built && mkdir -p out && echo built > out/built\"]\n  \
+         profiles:\n    demo: { detect: [\"wsx.config.yml\"], output: [out] }\n",
+    );
+    let removed = |task: &Value| {
+        fixture
+            .log(task)
+            .matches("\"kind\":\"build_removed\"")
+            .count()
+    };
+    let id = fixture.new_task("WORK a.txt");
+    let task = fixture.wait("the build output is removed", |task| {
+        (task["state"] == "ready" && removed(task) == 1).then(|| task.clone())
+    });
+    let copy = task["record"]["working_copy"].as_str().expect("a copy");
+    assert!(!std::path::Path::new(copy).join("out").exists());
+    assert!(
+        fixture.log(&task).contains("\"folders\":[\"out\"]"),
+        "{}",
+        fixture.log(&task)
+    );
+
+    let added = fixture.wsx(&["task", "add", &id, "WORK b.txt", "--json"]);
+    assert!(added.status.success(), "{added:?}");
+    let task = fixture.wait("the sent-back task is ready again", |task| {
+        (task["state"] == "ready" && removed(task) == 2).then(|| task.clone())
+    });
+    assert!(!std::path::Path::new(copy).join("out").exists());
+    assert!(
+        !fixture.log(&task).contains("\"exit\":1"),
+        "a check failed on a leftover: {}",
+        fixture.log(&task)
+    );
+}
