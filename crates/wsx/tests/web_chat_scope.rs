@@ -688,16 +688,18 @@ fn no_push_for_the_thread_that_is_open() {
     // ^ The first look at the project, which pushes nothing, is over once this answers.
     let project = site.project_id("demo");
     // ^ As the page of the main chat names an open thread (web/places.js).
-    let places = format!("#/p/{project}/thread/task-2");
-    show(&site, &["#/c/demo/thread/task-2", &places]);
+    // ^ A task asks in its topic: #2's is message-2, which the page shows.
+    let places = format!("#/p/{project}/thread/message-2");
+    show(&site, &["#/c/demo/thread/message-2", &places]);
 
-    let ask = || json!({ "waiting": { "on": "owner", "reason": "Pick one" } });
-    staged(&fixture, 1, "waiting", ask());
+    let ask =
+        |topic: &str| json!({ "topic": topic, "waiting": { "on": "owner", "reason": "Pick one" } });
+    staged(&fixture, 1, "waiting", ask("message-1"));
     pushed(&taken, 1);
-    staged(&fixture, 2, "waiting", ask());
+    staged(&fixture, 2, "waiting", ask("message-2"));
     no_more_than(&taken, 1, "#2 was on screen");
     // ^ The watch still pushes what is not on screen.
-    staged(&fixture, 3, "waiting", ask());
+    staged(&fixture, 3, "waiting", ask("message-3"));
     pushed(&taken, 2);
 }
 

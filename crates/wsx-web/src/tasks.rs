@@ -1900,7 +1900,7 @@ fn attention(name: &str, own: Option<&str>, overview: &Overview) -> Vec<Open> {
                 },
                 title: title(Some(task)),
                 line: ask.line.clone(),
-                url: place(Some(ask.chat.as_str()), Some(format!("task-{task}"))),
+                url: place(Some(ask.chat.as_str()), Some(ask.thread.clone())),
             });
         }
     }
