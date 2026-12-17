@@ -374,6 +374,9 @@ export function useFollowEnd(name, ready) {
     height.current = element.clientHeight;
     if (restore.current?.row.isConnected) {
       element.scrollTop = restore.current.row.offsetTop - restore.current.offset;
+      // ^ Read again: a place kept while rows come in is no longer the end that a short log was,
+      // and a stale end took the reader's first move down for the pin's own (2026-12-17).
+      readEnd();
       return mark();
     }
     if (atEnd.current) {

@@ -43,7 +43,7 @@ const { useFollowEnd } = await import("../web/lib.js");
 const ROW = 100;
 const BOX = 700;
 // A log of 60 rows, opened at its end.
-function open() {
+function open(rows = 60) {
   const listeners = {};
   let top = 0;
   const log = {
@@ -67,7 +67,7 @@ function open() {
   };
   frames = [];
   added = null;
-  for (let at = 0; at < 60; at++) addRow();
+  for (let at = 0; at < rows; at++) addRow();
   const render = mount(() => useFollowEnd("test", true));
   render().log(log);
   resized();
@@ -275,4 +275,27 @@ test("content that gets shorter under a reader is no move of theirs: the row the
   page.log.scrollTop = page.log.scrollTop;
   page.resize();
   assert.equal(read.offsetTop - page.log.scrollTop, on);
+});
+
+// A thread opens at its top while it is still short (its task's head and drawings come in after):
+// the top is also the end then. The rows that come in keep the top, and the log is no longer at its
+// end: the reader's first move down is theirs, never written back to the top (2026-12-17: a flick
+// right after opening a thread or a task jumped up and down until a slow scroll).
+test("a log put at its top while short is not at its end once rows come in: the first move down is the reader's", () => {
+  const page = open(3);
+  page.render().reveal(page.log.children[0], "start");
+  for (let at = 0; at < 57; at++) page.addRow();
+  assert.equal(page.log.scrollTop, 0);
+  assert.equal(page.away(), true, "rows below the screen");
+  page.emit("touchstart", [{}]);
+  page.drag(-40);
+  assert.equal(page.log.scrollTop, 40, "the drag");
+  page.emit("touchend", []);
+  let own = page.log.scrollTop;
+  for (let step = 0; step < 5; step++) {
+    page.log.scrollTop = own += 30;
+    page.resize();
+    assert.equal(page.log.scrollTop, own, `momentum frame ${step}`);
+    page.scroll(own);
+  }
 });
