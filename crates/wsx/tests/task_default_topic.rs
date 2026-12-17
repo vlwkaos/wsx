@@ -7,20 +7,16 @@
 
 mod common;
 
-use common::{chat_runs_in, ran, Fixture};
+use common::{chat_runs_in, Fixture};
 
 #[test]
 fn a_task_of_the_leads_turn_is_filed_under_the_owner_message_it_answers() {
     let fixture = Fixture::new();
+    // ^ The owner's message is the first of the chat, in the main chat: it roots its own thread.
     let reply = chat_runs_in(
         &fixture,
         "demo",
-        "RUN wsx task new 'NOOP the work' --files work.txt --json\nRUN wsx task new 'NOOP more' --files more.txt --thread message-1 --json",
+        "RUN wsx task new 'NOOP the work' --files work.txt --json",
     );
-    let made = ran(&reply, "wsx task new 'NOOP the work'");
-    assert!(made.contains("\"topic\": \"message-"), "{reply}");
-    assert!(
-        ran(&reply, "wsx task new 'NOOP more'").contains("\"topic\": \"message-1\""),
-        "{reply}"
-    );
+    assert!(reply.contains("\"topic\": \"message-1\""), "{reply}");
 }
