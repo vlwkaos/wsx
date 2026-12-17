@@ -262,6 +262,12 @@ impl ChatView {
             .find(|task| task["id"].as_u64() == Some(id))
     }
 
+    /// Whether the task whose detail shows is a pull request: its land only ends it.
+    pub fn detail_merges(&self) -> bool {
+        self.detail_task()
+            .is_some_and(|task| task["pull_request"]["url"].is_string())
+    }
+
     /// The owner's actions on the task whose detail shows: the web's rule (`owner_actions`),
     /// read off the ledger row.
     pub fn detail_actions(&self) -> Vec<&'static str> {
@@ -298,7 +304,8 @@ impl ChatView {
         let has = |name| actions.contains(&name);
         keys::Ctx {
             beside: self.task_beside() && self.focus() == Region::Chat,
-            land: has("land"),
+            land: has("land") && !self.detail_merges(),
+            merged: has("land") && self.detail_merges(),
             close: has("close"),
             answer: has("answer"),
             handback: has("handback"),

@@ -396,6 +396,8 @@ fn open_row(
         "status": status,
         // ^ Held for the owner to try before it lands (docs/tasks.md "Hold").
         "hold": record.hold,
+        // ^ Its deliverable is a pull request: the owner's land only ends it (docs/tasks.md "Ready").
+        "pull_request": record.pull_request,
         "after": record.after,
         // ^ Held, after, parent, children and where it goes, in the words of every view.
         "flow": super::view::flow(record, records, &status, chains),

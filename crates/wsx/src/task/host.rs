@@ -1059,8 +1059,7 @@ impl Host {
                 self.resume_after_limit();
             }
             // ^ A stopped landing stays: its reason is the last landing event after the revision,
-            // also in a record from before `WaitOn::LandStopped`. So does a question to the owner.
-            TaskState::Ready if self.record.waits_on(WaitOn::Owner) => {}
+            // also in a record from before `WaitOn::LandStopped`.
             TaskState::Ready => {
                 let waiting = self
                     .dir

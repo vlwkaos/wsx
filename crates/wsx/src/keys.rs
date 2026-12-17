@@ -174,6 +174,8 @@ pub struct Ctx {
     pub choices: usize,
     /// The task beside the chat: its owner actions, and a land or a hand being asked.
     pub land: bool,
+    /// A pull request task: its land only ends it.
+    pub merged: bool,
     pub close: bool,
     pub handback: bool,
     pub hand: bool,
@@ -291,6 +293,7 @@ pub const TASK: &[Key] = &[
     key(Cmd::Yes, &[C('y'), Enter], |c| c.confirm, "(y)es", "Do it"),
     key(Cmd::No, &[C('n'), Esc], |c| c.confirm, "(n)o", "Cancel"),
     key(Cmd::Land, &[C('L')], |c| !c.confirm && c.land, "(L)and", "Land the task (y confirms)"),
+    key(Cmd::Land, &[C('L')], |c| !c.confirm && c.merged, "(L) merged, end task", "Its pull request is merged: end the task (y confirms)"),
     key(Cmd::Close, &[C('c'), C('L')], |c| !c.confirm && c.close, "(c)lose", "Close the task (y confirms)"),
     key(Cmd::Reply, &[C('r')], |c| !c.confirm && c.answer, "(r)eply", "Answer in the chat's message line, the task's number in it"),
     key(Cmd::Hand, &[C('H')], |c| !c.confirm && c.handback, "(H)and back", "Hand the task back to its worker (y confirms)"),

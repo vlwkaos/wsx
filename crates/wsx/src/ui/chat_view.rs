@@ -20,7 +20,10 @@ use wsx_core::task::usage::Usage;
 fn action_line(view: &ChatView, width: usize) -> Option<Line<'static>> {
     let (words, color) = match (view.detail, view.confirm, &view.acting, &view.notice) {
         (Some(id), Some(what), ..) => (
-            format!("{} #{id}? (y)es  (n)o", confirm_words(what)),
+            match (what, view.detail_merges()) {
+                ("land", true) => format!("End #{id}: its pull request is merged? (y)es  (n)o"),
+                _ => format!("{} #{id}? (y)es  (n)o", confirm_words(what)),
+            },
             theme::WARNING,
         ),
         (.., Some(doing), _) => (doing.clone(), theme::TEXT_MUTED),

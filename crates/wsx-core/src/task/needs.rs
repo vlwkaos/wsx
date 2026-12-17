@@ -369,20 +369,18 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         .and_then(|result| result["result"]["summary"].as_str())
         .unwrap_or_default();
     let waiting = record.waiting.as_ref();
-    let asked = record.state == TaskState::Ready && record.waits_on(WaitOn::Owner);
     let reason = waiting.map(|waiting| waiting.reason.as_str());
     // ^ A stop the lead could not answer is asked in the lead's own words.
     let lead = status::lead_ask(record);
     let led = lead.as_ref().map(|ask| ask.text.as_str());
     // ^ A question, the lead's or the result's own, keeps its words.
-    let ready = (kind == AskKind::Land && led.is_none() && !asked).then(|| {
+    let ready = (kind == AskKind::Land && led.is_none()).then(|| {
         let outcomes = result.as_ref().map(view::check_outcomes);
         status::ready_ask(dir, record, &outcomes.unwrap_or_default())
     });
     let halted = (kind == AskKind::Stopped).then(|| halted(dir, record, summary));
     let words = match kind {
         _ if led.is_some() => what(record.id, led.unwrap_or_default()),
-        AskKind::Land if asked => what(record.id, reason.unwrap_or_default()),
         AskKind::Land => ready.as_ref().map(|ready| ready.row.clone()),
         AskKind::Stopped => halted
             .as_ref()
@@ -393,8 +391,7 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         AskKind::Fix => Some("free disk space".into()),
         _ => what(record.id, reason.unwrap_or_default()),
     };
-    // ^ A question at the end of a done result is read with the whole summary above it.
-    let whole = led.or_else(|| reason.filter(|_| !asked)).unwrap_or(summary);
+    let whole = led.or(reason).unwrap_or(summary);
     let (mut text, mut options) = split_options(whole);
     if let Some((_, read)) = halted {
         (text, options) = (read, STOPPED_CHOICES.map(str::to_string).to_vec());
