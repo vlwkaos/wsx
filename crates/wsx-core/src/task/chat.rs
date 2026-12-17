@@ -785,7 +785,7 @@ pub struct ChatRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
     /// A thread's tasks (`TaskRecord::topic`), the owner's turn first, then working, then the
-    /// rest newest first (`thread::name_tasks`).
+    /// rest newest first (`thread::topics`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<TaskChip>,
     /// A task's root whose thread (`TaskRecord::topic`) is among the rows: the Threads list shows it
