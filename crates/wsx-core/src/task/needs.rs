@@ -559,6 +559,8 @@ pub struct TaskThread {
     pub since_unix_ms: u64,
     /// "Landed" or "Closed": the line its thread keeps where Land or Close was.
     pub ended: Option<&'static str>,
+    /// The thread it belongs to (`TaskRecord::topic`).
+    pub topic: Option<String>,
 }
 
 impl TaskThread {
@@ -612,6 +614,7 @@ impl Attention {
                         TaskState::Closed => Some("Closed"),
                         _ => None,
                     },
+                    topic: record.topic.clone(),
                 };
                 let own = attention.tasks.entry(owner.to_string()).or_default();
                 own.push(thread);

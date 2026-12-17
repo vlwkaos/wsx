@@ -173,6 +173,17 @@ pub fn checked_hold(reason: &str) -> Result<String> {
     Ok(reason.to_string())
 }
 
+/// The thread a task belongs to (`task new --thread`): a topic's key, `reply-<id>` or `message-<id>`.
+/// A task is not a topic of another.
+pub fn checked_topic(key: &str) -> Result<String> {
+    match key.parse::<super::chat_host::Thread>() {
+        Ok(super::chat_host::Thread::Reply(_) | super::chat_host::Thread::Message(_)) => {
+            Ok(key.to_string())
+        }
+        _ => anyhow::bail!("a thread is `reply-<id>` or `message-<id>`, not {key}"),
+    }
+}
+
 /// At most this many expected path globs per task, each at most this many bytes.
 pub const MAX_FILES: usize = 64;
 const MAX_FILE_BYTES: usize = 256;

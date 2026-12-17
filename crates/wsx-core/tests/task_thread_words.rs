@@ -50,6 +50,7 @@ fn root(asks: &[Ask], word: Word) -> ChatRow {
         word,
         since_unix_ms: 100,
         ended: None,
+        ..TaskThread::default()
     };
     arrange(&mut chat, asks, &[], &[task], 200, 3);
     listed(&chat)

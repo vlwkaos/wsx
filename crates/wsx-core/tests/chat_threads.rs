@@ -238,6 +238,7 @@ fn a_task_root_mark_names_its_task_also_when_its_line_is_not_in_the_window() {
         word,
         since_unix_ms: 120,
         ended: None,
+        ..TaskThread::default()
     };
     // ^ #7 asks and #8 only works; neither has a line in the window.
     let mut rows = Vec::new();
@@ -611,6 +612,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         word: Word::InProgress,
         since_unix_ms: 90,
         ended: None,
+        ..TaskThread::default()
     }];
     let life = |lines: &[&serde_json::Value], now: u64| {
         let log: Vec<ChatEntry> = lines

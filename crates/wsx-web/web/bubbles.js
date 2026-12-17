@@ -350,16 +350,24 @@ const TalkName = ({ name, chat }) => chat
   : html`<span class="talk-name">${name}</span>`;
 
 // One message of a talk, `Name: text` with the name in its lead's color: the first line cut (`first`, the folded
-// card's preview) or the whole text (the opened card's line, its words as a chat's).
-export const TalkSaid = ({ project, said, home, first = false }) => {
+// card's preview) or the whole text (the opened card's line, its words as a chat's) with its way under it,
+// `to <chat>` when the lead wrote, `from <chat>` when that chat did, and its time (`with`, the chat's name).
+export const TalkSaid = ({ project, said, home, first = false, with: chat }) => {
   const name = html`<span class="talk-writer" data-peer=${writerColor(project, said.peer)}>${said.name}:</span>`;
   if (first) return html`<span class="talk-preview">${name} ${said.text.split("\n").find((line) => line.trim())}</span>`;
   const { words } = speakerWords(project, said.peer, home);
-  return html`<div class="talk-said">${name}<${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose /></div>`;
+  const way = chat == null ? null : `${said.peer ? "from" : "to"} ${chat} · ${clock(said.unix_ms)}`;
+  return html`<div class="talk-said">${name}<${Markdown} text=${said.text} words=${words} relative=${relativeOf(project)} prose />${way && html`<p class="talk-way">${way}</p>`}</div>`;
+};
+
+// The head's time: the exchange's first and last message, `17:07–19:27`; one time for a single message.
+const talkSpan = (said) => {
+  const [first, last] = [clock(said[0].unix_ms), clock(said.at(-1).unix_ms)];
+  return first === last ? last : `${first}–${last}`;
 };
 
 // What the lead and another chat said to each other: a rounded card under the bubbles and over the
-// muted lines, "from <chat>" or "to <chat>" (one card for each direction) with the chat's name in its color, how many
+// muted lines, "with <chat>" (one card for an exchange, both ways) with the chat's name in its color, how many
 // messages, the time and a chevron, then the newest message, `Name: text` with the name in its lead's color; a tap on the name opens that chat, a tap anywhere else on the card
 // opens the card to every message (`row.said`) in that form, whole, another closes them.
 // ^ The name is a link, so it sits beside the toggle, not in it; the toggle's area covers the card.
@@ -373,12 +381,12 @@ export function TalkLine({ project, row, words: home, all = false }) {
   return html`
     <div class="fold talk" data-talk data-peer=${peer ? writerColor(project, peer) : null} data-key=${row.key} data-at=${row.at}>
       <div class="talk-bar">
-        <span class="talk-head"><span class="fold-count">${tag} · ${row.said.length} ${row.said.length === 1 ? "message" : "messages"}</span><span class="talk-time">${clock(row.at)}</span></span>
+        <span class="talk-head"><span class="fold-count">${tag} · ${row.said.length} ${row.said.length === 1 ? "message" : "messages"}</span><span class="talk-time">${talkSpan(row.said)}</span></span>
         <span class="talk-open" aria-hidden="true"><${Icon} name="chevron" /></span>
         <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages ${row.tag}`} onClick=${() => setOpen(!open)}>
           ${!open && html`<${TalkSaid} project=${project} said=${row.said.at(-1)} first />`}
         </button>
       </div>
-      ${open && row.said.map((said, index) => html`<${TalkSaid} key=${index} project=${project} said=${said} home=${home} />`)}
+      ${open && row.said.map((said, index) => html`<${TalkSaid} key=${index} project=${project} said=${said} home=${home} with=${row.name} />`)}
     </div>`;
 }

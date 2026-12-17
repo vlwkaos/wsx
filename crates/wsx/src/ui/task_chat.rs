@@ -1093,8 +1093,8 @@ fn link_style(on: bool) -> Style {
 }
 
 /// Where the other chat's name sits in a talk card's head (`shown`, which starts with the card's `tag`,
-/// "from <name>" or "to <name>"): the last match inside the tag, never a letter of "from" or "to" when
-/// the name is a part of them. None when the name was cut off.
+/// "with <name>"): the last match inside the tag, never a letter of "with" when the name is a part of
+/// it. None when the name was cut off.
 fn name_in_head(tag: &str, name: &str, shown: &str) -> Option<usize> {
     let at = tag.rfind(name)?;
     (shown.get(at..at + name.len()) == Some(name)).then_some(at)
@@ -1137,7 +1137,17 @@ fn muted_lines(
         RowKind::Talk => {
             let count = row.said.len();
             let noun = if count == 1 { "message" } else { "messages" };
-            format!("{} · {count} {noun}", row.tag.clone().unwrap_or_default())
+            let span = match (row.said.first(), row.said.last()) {
+                (Some(first), Some(last)) if clock(first.unix_ms) != clock(last.unix_ms) => {
+                    format!(" · {}–{}", clock(first.unix_ms), clock(last.unix_ms))
+                }
+                (_, Some(last)) => format!(" · {}", clock(last.unix_ms)),
+                _ => String::new(),
+            };
+            format!(
+                "{} · {count} {noun}{span}",
+                row.tag.clone().unwrap_or_default()
+            )
         }
         _ => row.text.clone(),
     };
@@ -1206,6 +1216,14 @@ fn muted_lines(
                     lines.push(Line::from(spans));
                 }
             }
+            // ^ Its way and time under it, as the web's card: `to <chat>` when the lead wrote, `from <chat>`
+            // when that chat did.
+            let way = if said.peer.is_some() { "from" } else { "to" };
+            let with = row.name.as_deref().unwrap_or_default();
+            lines.push(Line::styled(
+                format!("  {way} {with} · {}", clock(said.unix_ms)),
+                faint,
+            ));
         }
     }
     (lines, columns)
@@ -1595,20 +1613,19 @@ mod tests {
         assert_eq!(marks[0], marks[4]);
     }
 
-    /// The name's colour starts after "from " or "to ", also for a name that is a part of those words.
+    /// The name's colour starts after "with ", also for a name that is a part of that word.
     #[test]
     fn a_short_chat_name_is_found_after_the_direction_word() {
         for (tag, name, at) in [
-            ("from o", "o", 5),
-            ("to o", "o", 3),
-            ("from from", "from", 5),
-            ("to m", "m", 3),
-            ("from wsx", "wsx", 5),
+            ("with o", "o", 5),
+            ("with with", "with", 5),
+            ("with wsx", "wsx", 5),
+            ("with h", "h", 5),
         ] {
             let shown = format!("{tag} · 2 messages");
             assert_eq!(name_in_head(tag, name, &shown), Some(at), "{tag}");
         }
-        assert_eq!(name_in_head("from wsx", "wsx", "from w"), None);
+        assert_eq!(name_in_head("with wsx", "wsx", "with w"), None);
     }
 
     /// The talk card opened: each message is `Name: text` with the name in its lead's color, this chat's own lead's
@@ -1620,11 +1637,12 @@ mod tests {
         let said = |name: &str, peer: Option<&str>, text: &str| Said {
             name: name.into(),
             peer: peer.map(String::from),
+            unix_ms: 0,
             text: text.into(),
         };
         let mut row = ChatRow::line("talk-1".into(), 1, String::new());
         row.kind = RowKind::Talk;
-        row.tag = Some("from other".into());
+        row.tag = Some("with other".into());
         row.name = Some("other".into());
         row.author = Some(Speaker::Peer(Party::from_key("chat:other")));
         row.said = vec![
@@ -1674,6 +1692,15 @@ mod tests {
             .lines
             .iter()
             .any(|line| text(line).contains("(lead)")));
+        // ^ Each message's way under it: what that chat wrote is `from`, what the lead wrote is `to`.
+        let ways: Vec<String> = layout
+            .lines
+            .iter()
+            .map(text)
+            .filter(|line| line.starts_with("  from ") || line.starts_with("  to "))
+            .map(|line| line.split(" · ").next().unwrap().to_string())
+            .collect();
+        assert_eq!(ways, ["  from other", "  to other", "  from other"]);
         let color = |name: &str| named(name).spans[1].style.fg;
         assert_eq!(color("Beaver"), Some(theme::lead_color("elsewhere")));
         assert_eq!(color("Rowan"), Some(theme::lead_color("mine")));

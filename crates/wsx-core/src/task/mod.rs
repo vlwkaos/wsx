@@ -356,6 +356,11 @@ pub struct TaskRecord {
     /// as it was: `status` and `schedule` read it as owner or chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
+    /// `task new --thread`: the thread (`reply-<id>` or `message-<id>`) this task belongs to, which
+    /// lists it as a chip and in its own task list. None: the task is a thread of its own.
+    /// ref: docs/tasks.md "Chat host"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
     /// Why the owner tries this task before it lands. A held task never lands by itself.
     /// ref: docs/tasks.md "Hold"
     #[serde(default, skip_serializing_if = "Option::is_none")]

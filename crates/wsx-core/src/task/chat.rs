@@ -611,8 +611,8 @@ pub enum RowKind {
     Line,
     /// A new conversation, or the lead stopped.
     Note,
-    /// What the lead and another chat said to each other in one direction, folded into one line
-    /// that opens to the words: `from <name>` (that chat wrote) or `to <name>` (the lead did).
+    /// What the lead and another chat said to each other, folded into one line that opens to the
+    /// words: `with <name>`, every message in order, each saying who wrote it (`Said::peer`).
     Talk,
     /// A task's root that waits on the owner, drawn as a card with its need (`thread::open_now`).
     Need,
@@ -657,7 +657,19 @@ pub struct Said {
     /// a client reads a bare `#n` as the right project's task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// When it was written: a message's way is its `peer` (set: the chat wrote, none: the lead).
+    pub unix_ms: u64,
     pub text: String,
+}
+
+/// A task of a thread (`TaskRecord::topic`), drawn as a chip on the thread's row and a row of the
+/// thread's own task list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TaskChip {
+    pub id: u32,
+    pub title: String,
+    pub word: super::needs::Word,
 }
 
 /// One row of the chat.
@@ -772,6 +784,14 @@ pub struct ChatRow {
     /// A `Talk` row's messages, oldest first; its `text` is empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub said: Vec<Said>,
+    /// A thread's tasks (`TaskRecord::topic`), the owner's turn first, then working, then the
+    /// rest newest first (`thread::name_tasks`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<TaskChip>,
+    /// A task's root whose thread (`TaskRecord::topic`) is among the rows: the Threads list shows it
+    /// as a chip of that thread, not as a row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_topic: bool,
     /// A reply that asks the owner, with no owner message after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
@@ -871,6 +891,8 @@ impl ChatRow {
             note: None,
             task: None,
             said: Vec::new(),
+            tasks: Vec::new(),
+            in_topic: false,
             asks: false,
             post: false,
             level: None,
@@ -1509,9 +1531,9 @@ fn message_row(entry: &ChatEntry, from: &Author, text: &str) -> Option<ChatRow> 
     talk(key, entry, peer, Some(peer), "", text)
 }
 
-/// The row of what another chat and the lead said to each other, one way: the line `from <name>`
-/// (`from` is the writer) or `to <name>` (the lead wrote) that opens to the words (`push_row`
-/// joins a run of one chat and one way). Empty words (`-`) show nothing. ref: docs/tasks.md "Chat host"
+/// The row of what another chat and the lead said to each other, the line `with <name>` that opens
+/// to the words (`from` is the writer when the other chat wrote, none when the lead did; `push_row`
+/// joins a run with one chat, both ways). Empty words (`-`) show nothing. ref: docs/tasks.md "Chat host"
 fn talk(
     key: String,
     entry: &ChatEntry,
@@ -1527,13 +1549,11 @@ fn talk(
     let name = peer_name(with);
     Some(ChatRow {
         author: Some(Speaker::Peer(with.clone())),
-        tag: Some(format!(
-            "{} {name}",
-            if from.is_some() { "from" } else { "to" }
-        )),
+        tag: Some(format!("with {name}")),
         said: vec![Said {
             name: from.map_or_else(|| own.to_string(), peer_lead),
             peer: from.map(Party::key),
+            unix_ms: entry.unix_ms,
             text: text.to_string(),
         }],
         name: Some(name),
@@ -1541,16 +1561,15 @@ fn talk(
     })
 }
 
-/// `row` after the rows shown, a `Talk` joined to the `Talk` with the same chat and the same
-/// direction before it: one line for a run of messages, which keeps its first key and takes the
-/// last time. A change of direction starts a new line.
+/// `row` after the rows shown, a `Talk` joined to the `Talk` with the same chat before it: one line
+/// for an exchange, whichever way each message went, which keeps its first key and takes the last
+/// time. Any other row, or another chat's talk, starts a new line.
 fn push_row(rows: &mut Vec<ChatRow>, row: ChatRow) {
     match rows.last_mut() {
         Some(last)
             if row.kind == RowKind::Talk
                 && last.kind == RowKind::Talk
-                && last.author == row.author
-                && last.tag == row.tag =>
+                && last.author == row.author =>
         {
             last.said.extend(row.said);
             last.unix_ms = row.unix_ms;

@@ -27,6 +27,7 @@ pub(crate) fn new(args: NewArgs, project: Option<&str>, json: bool) -> Result<()
         model,
         size,
         hold,
+        thread,
         files,
         plan,
         skip,
@@ -51,6 +52,10 @@ pub(crate) fn new(args: NewArgs, project: Option<&str>, json: bool) -> Result<()
         .as_deref()
         .map(wsx_core::task::view::checked_hold)
         .transpose()?;
+    let topic = thread
+        .as_deref()
+        .map(wsx_core::task::view::checked_topic)
+        .transpose()?;
     let files = checked_files(&[], &files)?;
     let after = match (after, because) {
         (Some(task), Some(because)) => Some((store::parse_task_number(&task)?, because)),
@@ -64,6 +69,7 @@ pub(crate) fn new(args: NewArgs, project: Option<&str>, json: bool) -> Result<()
         title,
         model,
         hold,
+        topic,
         files,
         plan,
         steps,
@@ -188,6 +194,8 @@ pub(crate) struct NewTask {
     pub(crate) title: Option<String>,
     pub(crate) model: Option<String>,
     pub(crate) hold: Option<String>,
+    /// The thread it belongs to (`new --thread`).
+    pub(crate) topic: Option<String>,
     pub(crate) files: Vec<String>,
     pub(crate) plan: bool,
     pub(crate) steps: Steps,
@@ -207,6 +215,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         title,
         model,
         hold,
+        topic,
         files,
         plan,
         steps,
@@ -343,6 +352,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         title,
         created_by: actor(),
         moved_to: None,
+        topic,
         hold: hold.clone(),
         after: wait.clone(),
         parent: into,

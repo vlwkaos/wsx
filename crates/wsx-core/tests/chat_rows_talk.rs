@@ -1,13 +1,13 @@
-//! What the lead and another chat said to each other is one `Talk` row for each run in one direction:
-//! `from <chat>` when that chat wrote, `to <chat>` when the lead did; a change of direction starts a new
-//! row, and a run of one direction stays one row. ref: docs/tasks.md "Chat host"
+//! What the lead and another chat said to each other is one `Talk` row for an exchange: `with <chat>`,
+//! every message in order whichever way it went (`Said::peer` set: that chat wrote). Another chat's talk or
+//! any other row of the chat starts a new row. ref: docs/tasks.md "Chat host"
 
 use serde_json::json;
 use wsx_core::task::chat::{chat_rows, Names, RowKind};
 use wsx_core::task::chat_host::ChatEntry;
 
 #[test]
-fn a_talk_splits_where_its_direction_changes_and_says_which_way() {
+fn an_exchange_with_one_chat_is_one_row_that_a_message_from_elsewhere_splits() {
     let _tmp_home = tempfile::tempdir().unwrap();
     let home = _tmp_home.path().to_path_buf();
     // SAFETY: nextest runs this test in its own process; nothing else reads the environment.
@@ -19,41 +19,44 @@ fn a_talk_splits_where_its_direction_changes_and_says_which_way() {
         json!({ "unix_ms": 130, "kind": "sent", "to": "chat:wsx", "text": "No flag." }),
         json!({ "unix_ms": 140, "kind": "message", "id": 3, "from": "chat:wsx", "text": "Thanks." }),
         json!({ "unix_ms": 150, "kind": "sent", "to": "chat:other", "text": "Hello." }),
+        json!({ "unix_ms": 160, "kind": "message", "id": 4, "from": "owner", "text": "Back here." }),
+        json!({ "unix_ms": 170, "kind": "sent", "to": "chat:wsx", "text": "After the owner." }),
     ]
     .into_iter()
     .map(|line| serde_json::from_value(line).unwrap())
     .collect();
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Beaver" });
-    assert!(rows.iter().all(|row| row.kind == RowKind::Talk), "{rows:?}");
-    let tags: Vec<_> = rows.iter().map(|row| row.tag.as_deref()).collect();
+    let kinds: Vec<_> = rows.iter().map(|row| row.kind).collect();
     assert_eq!(
-        tags,
+        kinds,
         [
-            Some("from wsx"),
-            Some("to wsx"),
-            Some("from wsx"),
-            Some("to other")
+            RowKind::Talk,
+            RowKind::Talk,
+            RowKind::Message,
+            RowKind::Talk
         ]
     );
-    // ^ Who wrote each message: the other chat's lead (`peer` set) or this chat's own.
-    let writers: Vec<Vec<(&str, bool)>> = rows
+    let tags: Vec<_> = rows.iter().map(|row| row.tag.as_deref()).collect();
+    assert_eq!(tags[0], Some("with wsx"));
+    assert_eq!(tags[1], Some("with other"));
+    assert_eq!(tags[3], Some("with wsx"));
+    // ^ Every message of the exchange in order, each with who wrote it (the other chat's lead has
+    // `peer`, the chat's own has none) and when.
+    let said: Vec<(&str, bool, u64)> = rows[0]
+        .said
         .iter()
-        .map(|row| {
-            row.said
-                .iter()
-                .map(|said| (said.name.as_str(), said.peer.is_some()))
-                .collect()
-        })
+        .map(|said| (said.name.as_str(), said.peer.is_some(), said.unix_ms))
         .collect();
     assert_eq!(
-        writers,
+        said,
         [
-            vec![("wsx", true), ("wsx", true)],
-            vec![("Beaver", false), ("Beaver", false)],
-            vec![("wsx", true)],
-            vec![("Beaver", false)],
+            ("wsx", true, 100),
+            ("wsx", true, 110),
+            ("Beaver", false, 120),
+            ("Beaver", false, 130),
+            ("wsx", true, 140),
         ]
     );
-    assert_eq!(rows[0].unix_ms, 110, "a run takes its last time");
+    assert_eq!(rows[0].unix_ms, 140, "an exchange takes its last time");
 }

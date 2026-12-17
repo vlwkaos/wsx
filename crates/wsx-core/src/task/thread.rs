@@ -2,7 +2,7 @@
 //! thread it is in; what a thread is (its root, state, bar) is derived here, so the web and the
 //! TUI draw one rule. ref: docs/design/chat-places.md
 
-use super::chat::{ChatRow, Last, RowKind, Speaker};
+use super::chat::{ChatRow, Last, RowKind, Speaker, TaskChip};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Quote, Thread, STOPPED_BY_OWNER};
 use super::feed::{plain, title_of, LINE_CHARS};
 use super::needs::{self, Ask, Card, TaskThread, Word};
@@ -567,7 +567,10 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
             .map_or(0, |last| last.unix_ms)
             .max(row.unix_ms)
     };
-    let mut list: Vec<&ChatRow> = rows.iter().filter(|row| row.life.is_some()).collect();
+    let mut list: Vec<&ChatRow> = rows
+        .iter()
+        .filter(|row| row.life.is_some() && !row.in_topic)
+        .collect();
     list.sort_by_key(|row| {
         (
             row.life == Some(ThreadLife::Past),
@@ -580,7 +583,9 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
 
 /// The open threads of `rows`: the owner's turn or the lead's. The Threads pill counts them.
 pub fn open_count(rows: &[ChatRow]) -> usize {
-    rows.iter().filter(|row| is_open(row)).count()
+    rows.iter()
+        .filter(|row| is_open(row) && !row.in_topic)
+        .count()
 }
 
 fn is_open(row: &ChatRow) -> bool {
@@ -928,6 +933,61 @@ fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
                 unix_ms: turn.since_unix_ms,
             });
         }
+    }
+    topics(rows, tasks);
+}
+
+/// A task that belongs to a thread (`TaskThread::topic`) is a chip on that thread's row, not a row
+/// of the Threads list: the thread's `tasks` hold them, the owner's turn first (a task that asks
+/// or stopped), then working, then the rest newest first, and the thread stands at the most
+/// urgent one (`YourTurn`, active while any task is open). A topic that is not among the rows
+/// leaves its tasks as rows of their own.
+fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
+    let mut by_topic: HashMap<&str, Vec<&TaskThread>> = HashMap::new();
+    for task in tasks.iter().filter(|task| task.word != Word::Closed) {
+        if let Some(topic) = task.topic.as_deref() {
+            by_topic.entry(topic).or_default().push(task);
+        }
+    }
+    for (topic, mut group) in by_topic {
+        let Some(root) = rows.iter().position(|row| row.key == topic) else {
+            continue;
+        };
+        let rank = |task: &TaskThread| match task.word {
+            Word::YourTurn | Word::Stopped => 0,
+            Word::InProgress => 1,
+            _ => 2,
+        };
+        group.sort_by_key(|task| (rank(task), std::cmp::Reverse(task.since_unix_ms)));
+        for task in &group {
+            let key = task_key(task.id);
+            if let Some(own) = rows.iter_mut().find(|row| row.key == key) {
+                own.in_topic = true;
+            }
+        }
+        let row = &mut rows[root];
+        let open = group.iter().any(|task| rank(task) < 2);
+        if rank(group[0]) == 0 {
+            row.thread_state = Some(ThreadState::YourTurn);
+        } else if open && row.thread_state != Some(ThreadState::YourTurn) {
+            row.thread_state = Some(ThreadState::LeadWorking);
+        }
+        // ^ A thread with tasks and no replies is listed too.
+        row.thread_state.get_or_insert(ThreadState::Done);
+        row.opens.get_or_insert(Opens::End);
+        if open {
+            row.life = Some(ThreadLife::Active);
+        } else {
+            row.life.get_or_insert(ThreadLife::Quiet);
+        }
+        row.tasks = group
+            .iter()
+            .map(|task| TaskChip {
+                id: task.id,
+                title: task.title.clone(),
+                word: task.word,
+            })
+            .collect();
     }
 }
 

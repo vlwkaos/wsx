@@ -1101,8 +1101,9 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .talk-writer { font-weight: var(--font-weight-medium); color: var(--speaker, var(--color-text)); }
 /* ^ Open, each message is the preview line's form, `Name: text`, the whole text, on the card's inset: the name in its lead's color
    (`data-peer` on it, as the bubbles'), the words beside it, its links over the toggle's area. */
-.talk-said { display: flex; gap: var(--space-1); margin: 0 var(--space-3) var(--space-2); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.talk-said { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 var(--space-3) var(--space-2); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .talk-said > .talk-writer { flex: none; }
+.talk-way { flex: 1 1 100%; margin: 0; font-size: var(--font-size-label); color: var(--color-muted); }
 .talk-said > .markdown { min-width: 0; flex: 1 1 auto; }
 .talk-said a { position: relative; z-index: 1; }
 /* The open list: Tasks, Threads or Routines, one at a time, opened by the pills in the composer row. It is the top of
