@@ -39,3 +39,33 @@ python3 -B docs/design/check-first/measure.py   # all cells; --only, --edit, --s
 ```
 
 It edits one function and reverts it with `git checkout`, so run it on a committed tree. It appends to `.work/check-first/results.jsonl`.
+
+## What workers ran
+
+`loop.py` reads, without writing, every task's `log.jsonl` (the host's `check_run` and `checks` events: `ms`, `queued_ms`) and the worker's Claude transcript (its Bash commands), per task. A command is one count, the first of: `cargo check` (quick), `wsx task scoped`, a `--workspace` nextest or test run, any nextest or test run (`nextest` includes the workspace ones: `wsx task scoped`'s own line, `cargo nextest run -p <crate>`, counts here), `cargo build`, `wsx task check-run`. `runs` is the host's `check_run` events, which include the scenario runs it starts itself. `run s` and `wait s` sum the `ms` and `queued_ms` of those events; `final s` is the checks after the result. A `ci:` result of the end-to-end scenarios that were removed is left out. The cut is the landing of #713, 2026-12-17 12:25:55; the rows before it are the wsx project's tasks that have a transcript.
+
+```bash
+python3 -I docs/design/check-first/loop.py [--cut UNIX_MS] [--project NAME]
+```
+
+| tasks | quick | scoped | nextest | nextest_ws | build | check_run | runs | run s | wait s | final s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| wsx before (224) | 0.9 | 0.0 | 12.1 | 1.7 | 7.9 | 9.6 | 6.6 | 3048 | 5472 | 570 |
+| after (2) | 8.0 | 1.5 | 12.0 | 1.0 | 0.0 | 2.0 | 5.0 | 554 | 0 | 191 |
+
+| task | quick | scoped | nextest | nextest_ws | build | check_run | runs | run s | wait s | final s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| wsx#716 | 10 | 1 | 18 | 2 | 0 | 2 | 8 | 877 | 0 | 381 |
+| wsx#717 | 6 | 2 | 6 | 0 | 0 | 2 | 2 | 231 | 0 | 0 |
+
+Read it as a direction, not a result: two tasks started after #713 landed (#714 and #715 started before it; #717 is this one, counted while it ran), and every task in the store is a Claude one, so Pi is not measured. The loop is used: quick checks went from under one per task to 6–10, `cargo build` by hand from 7.9 to 0, the check-slot wait from 5,472 s to 0 (the end-to-end scenarios are gone too, so that part is not the loop's alone). `nextest` did not fall: it is the scoped line itself, `cargo nextest run -p <crate>`, which the start block tells workers to run, and a filter of their own (`--test <file>`) is narrower than that.
+
+## Why workers ran full check-runs
+
+Read in #716's log (`check_run` events at 83803, 83879, 84062, 84106, 84464, 84516 s of its day) against its steps:
+
+1. **The check-run was offered with no limit** (`claude.rs`, the text after "After your result wsx runs all of the project's checks once"): "`wsx task check-run 2 3` runs checks or scenarios ... before that", and the owner's review step asks for "all checks once with `wsx task check-run`". A bare run before the last step is a full rerun on a commit the next step changes. It is now refused before the last step (`Host::check_run`, `steps_remain`), with the cheap path in the answer; a named check or scenario still runs, because a test that needs a PTY can only run on the host. In the last step the run stays: its results are the ones the result's checks reuse, so it is not a second run.
+2. **The host started the touched scenarios after every step's result** (`run_touched_scenarios`): #716 has five `check_run` events of one build (the `boundary` scenario, 30–50 s each), one per step's commit. It now starts them after the last step's result only.
+3. **`scoped` is package-wide by design**, one `-p <crate>` run of the whole crate's tests. That is what `nextest` counts, and it is the cheap path the check-first numbers above measured; a narrower run (`--test <file>`, a name filter) is the worker's own choice and stays.
+
+Both fixes are the host's, so every project and both adapters get them (the instructions are one text for `claude` and `pi`).

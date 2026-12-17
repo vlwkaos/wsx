@@ -83,6 +83,47 @@ fn ledger_effort(fixture: &Fixture, id: &str) -> Value {
         .expect("the task in the ledger")
 }
 
+/// The host runs every check once, after the last step's result: a bare `check-run` before it is
+/// refused with the cheap path, and the last step's is answered.
+// ref: docs/design/check-first.md "Why workers ran full check-runs"
+#[test]
+fn a_bare_check_run_is_answered_only_in_the_last_step() {
+    let fixture = Fixture::with_tasks_config("  checks: [\"true\"]\n");
+    owner_steps(
+        &fixture,
+        &[
+            ("look", "CHECKRUN_TWICE"),
+            ("build", "WORK s.txt CHECKRUN_TWICE"),
+        ],
+    );
+    let id = new_id(&fixture, &["BGRESULT NOOP"]);
+    ready(&fixture, &id);
+    let rounds: Vec<Value> = fixture
+        .traces()
+        .iter()
+        .filter_map(|trace| trace.get("check_run_twice").cloned())
+        .collect();
+    assert_eq!(rounds.len(), 2, "{rounds:?}");
+    for answer in rounds[0].as_array().expect("answers") {
+        assert_ne!(answer[0], 0, "{answer}");
+        assert!(
+            answer[1]
+                .as_str()
+                .is_some_and(|text| text.contains("after your last step's result")),
+            "{answer}"
+        );
+    }
+    assert!(
+        rounds[1]
+            .as_array()
+            .expect("answers")
+            .iter()
+            .all(|answer| answer[0] == 0),
+        "{}",
+        rounds[1]
+    );
+}
+
 // ref: docs/tasks.md "Workflow"
 #[test]
 fn each_step_is_its_own_turn_and_skip_leaves_a_step_out() {

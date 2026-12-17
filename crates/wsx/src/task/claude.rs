@@ -473,9 +473,11 @@ fn check_run_note(record: &TaskRecord) -> String {
     };
     format!(
         "After your result wsx runs all of the project's checks once: {}. {scenarios}\
-         `wsx task check-run 2 3` runs checks or scenarios by number or name before that: the \
-         task host runs them outside your boundary exactly as it will after your result, so a \
-         test that needs a terminal or a browser works there. A check waits for the \
+         `wsx task check-run 2 3` runs the checks or scenarios you name before that, for what only \
+         the host can run: it runs them outside your boundary exactly as it will after your \
+         result, so a test that needs a terminal or a browser works there. It is not your edit \
+         loop, and `wsx task check-run` with no name, which runs every check, is answered only \
+         in your last step. A check waits for the \
          machine's one check slot, a scenario for one of its scenario slots, where the \
          scenarios of one run run at once. Commit first and run it in the foreground: a run that must wait answers `queued` at once; \
          then do not wait or poll, finish the step and return its result: a pass is \

@@ -909,6 +909,11 @@ impl Host {
     /// The step that waits for the `after` task to land, for a task parked `--because files`
     /// or `check` whose steps have a `plan`: the one after it. Every step before it runs at
     /// once; `needs` and a `--plan` task wait whole. ref: docs/tasks.md "After another task"
+    /// Whether a step of the workflow follows the one the worker is in.
+    fn steps_remain(&self) -> bool {
+        self.record.step as usize + 1 < self.record.steps.len()
+    }
+
     fn build_step(&self) -> Option<usize> {
         let after = self.record.after.as_ref()?;
         if after.because == AfterKind::Needs || self.record.plan {
@@ -2130,6 +2135,8 @@ impl Host {
             || !self.record.state.is_open()
             || self.stopped
             || self.record.plan
+            // ^ A step that is not the last has no checks yet: its scenarios wait for the last.
+            || self.steps_remain()
             || self.check_run.is_some()
             || commit.is_none()
             || self.touched_for == commit
@@ -2274,7 +2281,7 @@ impl Host {
         let to = phase::settle_to(&phase::Settle {
             status: &result.status,
             plan: self.record.plan,
-            more_steps: step + 1 < self.record.steps.len(),
+            more_steps: self.steps_remain(),
             build_waits: self.build_step() == Some(step + 1),
             // ^ The agent's stream is the record of a read skill; a second miss shows in the
             // ready event.
@@ -3243,6 +3250,17 @@ impl Host {
         // ^ A late call after the result: the checks of that result run now, in one slot.
         if self.record.state == TaskState::Checking {
             return refuse("the checks after your result run now".into());
+        }
+        // ^ The host runs every check once, after the last step's result: one before it is a
+        // rerun on every commit. A named check (a test that needs a PTY) and a scenario stay.
+        // ref: docs/design/check-first.md "Why workers ran full check-runs"
+        if numbers.is_empty() && self.steps_remain() {
+            return refuse(
+                "the host runs all the checks once, after your last step's result: until then \
+                 iterate with the profile's quick check and `wsx task scoped`; name a check or a \
+                 scenario (`wsx task check-run 4`) for what only the host can run"
+                    .into(),
+            );
         }
         self.follow_checks();
         let (picked, label) = match self.pick_checks(&numbers) {
