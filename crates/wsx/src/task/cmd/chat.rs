@@ -212,6 +212,7 @@ fn upkeep_lines(entry: &ChatEntry) -> Vec<(u64, String)> {
         ChatEvent::Limit {
             until: Some(until), ..
         } => {
+            let until = wsx_core::task::chat::limit_time(until).0;
             vec![format!("paused: usage limit, resumes at {until}")]
         }
         ChatEvent::Limit { until: None, .. } => vec!["resumed".into()],

@@ -2037,7 +2037,7 @@ pub fn paused_until(log: &[ChatEntry]) -> Option<String> {
 /// A limit's `until` as its time and the cause it may carry. Entries written before `why` kept the
 /// cause in `until`, "01:30 (no stand-in answers; the local model does not answer at ...)": the time
 /// is what comes before the bracket, the cause what follows the semicolon. A new entry is its time.
-fn limit_time(until: &str) -> (&str, Option<&str>) {
+pub fn limit_time(until: &str) -> (&str, Option<&str>) {
     let Some((time, rest)) = until.split_once(" (no stand-in answers") else {
         return (until, None);
     };
