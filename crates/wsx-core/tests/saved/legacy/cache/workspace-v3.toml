@@ -1,0 +1,11 @@
+tree_selected = 2
+active_group = "work"
+active_tab = "work"
+integration_prompt_version = "0.21.0"
+muted_sessions = ["5"]
+
+[worktree_expanded]
+"/saved" = true
+
+[project_expanded]
+"/saved" = true

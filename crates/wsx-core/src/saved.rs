@@ -124,6 +124,7 @@ pub fn open_all(rows: &[&Saved], owner: &str, dir: &Path) -> Result<()> {
 pub fn core_rows() -> Vec<&'static Saved> {
     let mut rows = crate::task::chat_saved::ROWS.to_vec();
     rows.extend(crate::task::task_saved::ROWS);
+    rows.extend(crate::cache::saved::ROWS);
     rows
 }
 

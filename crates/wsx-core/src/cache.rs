@@ -19,6 +19,8 @@ use crate::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod saved;
+
 #[cfg(test)]
 #[path = "cache_intent_tests.rs"]
 mod intent_tests;
