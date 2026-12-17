@@ -26,6 +26,8 @@ Three groups: `wsx chat` talks and decides, `wsx task` runs one task's life, `ws
 
 ## Store
 
+A change to a file below must keep every older shape opening: see [saved-formats.md](saved-formats.md).
+
 `$XDG_STATE_HOME/wsx/tasks/<project-id>/<n>/`, each folder 0700 and each file 0600, opened without following links.
 
 | File | Content | Limit |

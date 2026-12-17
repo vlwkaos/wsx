@@ -2,6 +2,8 @@
 
 `wsxd` keeps its durable state (projects, worktrees, sessions, panes and their recovery recipes, agent identity, exchanges) in `state.json` beside its socket ([daemon-discovery.md](daemon-discovery.md)). The code is `crates/wsx-daemon/src/state_store.rs`.
 
+The state's saved shapes stay loadable: see [saved-formats.md](saved-formats.md).
+
 ## A change and its save
 
 ```mermaid
