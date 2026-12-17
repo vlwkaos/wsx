@@ -2,6 +2,8 @@
 
 _The pictures this page showed are in the threads of tasks #638 and #650._
 
+_Changed in #707 (wsx 8611): one card for each exchange, `with <chat> · <n> messages · <first>–<last>`; both directions join and each message says its way under it. The text below is the first design._
+
 A message between this chat's lead and another chat's lead says which way it went. The owner picked option A (wsx
 7533, "showing from / to is good"), with the direction in words: each direction is its own card, headed
 `from <chat> · <n> messages` when that chat wrote and `to <chat> · <n> messages` when this lead did, with the other chat's

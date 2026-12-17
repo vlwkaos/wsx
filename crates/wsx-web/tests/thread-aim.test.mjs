@@ -142,6 +142,27 @@ for (const [opens, expected, words] of [["top", 0, "the top, where the task's he
   });
 }
 
+// ^ Land while the thread is open: the ask goes and the root's `opens` turns from `ask` to `top`; the log goes
+// to the task's head, not on standing where the ask card was.
+test("a task that lands while its thread is open takes the log from its ask to its head", () => {
+  place.hash = "#/c/wsx/thread/task-4";
+  const { dialog, log } = dialogLog(KEYS);
+  dialog.shown = true;
+  log.asks = 12;
+  let opens = "ask";
+  const page = mount(() => ThreadPage({ project: 1, item: "task-4", rows: [{ ...rows[0], opens }, ...rows.slice(1)], draw: () => null, onClose() {}, onReply() {} }));
+  const ref = walk(page.render()).find((node) => String(node.props?.class).includes("thread-log")).ref;
+  if (typeof ref === "function") ref(log);
+  else ref.current = log;
+  page.flush();
+  assert.equal(log.scrollTop, 12 * ROW, "at the ask");
+  opens = "top";
+  log.asks = null;
+  page.render();
+  page.flush();
+  assert.equal(log.scrollTop, 0, "at the head once it landed");
+});
+
 // ^ A task older than the rows read has no root row here: the task's own detail, read for its head,
 // says where the thread opens (`TaskDetail::opens`), and the log goes there once it does.
 for (const [opens, expected] of [["top", 0], ["end", 21 * ROW - BOX]]) {
