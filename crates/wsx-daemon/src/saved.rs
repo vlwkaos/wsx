@@ -3,7 +3,7 @@
 //! `.corrupt.<ms>`), and it is written by `state_store`, which rotates the backup.
 //! ref: docs/saved-formats.md, docs/daemon-state-store.md
 
-use super::{load_state_with_status, validate_persisted, Persisted};
+use super::load_state_with_status;
 use serde_json::{json, Value};
 use wsx_core::saved::{Saved, PRIVATE};
 
@@ -71,6 +71,7 @@ pub static ROWS: [&Saved; 1] = [&STATE];
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{validate_persisted, Persisted};
 
     #[test]
     fn the_sample_is_valid_and_writes_back_as_it_is() {
