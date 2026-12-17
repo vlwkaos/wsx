@@ -194,7 +194,7 @@ pub enum Press {
 
 impl Press {
     /// The key the web sends back as the action.
-    pub fn press(self) -> &'static str {
+    fn press(self) -> &'static str {
         match self {
             Self::Deny => "deny",
             Self::Approve => "approve",
@@ -275,7 +275,7 @@ pub fn own_ask(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<As
     match status::waits_on(dir, record, land_auto).map(|on| on.kind) {
         Some(Holder::Owner) => match status::lead_ask(record) {
             // ^ The lead's question is a question, whatever stopped the task; a ready one's
-            // keeps the Land button.
+            // keeps its own button (`AskKind::buttons`).
             Some(_) if record.state != TaskState::Ready => Some(AskKind::Question),
             None if status::stopped(dir, record) => Some(AskKind::Stopped),
             _ => AskKind::of(record.state),
