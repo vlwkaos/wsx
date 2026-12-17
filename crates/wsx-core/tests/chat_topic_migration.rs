@@ -131,7 +131,8 @@ fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_cha
     };
 
     // ^ An older host's state names its last reply's places, `task-<n>` among them: the host of
-    // today refuses it, so the chat takes no message until the move rewrites it too.
+    // today drops that field with a note (`saved::tolerant`) and starts, but the move still
+    // rewrites the places it can, so no reply's place is lost.
     let state = json!({
         "next_id": 22,
         "last_replies": [[16, "task-7"], [18, "task-7"], [21, "task-10"], [13, "reply-2"], [20, null]],
@@ -141,8 +142,7 @@ fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_cha
         serde_json::to_vec_pretty(&state).unwrap(),
     )
     .unwrap();
-    let refused = format!("{:#}", dir.read_state().unwrap_err());
-    assert!(refused.contains("task-7 is no thread"), "{refused}");
+    assert!(dir.read_state().unwrap().last_replies.is_empty());
 
     assert!(migrate_topics(&dir).unwrap());
     let after = dump(&dir);
