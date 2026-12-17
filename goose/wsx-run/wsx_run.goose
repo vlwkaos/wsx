@@ -252,6 +252,18 @@ fn add_pair(item: json::Node&, env: u8[>..]&) -> i64, i64, i64 {
     return name_at, value_at, value_len;
 }
 
+// One read of a log's pipe, fed through the redaction; false once the command's side is closed.
+fn pump(fd: i32, s: Stream&, ring: u8[>..]&, pending: u8[>..]&, arena: u8[:], pairs: Pair[:]) -> bool {
+    var chunk: u8[>..] = [];
+    let n = wsx_os::wsx_read(fd, chunk, 16384);
+    if n <= 0 {
+        wsx_os::wsx_close(fd);
+        return false;
+    }
+    feed(s, ring, pending, chunk, arena, pairs, false);
+    return true;
+}
+
 fn watch(open: bool, fd: i32) -> i32 {
     if open { return fd; }
     return -1;
@@ -384,18 +396,8 @@ fn main() {
 
     loop {
         let mask = wsx_os::wsx_poll3(watch(out_open, out_read), watch(err_open, err_read), watch(in_open, in_write), 100);
-        if mask & 1 != 0 {
-            var chunk: u8[>..] = [];
-            let n = wsx_os::wsx_read(out_read, chunk, 16384);
-            if n > 0 { feed(out_stream, out_ring, out_pending, chunk, arena, pairs, false); }
-            else { wsx_os::wsx_close(out_read); out_open = false; }
-        }
-        if mask & 2 != 0 {
-            var chunk: u8[>..] = [];
-            let n = wsx_os::wsx_read(err_read, chunk, 16384);
-            if n > 0 { feed(err_stream, err_ring, err_pending, chunk, arena, pairs, false); }
-            else { wsx_os::wsx_close(err_read); err_open = false; }
-        }
+        if mask & 1 != 0 { out_open = pump(out_read, out_stream, out_ring, out_pending, arena, pairs); }
+        if mask & 2 != 0 { err_open = pump(err_read, err_stream, err_ring, err_pending, arena, pairs); }
         if mask & 4 != 0 {
             // ^ A command that does not read its prompt closes the pipe; that is not a failure.
             let n = wsx_os::wsx_write_some(in_write, input, written);
@@ -421,18 +423,8 @@ fn main() {
     if in_open { wsx_os::wsx_close(in_write); }
     while out_open || err_open {
         let mask = wsx_os::wsx_poll3(watch(out_open, out_read), watch(err_open, err_read), -1, 1000);
-        if mask & 1 != 0 {
-            var chunk: u8[>..] = [];
-            let n = wsx_os::wsx_read(out_read, chunk, 16384);
-            if n > 0 { feed(out_stream, out_ring, out_pending, chunk, arena, pairs, false); }
-            else { wsx_os::wsx_close(out_read); out_open = false; }
-        }
-        if mask & 2 != 0 {
-            var chunk: u8[>..] = [];
-            let n = wsx_os::wsx_read(err_read, chunk, 16384);
-            if n > 0 { feed(err_stream, err_ring, err_pending, chunk, arena, pairs, false); }
-            else { wsx_os::wsx_close(err_read); err_open = false; }
-        }
+        if mask & 1 != 0 { out_open = pump(out_read, out_stream, out_ring, out_pending, arena, pairs); }
+        if mask & 2 != 0 { err_open = pump(err_read, err_stream, err_ring, err_pending, arena, pairs); }
     }
     var none: const u8[:] = "";
     feed(out_stream, out_ring, out_pending, none, arena, pairs, true);
