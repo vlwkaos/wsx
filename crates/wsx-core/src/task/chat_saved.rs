@@ -111,7 +111,9 @@ pub static TURN: Saved = Saved {
         serde_json::to_vec(&turn).expect("a turn serializes")
     },
     open: |path| {
-        Turn::read(path).map(drop).context("turn.json does not parse")
+        Turn::read(path)
+            .map(drop)
+            .context("turn.json does not parse")
     },
     write: PRIVATE,
 };

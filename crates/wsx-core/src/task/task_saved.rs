@@ -111,8 +111,10 @@ fn lines() -> Vec<Value> {
     ];
     // ^ One line for each reason a task waits on another: a reason that is gone is a line gone.
     for because in AfterKind::ALL {
-        lines.push(json!({"kind": "after", "task": 2, "text": "after #2", "because": because,
-                          "by": "owner"}));
+        lines.push(
+            json!({"kind": "after", "task": 2, "text": "after #2", "because": because,
+                          "by": "owner"}),
+        );
     }
     lines
 }
@@ -177,7 +179,10 @@ pub static LOG: Saved = Saved {
     // ^ `read_log` skips a line it cannot parse, which is an event gone: every line must parse.
     open: |path| {
         let file = path.join(LOG_FILE);
-        for (n, line) in std::fs::read(&file)?.split(|byte| *byte == b'\n').enumerate() {
+        for (n, line) in std::fs::read(&file)?
+            .split(|byte| *byte == b'\n')
+            .enumerate()
+        {
             if !line.is_empty() && serde_json::from_slice::<LogEntry>(line).is_err() {
                 bail!("{} line {} does not parse", file.display(), n + 1);
             }

@@ -22,7 +22,8 @@ fn every_saved_shape_of_the_daemon_state_loads() {
         let name = folder.file_name().unwrap().to_string_lossy().into_owned();
         let path = scratch.path().join(&name);
         if saved::stage(&folder, "daemon", &path).unwrap() {
-            saved::open_all(&ROWS, "daemon", &path).unwrap_or_else(|error| panic!("{name}: {error:#}"));
+            saved::open_all(&ROWS, "daemon", &path)
+                .unwrap_or_else(|error| panic!("{name}: {error:#}"));
             opened += 1;
         }
     }

@@ -38,11 +38,15 @@ fn every_saved_shape_of_a_chat_folder_opens_after_its_migrations() {
         };
         chat_migrate::migrate(&dir).unwrap();
         migrate_topics(&dir).unwrap();
-        saved::open_all(&ROWS, "chat", &dir.path).unwrap_or_else(|error| panic!("{name}: {error:#}"));
+        saved::open_all(&ROWS, "chat", &dir.path)
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"));
         // ^ A reply the host named in `state.json` is still named there, without the task place.
         let state = dir.read_state().unwrap();
         assert!(
-            state.last_replies.iter().all(|(_, place)| !matches!(place, Some(Thread::Message(0)))),
+            state
+                .last_replies
+                .iter()
+                .all(|(_, place)| !matches!(place, Some(Thread::Message(0)))),
             "{name}"
         );
     }

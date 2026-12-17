@@ -1476,7 +1476,10 @@ impl ChatDir {
             .collect();
         files.push((self.path.join(MANAGER_LOG), ChatFileKind::Log));
         files.push((self.state_file(), ChatFileKind::State));
-        files.push((self.path.join(super::chats::CHAT_FILE), ChatFileKind::Config));
+        files.push((
+            self.path.join(super::chats::CHAT_FILE),
+            ChatFileKind::Config,
+        ));
         files.push((self.path.join(super::stall::TURN_FILE), ChatFileKind::Turn));
         files
     }

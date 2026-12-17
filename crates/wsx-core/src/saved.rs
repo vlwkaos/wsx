@@ -11,8 +11,8 @@
 
 use crate::fs_util::{write_atomic, AtomicWrite};
 use anyhow::{bail, Context, Result};
-use std::fs;
 use serde::de::DeserializeOwned;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What `open` fails with: an owner crate without `anyhow` names it here.
@@ -194,5 +194,7 @@ pub fn tolerant<T: DeserializeOwned>(bytes: &[u8], what: &Path, strict: &[&str])
             }
         }
     }
-    serde_json::from_value(fields.into()).map_err(|_| first).with_context(context)
+    serde_json::from_value(fields.into())
+        .map_err(|_| first)
+        .with_context(context)
 }

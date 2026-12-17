@@ -10,31 +10,107 @@ use std::path::{Path, PathBuf};
 /// Where a whole file is written outside a row: `(file, write sites, why)`.
 const OTHER: &[(&str, usize, &str)] = &[
     // The agents' and the repo's own files, edited in place: not formats of wsx.
-    ("wsx/src/task/claude.rs", 1, "a SKILL.md copied into the agent's own folder"),
-    ("wsx-core/src/config/project.rs", 1, "the repo's wsx.config.yml, edited in place"),
-    ("wsx-core/src/config/reminder.rs", 1, "the repo's wsx.config.yml, edited in place"),
-    ("wsx-core/src/config/workflow.rs", 1, "the repo's wsx.config.yml, edited in place"),
-    ("wsx-core/src/integration/install.rs", 1, "an agent's hook settings, edited in place"),
+    (
+        "wsx/src/task/claude.rs",
+        1,
+        "a SKILL.md copied into the agent's own folder",
+    ),
+    (
+        "wsx-core/src/config/project.rs",
+        1,
+        "the repo's wsx.config.yml, edited in place",
+    ),
+    (
+        "wsx-core/src/config/reminder.rs",
+        1,
+        "the repo's wsx.config.yml, edited in place",
+    ),
+    (
+        "wsx-core/src/config/workflow.rs",
+        1,
+        "the repo's wsx.config.yml, edited in place",
+    ),
+    (
+        "wsx-core/src/integration/install.rs",
+        1,
+        "an agent's hook settings, edited in place",
+    ),
     ("wsx-core/src/memory/ir.rs", 1, "ir's own config.yml"),
     // A backup of a file a migration rewrote, which nothing reads.
-    ("wsx-core/src/task/chat_migrate.rs", 1, "the `.pre-places` backup"),
-    ("wsx-core/src/task/chat_topics.rs", 1, "the `.pre-topics` backup"),
+    (
+        "wsx-core/src/task/chat_migrate.rs",
+        1,
+        "the `.pre-places` backup",
+    ),
+    (
+        "wsx-core/src/task/chat_topics.rs",
+        1,
+        "the `.pre-topics` backup",
+    ),
     // One number or one line of text, no schema.
     ("wsx-core/src/ops.rs", 1, "a session's id marker"),
-    ("wsx-core/src/runtime/client.rs", 1, "a daemon lifecycle reason"),
-    ("wsx-core/src/task/build.rs", 2, "a copy's seed mark and its size cache"),
-    ("wsx-core/src/task/chats.rs", 2, "a chat's goal.md and closed mark"),
-    ("wsx-core/src/task/chats_home.rs", 2, "a chat's dismissed time and Home folder"),
-    ("wsx-core/src/task/copy.rs", 2, "a copy's seed mark and a text log"),
+    (
+        "wsx-core/src/runtime/client.rs",
+        1,
+        "a daemon lifecycle reason",
+    ),
+    (
+        "wsx-core/src/task/build.rs",
+        2,
+        "a copy's seed mark and its size cache",
+    ),
+    (
+        "wsx-core/src/task/chats.rs",
+        2,
+        "a chat's goal.md and closed mark",
+    ),
+    (
+        "wsx-core/src/task/chats_home.rs",
+        2,
+        "a chat's dismissed time and Home folder",
+    ),
+    (
+        "wsx-core/src/task/copy.rs",
+        2,
+        "a copy's seed mark and a text log",
+    ),
     ("wsx/src/task/slot.rs", 1, "a turn's learned cost, a number"),
     // Typed files with no row yet: each needs a sample, a fixture and a read test.
-    ("wsx-core/src/config/global.rs", 1, "the global config's own write helper"),
-    ("wsx-core/src/media_store.rs", 1, "media index.json: no row yet"),
-    ("wsx-core/src/memory/store.rs", 1, "records.jsonl rewrite: no row yet"),
-    ("wsx-core/src/skill/store.rs", 2, "skill versions: no row yet"),
-    ("wsx-core/src/task/private_copy.rs", 3, "a private copy's record: no row yet"),
-    ("wsx-core/src/task/store.rs", 13, "the project's and the accounts' small files: no rows yet"),
-    ("wsx-daemon/src/routine.rs", 1, "a routine run's result.json: no row yet"),
+    (
+        "wsx-core/src/config/global.rs",
+        1,
+        "the global config's own write helper",
+    ),
+    (
+        "wsx-core/src/media_store.rs",
+        1,
+        "media index.json: no row yet",
+    ),
+    (
+        "wsx-core/src/memory/store.rs",
+        1,
+        "records.jsonl rewrite: no row yet",
+    ),
+    (
+        "wsx-core/src/skill/store.rs",
+        2,
+        "skill versions: no row yet",
+    ),
+    (
+        "wsx-core/src/task/private_copy.rs",
+        3,
+        "a private copy's record: no row yet",
+    ),
+    (
+        "wsx-core/src/task/store.rs",
+        13,
+        "the project's and the accounts' small files: no rows yet",
+    ),
+    (
+        "wsx-daemon/src/routine.rs",
+        1,
+        "a routine run's result.json: no row yet",
+    ),
     ("wsx-web/src/devices.rs", 1, "devices.json: no row yet"),
 ];
 
@@ -76,7 +152,11 @@ fn a_whole_file_is_written_through_a_row_or_a_listed_site() {
                 })
                 .count();
             if sites > 0 {
-                let name = file.strip_prefix(&crates).unwrap().to_string_lossy().into_owned();
+                let name = file
+                    .strip_prefix(&crates)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
                 found.insert(name, sites);
             }
         }

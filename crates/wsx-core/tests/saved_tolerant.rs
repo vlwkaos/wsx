@@ -16,13 +16,17 @@ fn record(extra: serde_json::Value) -> Vec<u8> {
         "state": "ready", "revision": 2, "created_by": "owner", "created_unix_ms": 1,
         "updated_unix_ms": 1,
     });
-    record.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    record
+        .as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
     serde_json::to_vec(&record).unwrap()
 }
 
 #[test]
 fn a_chat_state_drops_the_field_that_does_not_parse_and_keeps_the_rest() {
-    let bytes = br#"{"next_id": 9, "agent_session": "s", "last_replies": [[5, "task-12"]], "limit": 4}"#;
+    let bytes =
+        br#"{"next_id": 9, "agent_session": "s", "last_replies": [[5, "task-12"]], "limit": 4}"#;
     let state: ChatState = tolerant(bytes, Path::new("state.json"), &["next_id"]).unwrap();
     assert_eq!(state.next_id, 9);
     assert_eq!(state.agent_session.as_deref(), Some("s"));
