@@ -361,7 +361,7 @@ export const TalkSaid = ({ project, said, home, first = false, with: chat }) => 
 };
 
 // The head's time: the exchange's first and last message, `17:07–19:27`; one time for a single message.
-const talkSpan = (said) => {
+export const talkSpan = (said) => {
   const [first, last] = [clock(said[0].unix_ms), clock(said.at(-1).unix_ms)];
   return first === last ? last : `${first}–${last}`;
 };

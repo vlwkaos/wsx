@@ -10,10 +10,16 @@ import { routineCounts, routineWords } from "./routines.js";
 export const TRAYS = [
   // ^ Threads: every open thread, the owner's turn and the lead's (wsx-core `thread::open_count`).
   // The accent only while one is the owner's turn (`turns`), which the row's mark shows.
-  // ^ A chat with only quiet threads still has its list (`listed`).
-  { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, shown: (c) => c.threads > 0 || c.listed > 0, words: (c) => `${c.threads} ${c.threads === 1 ? "thread" : "threads"}${c.turns ? `, ${c.turns} for you` : ""}`, tone: (c) => c.turns ? "attention" : null },
+  // ^ A chat with only quiet threads still has its list (`listed`). Inside a thread the same pill counts that thread's tasks
+  // (`scoped`, tasks.js `threadCounts`) and opens them.
+  { key: "threads", icon: "reply", label: "Threads", count: (c) => c.threads, shown: (c) => c.threads > 0 || c.listed > 0, words: (c) => `${c.threads} ${c.scoped ? "task" : "thread"}${c.threads === 1 ? "" : "s"}${c.turns ? `, ${c.turns} for you` : ""}`, tone: (c) => c.turns ? "attention" : null },
   { key: "routines", icon: "routines", label: "Routines", count: (c) => c.routines.on, shown: (c) => Boolean(c.routines.tone), words: (c) => routineWords(c.routines), tone: (c) => c.routines.tone },
 ];
+// The Threads pill's counts inside a thread: its tasks, the tone of the most urgent (a task that asks or stopped).
+export const threadCounts = (tasks) => ({
+  ...trayCounts(null), scoped: true, threads: tasks.length, listed: tasks.length,
+  turns: tasks.filter((task) => task.word === "your_turn" || task.word === "stopped").length,
+});
 export const present = (counts, tray) => tray.shown ? tray.shown(counts) : tray.count(counts) > 0;
 export const shownTrays = (counts) => TRAYS.filter((tray) => present(counts, tray));
 export const trayWords = (tray, counts) => tray.words(counts);

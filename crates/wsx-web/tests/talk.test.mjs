@@ -12,7 +12,8 @@ register(`data:text/javascript,${encodeURIComponent(`
   }`)}`);
 const noop = new Proxy(function () {}, { get: () => noop, apply: () => noop });
 globalThis.markdownit = noop;
-const { Bubble, Dot, TalkSaid, leadColor, writerColor } = await import("../web/bubbles.js");
+const { Bubble, Dot, TalkSaid, leadColor, talkSpan, writerColor } = await import("../web/bubbles.js");
+const { MAX_CHIPS, ThreadChips } = await import("../web/threads.js");
 const { state } = await import("../web/store.js");
 
 // ^ The vnodes under `node`: its element tags and classes, and each component's `attrs`.
@@ -63,4 +64,26 @@ test("this chat's lead's reply carries its peer color; the owner's message none"
   assert.equal(attrs("manager")["data-peer"], leadColor(7));
   assert.equal(attrs("peer:chat:other")["data-peer"], leadColor(8));
   assert.equal(attrs("owner")["data-peer"], null);
+});
+
+test("an opened exchange says each message's way under it, and its head spans the first and the last time", () => {
+  const at = Date.parse("2026-01-02T10:00:00");
+  const said = (peer, unix_ms) => TalkSaid({ project: 7, with: "wsx", said: { name: peer ? "Rowan" : "Falcon", peer, unix_ms, text: "hi" } });
+  const ways = (vnode) => walk(vnode).filter((node) => node.props?.class === "talk-way").map((node) => [].concat(node.props.children).join(""));
+  assert.match(ways(said(null, at))[0], /^to wsx · /);
+  assert.match(ways(said("chat:wsx", at))[0], /^from wsx · /);
+  assert.match(talkSpan([{ unix_ms: at }, { unix_ms: at + 3_600_000 }]), /–/);
+  assert.doesNotMatch(talkSpan([{ unix_ms: at }, { unix_ms: at + 1000 }]), /–/);
+});
+
+test("a thread row shows at most three task chips on one line and `+N` for the rest", () => {
+  const tasks = [6, 5, 7, 4, 3].map((id) => ({ id, title: `Task ${id}`, word: "in_progress" }));
+  const chips = (list) => walk(ThreadChips({ project: 7, tasks: list, onMore() {} }));
+  assert.equal(ThreadChips({ project: 7, tasks: [] }), null);
+  const more = chips(tasks).filter((node) => node.props?.class?.includes("thread-more"));
+  assert.equal(more.length, 1);
+  assert.equal(MAX_CHIPS, 3);
+  assert.equal(chips(tasks).filter((node) => node.props?.id != null).map((node) => node.props.id).join(), "6,5,7", "the server's order is kept");
+  assert.deepEqual(more[0].props.children.flat(), ["+", 2]);
+  assert.equal(chips(tasks.slice(0, 3)).filter((node) => node.props?.class?.includes("thread-more")).length, 0);
 });

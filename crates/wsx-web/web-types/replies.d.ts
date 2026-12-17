@@ -664,6 +664,16 @@ parts?: Array<Part>,
  */
 said?: Array<Said>, 
 /**
+ * A thread's tasks (`TaskRecord::topic`), the owner's turn first, then working, then the
+ * rest newest first (`thread::name_tasks`).
+ */
+tasks?: Array<TaskChip>, 
+/**
+ * A task's root whose thread (`TaskRecord::topic`) is among the rows: the Threads list shows it
+ * as a chip of that thread, not as a row.
+ */
+in_topic?: boolean, 
+/**
  * A reply that asks the owner, with no owner message after it.
  */
 asks?: boolean, 
@@ -751,7 +761,11 @@ name: string,
  * The other chat's key (`Party::key`) when it wrote it; none for the chat's own lead, so
  * a client reads a bare `#n` as the right project's task.
  */
-peer?: string | null, text: string, };
+peer?: string | null, 
+/**
+ * When it was written: a message's way is its `peer` (set: the chat wrote, none: the lead).
+ */
+unix_ms: number, text: string, };
 export type Saved = { name: string, action: AuditAction, };
 export type SayAnswer = { ok: boolean, id: number | null, message: string, };
 export type SecretChallenge = { challenge: string, credential_id: string, rp_id: string, };
@@ -853,6 +867,7 @@ export type Suggestions = { rows: Array<Suggestion>, more: number, scanning: boo
 export type Switch = "manager" | "agents";
 export type Talk = { from: string, text: string, unix_ms: number, };
 export type TaskChanged = { project: number, task: number, };
+export type TaskChip = { id: number, title: string, word: Word, };
 export type TaskDetail = { project: number, created_unix_ms: number, default_branch: string, result: WorkerResult | null, denials: Array<string>, waiting: Waiting | null, checks: Array<CheckResult>, report: string | null, talk: Array<Talk>, timeline: TaskTimeline, usage: Usage, overlaps: Array<Overlap>, progress: Progress | null, agent: Agent, stage: Word, 
 /**
  * Where the task's thread opens by the task's own state, for a thread whose root row is not

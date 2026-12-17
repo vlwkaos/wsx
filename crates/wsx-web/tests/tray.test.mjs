@@ -19,7 +19,7 @@ register(`data:text/javascript,${encodeURIComponent(`
   }`)}`);
 
 const { commit } = await import(HOOKS);
-const { trayCounts, useTray } = await import("../web/trays.js");
+const { present, threadCounts, TRAYS, trayCounts, useTray } = await import("../web/trays.js");
 
 test("a list a link asks for stays through the chat's first read, and closes once it holds nothing", () => {
   let counts = { ...trayCounts(), listed: 0 }, loaded = false;
@@ -32,4 +32,17 @@ test("a list a link asks for stays through the chat's first read, and closes onc
   render();
   counts = { ...counts, listed: 2 };
   assert.equal(render()[0], null);
+});
+
+test("inside a thread the Threads pill counts that thread's tasks and is toned by the most urgent", () => {
+  const threads = TRAYS.find((tray) => tray.key === "threads");
+  const task = (id, word) => ({ id, title: `Task ${id}`, word });
+  const calm = threadCounts([task(1, "in_progress"), task(2, "live")]);
+  assert.equal(threads.count(calm), 2);
+  assert.equal(threads.tone(calm), null);
+  assert.equal(threads.words(calm), "2 tasks");
+  const asking = threadCounts([task(1, "in_progress"), task(2, "your_turn")]);
+  assert.equal(threads.tone(asking), "attention");
+  assert.equal(threads.words(asking), "2 tasks, 1 for you");
+  assert.equal(present(threadCounts([]), threads), false, "no pill without a task");
 });

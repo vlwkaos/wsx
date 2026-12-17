@@ -28,6 +28,7 @@ function useAfter(flag, ms) {
 // and the tone that repeats it. Colour marks the owner's turn; working keeps its own.
 const STAGES = { your_turn: "attention", in_progress: "working", stopped: "attention", live: "muted", closed: "muted" };
 export const taskStage = (task) => [task?.word?.toLowerCase() ?? "", STAGES[task?.stage] ?? "muted"];
+export const wordTone = (word) => STAGES[word] ?? "muted";
 export const WORDS = { your_turn: "Your turn", in_progress: "In progress", stopped: "Stopped", live: "Live", closed: "Closed" };
 // ^ A task is one thread: every mark of it opens that.
 export const taskLink = (project, task) => sheetHash(project, "thread", `task-${task}`);
