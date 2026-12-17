@@ -36,7 +36,7 @@ pub struct Timeline {
 }
 
 /// The log without agent progress: each run of progress lines becomes one `Steps` row with its
-/// count and last line. At most the newest `cap` rows. ref: docs/web-client-tasks.md "Task thread"
+/// count and last line. At most the newest `cap` rows. ref: docs/web-client-tasks.md "Task in its topic"
 pub fn timeline(log: &[LogEntry], cap: usize) -> Timeline {
     let mut rows: Vec<Row> = Vec::new();
     for entry in log {

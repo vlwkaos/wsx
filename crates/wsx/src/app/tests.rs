@@ -6682,7 +6682,7 @@ fn marks_on_last_row(app: &mut App, symbol: &str) -> (Vec<u16>, u16) {
 }
 
 /// A deploy's end note is drawn with a link on each `#n` it put live and on its time, and a click or
-/// Enter on one opens that task's thread or the Deploy sheet; Esc goes back one layer at a time.
+/// Enter on one opens that task in its topic or the Deploy sheet; Esc goes back one layer at a time.
 #[test]
 fn a_deploy_note_opens_its_tasks_and_its_sheet_from_the_drawn_screen() {
     use crate::task_chat::Focus;

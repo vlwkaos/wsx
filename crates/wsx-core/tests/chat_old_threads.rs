@@ -7,7 +7,7 @@ use std::io::Write;
 use serde_json::{json, Value};
 use wsx_core::task::chat::{page, ChatRow, Names, Window};
 use wsx_core::task::chat_host::Thread;
-use wsx_core::task::needs::{TaskThread, Word};
+use wsx_core::task::needs::{TopicTask, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{arrange, listed, ThreadLife};
 
@@ -48,7 +48,7 @@ fn chat() -> (tempfile::TempDir, ChatDir) {
     (tmp, dir)
 }
 
-fn rows(dir: &ChatDir, window: &Window, tasks: &[TaskThread]) -> Vec<ChatRow> {
+fn rows(dir: &ChatDir, window: &Window, tasks: &[TopicTask]) -> Vec<ChatRow> {
     let mut rows = page(dir, window, &Names { own: "Atlas" }, &[], 10 * DAY, |_| {})
         .unwrap()
         .rows;
@@ -88,7 +88,7 @@ fn a_thread_older_than_the_newest_window_is_listed() {
 #[test]
 fn a_task_of_an_old_thread_is_its_chip() {
     let (_tmp, dir) = chat();
-    let task = TaskThread {
+    let task = TopicTask {
         id: 9,
         title: "Nine".into(),
         word: Word::InProgress,

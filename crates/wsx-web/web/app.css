@@ -986,7 +986,7 @@ a.bubble-author > span { text-decoration: underline; text-underline-offset: var(
 .bubble-box > .status-line { margin-top: var(--space-2); padding-inline: 0; }
 .status-line[data-tone="danger"] { color: var(--color-danger); }
 .asked-line { align-self: stretch; flex: 0 0 auto; }
-/* A task's thread starts with where the task stands (task.js `TaskState`), edge to edge in the thread's log. */
+/* A task's page starts with where the task stands (task.js `TaskState`), edge to edge in its topic's log. */
 .thread-state { flex: 0 0 auto; min-width: 0; margin-inline: calc(-1 * var(--space-4)); padding-bottom: var(--space-2); border-bottom: var(--border-width) solid var(--color-hairline); }
 .thread-state > .error { margin: 0; padding-inline: var(--space-4); }
 .reservoir-past { list-style: none; padding: var(--space-1) var(--space-2); }
@@ -1398,7 +1398,7 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .task-heading { padding: var(--space-4) var(--space-4) var(--space-1); font-size: var(--font-size-sm); font-weight: var(--font-weight-strong); }
 
 .visually-hidden { position: absolute; width: var(--border-width); height: var(--border-width); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* Hook: .story — where a task stands, in words (docs/web-client-tasks.md "Task thread"): one sentence
+/* Hook: .story — where a task stands, in words (docs/web-client-tasks.md "Task in its topic"): one sentence
    of what changed, and what the owner should know next. */
 .story { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--column-inset, var(--space-4)); border-bottom: var(--border-width) solid var(--color-hairline); overflow-wrap: anywhere; }
 .story .link-action { align-self: flex-start; }

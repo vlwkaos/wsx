@@ -1,6 +1,6 @@
 // Show-me context: what happens next to one task (from the record and the result), in plain
 // words written by wsx, never by a model
-// (docs/web-client-tasks.md "Task thread").
+// (docs/web-client-tasks.md "Task in its topic").
 import { ago, html, Icon, lastSentence, useEffect, useState } from "./lib.js";
 import { Markdown } from "./markdown.js";
 import { useStore } from "./store.js";
@@ -63,7 +63,7 @@ export function standing(detail) {
 
 // The state in one line: a dot, the word on where the task stands, an age and the model, muted,
 // with the workflow steps and what the worker does now while it works (docs/web-client-tasks.md
-// "Task thread").
+// "Task in its topic").
 function State({ detail, words }) {
   const [, setTick] = useState(0);
   const { stuck, last_unix_ms: last = 0, steps = [], step = 0 } = detail.progress ?? {};
@@ -168,7 +168,7 @@ function Running({ detail, words }) {
 // Where a task stands, atop its thread, under the title: the state in one line (with the model,
 // muted), `facts` (a landed task's commit), the question when the task asks the owner, the worker's
 // summary with its decisions, the actions (`children`), what a running task waits on, and where it
-// goes only when that says something (docs/web-client-tasks.md "Task thread"). A landed task's
+// goes only when that says something (docs/web-client-tasks.md "Task in its topic"). A landed task's
 // summary is its What changed, below.
 export function TaskStory({ project, detail, words, facts, children }) {
   const summary = summaryIsCurrent(detail) ? (detail.result?.summary ?? "").trim() : "";

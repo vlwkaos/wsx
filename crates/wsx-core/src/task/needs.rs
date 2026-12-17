@@ -244,12 +244,12 @@ impl serde::Serialize for Press {
 impl AskKind {
     /// The one table of what each kind offers where it is answered, read by the web and the TUI.
     /// No default arm: a new kind does not compile until it says. `closes`: the task changed
-    /// nothing; `in_task`: asked in a task's thread.
-    pub fn buttons(self, (closes, merges): (bool, bool), in_task: bool) -> &'static [Press] {
+    /// nothing; `of_task`: the question is a task's own.
+    pub fn buttons(self, (closes, merges): (bool, bool), of_task: bool) -> &'static [Press] {
         match self {
             Self::Approval => &[Press::Deny, Press::Approve],
             // ^ A task's question stands until its task goes on: only another one can be dropped.
-            Self::Question if !in_task => &[Press::Dismiss],
+            Self::Question if !of_task => &[Press::Dismiss],
             Self::Question => &[],
             Self::Land if closes => &[Press::Close],
             Self::Land if merges => &[Press::Merged],
@@ -501,7 +501,7 @@ fn title_of(project_id: &str, task: u32) -> String {
         .unwrap_or_default()
 }
 
-/// An approval's ask. One of a task is in the task's thread; any other in the thread of the
+/// An approval's ask. One of a task is in the task's topic thread; any other in the thread of the
 /// reply that asked it, else in one of its own.
 fn approval_ask(dir: &ChatDir, line: &ApprovalLine, log: &[ChatEntry]) -> Option<Ask> {
     let ApprovalLine::Request {
@@ -596,7 +596,7 @@ pub struct Attention {
     /// The word of every task of the project.
     pub words: HashMap<u32, Word>,
     /// Each open chat's tasks, by chat name.
-    pub tasks: HashMap<String, Vec<TaskThread>>,
+    pub tasks: HashMap<String, Vec<TopicTask>>,
 }
 
 /// What Home shows of one project: its `Attention` and one row per open chat (`chats::open_rows`)
@@ -618,7 +618,7 @@ impl Home {
 /// A task as data of its topic thread: what the Threads list needs of one with no row in the
 /// chat's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskThread {
+pub struct TopicTask {
     pub id: u32,
     pub title: String,
     pub word: Word,
@@ -630,8 +630,8 @@ pub struct TaskThread {
     pub topic: Thread,
 }
 
-impl TaskThread {
-    /// What its thread is called: `#<n> <title>`.
+impl TopicTask {
+    /// What it is called in its topic: `#<n> <title>`.
     pub(super) fn name(&self) -> String {
         let name = format!("#{} {}", self.id, self.title);
         name.trim_end().to_string()
@@ -671,7 +671,7 @@ impl Attention {
             tasks.push((record.clone(), own));
             // ^ The word is set once every ask is known.
             if let (Some(owner), Some(topic)) = (owner, record.topic) {
-                let thread = TaskThread {
+                let thread = TopicTask {
                     id: record.id,
                     title: view::readable_title(&dir, &record).unwrap_or_default(),
                     word: Word::default(),
@@ -799,8 +799,7 @@ impl Attention {
         attention.unowned.running += waiting;
         attention.unowned.open += waiting;
         for ask in &mut attention.asks {
-            let in_task = ask.task.is_some();
-            ask.buttons = ask.kind.buttons((ask.close, ask.merge), in_task);
+            ask.buttons = ask.kind.buttons((ask.close, ask.merge), ask.task.is_some());
         }
         let settings = tasks
             .first()

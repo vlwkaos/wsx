@@ -360,7 +360,7 @@ fn worker_instructions(
          summary names its source. Anything a test, an assert or a \
          capture can show is yours to prove, also a state you must stage in a fixture (a \
          dirty checkout, a failed deploy, an error). `look` is how something looks or feels, said \
-         to the owner as a plain message in the task's thread: `say` in free words that fit the \
+         to the owner as a plain message in the task's topic thread: `say` in free words that fit the \
          moment (\"it will change like this\", \"I'll change it like this\", or, once built, \"it's \
          changed; it should look like this now, check it\") and `pictures`, the path of each image \
          or short MP4 video of at most 25 MiB. Write them under `.work/look/` in this working copy, \

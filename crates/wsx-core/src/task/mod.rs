@@ -487,7 +487,7 @@ pub enum LogEvent {
     Agent {
         text: String,
         /// The worker's own words, not a tool call or a line of wsx.
-        /// ref: docs/web-client-tasks.md "Task thread"
+        /// ref: docs/web-client-tasks.md "Task in its topic"
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         said: bool,
     },
@@ -1400,7 +1400,7 @@ pub struct WorkerResult {
     pub changed: Vec<String>,
     /// What the worker proved, each with the command or capture that shows it.
     pub evidence: Vec<Evidence>,
-    /// How something looks, said to the owner as a plain message in the task's thread
+    /// How something looks, said to the owner as a plain message in the task's topic thread
     /// (`Look`); empty when there is nothing to show. ref: docs/tasks.md "Looks"
     pub look: Look,
     pub left_open: Vec<String>,
@@ -1479,7 +1479,7 @@ pub struct Evidence {
 
 /// What the worker shows the owner: free words that fit the moment ("it will change like
 /// this", "I'll change it like this", "it's changed, check it") and the pictures. wsx posts it as
-/// one message in the task's thread; the owner answers in words.
+/// one message in the task's topic thread; the owner answers in words.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(default)]

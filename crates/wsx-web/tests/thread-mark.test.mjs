@@ -3,31 +3,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { TASK_MARKS, THREAD_MARKS, threadMark } from "../web/thread-mark.js";
+import { THREAD_MARKS, threadMark } from "../web/thread-mark.js";
 
 const types = readFileSync(new URL("../web-types/replies.d.ts", import.meta.url), "utf8");
 const union = (name) => types.match(new RegExp(`export type ${name} = ([^;]*);`))[1].match(/"[a-z_]+"/g).map((word) => word.slice(1, -1));
 
-test("each thread state and each task word has a mark, and no two share icon and tone", () => {
+test("each thread state has a mark, and no two share icon and tone", () => {
   assert.deepEqual(Object.keys(THREAD_MARKS).sort(), union("ThreadState").sort());
-  assert.deepEqual(Object.keys(TASK_MARKS).sort(), union("Word").sort());
-  // ^ Only working and in progress share a mark; done (muted) and live (accent) differ.
-  const words = new Map();
-  for (const { icon, tone, word } of [...Object.values(THREAD_MARKS), ...Object.values(TASK_MARKS)]) {
+  const looks = Object.values(THREAD_MARKS).map(({ icon, tone, word }) => {
     assert.ok(icon && word);
-    words.set(`${icon}/${tone}`, new Set([...(words.get(`${icon}/${tone}`) ?? []), word]));
-  }
-  const shared = [...words.values()].filter((set) => set.size > 1).map((set) => [...set].sort().join("+")).sort();
-  assert.deepEqual(shared, ["In progress+Working"]);
+    return `${icon}/${tone}`;
+  });
+  assert.equal(new Set(looks).size, looks.length);
 });
 
-test("a task thread shows its task's word, a thread its state's, and a thread with none is done", () => {
-  assert.equal(threadMark({ word: "stopped", thread_state: "done" }).word, "Stopped");
+test("a thread shows its state's mark, and a thread with none is done", () => {
   assert.equal(threadMark({ thread_state: "lead_working" }).word, "Working");
   assert.equal(threadMark({ thread_state: "held" }).tone, null);
   assert.equal(threadMark({}).word, "Done");
-  // ^ The red mark is the stopped task's alone, the amber one the owner's turn's alone.
-  const tones = [...Object.values(THREAD_MARKS), ...Object.values(TASK_MARKS)];
-  assert.deepEqual([...new Set(tones.filter((mark) => mark.tone === "danger").map((mark) => mark.word))], ["Stopped"]);
-  assert.deepEqual([...new Set(tones.filter((mark) => mark.tone === "attention").map((mark) => mark.word))], ["Your turn"]);
+  assert.equal(threadMark({ thread_state: "your_turn" }).tone, "attention");
 });

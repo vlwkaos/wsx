@@ -1030,14 +1030,14 @@ fn ready(
 }
 
 /// What a ready task asks of the owner: the one place of these words. The chat's row, For you,
-/// Home, the task's thread and its status all read them. ref: docs/tasks.md "Ready"
+/// Home, the task's card and its status all read them. ref: docs/tasks.md "Ready"
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadyAsk {
     /// After the task's number in its row: "check <the first item> · +1 more".
     pub row: String,
     /// After "Ready: " where the task is already open.
     pub label: String,
-    /// The first line of the ask in the task's thread.
+    /// The first line of the ask on the task's card.
     pub head: String,
     /// "First: <item>", or what there is to know instead; empty for none.
     pub check: String,

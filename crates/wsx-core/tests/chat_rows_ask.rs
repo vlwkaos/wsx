@@ -6,7 +6,7 @@
 use serde_json::json;
 use wsx_core::task::chat::{chat_rows, open_asks, page, Names, RowKind, Window};
 use wsx_core::task::chat_host::{ApprovalLine, ChatEntry};
-use wsx_core::task::needs::{TaskThread, Word};
+use wsx_core::task::needs::{TopicTask, Word};
 use wsx_core::task::owner::asked;
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::arrange;
@@ -202,7 +202,7 @@ fn a_decided_approval_stays_where_it_was_asked() {
     let all: Vec<&ApprovalLine> = lines.iter().collect();
     let mut rows = chat_rows(&refs, &all, &[], &[], &Names { own: "manager" });
     assert_eq!(rows[1].approvals, ["a5", "a6"], "{rows:?}");
-    let tasks = [TaskThread {
+    let tasks = [TopicTask {
         id: 7,
         title: "install".into(),
         word: Word::InProgress,

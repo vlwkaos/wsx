@@ -585,7 +585,7 @@ pub struct TaskDetail {
     progress: Option<Progress>,
     agent: view::Agent,
     stage: Word,
-    /// Where the task's thread opens by the task's own state, for a thread whose root row is not
+    /// Where the task's card opens by the task's own state, for a card that is not
     /// among the rows read (`thread::Opens`).
     opens: wsx_core::task::thread::Opens,
     word: String,
@@ -789,7 +789,7 @@ fn approval_rows(lines: &[&ApprovalLine]) -> Vec<ApprovalRow> {
 /// last write, what the worker does now and the checks that run; `null` once it is finished.
 /// `now` is the log's newest entry when it is an agent line: a tool line (`said` false) or the
 /// worker's own words. The sheet words the tool.
-/// ref: docs/web-client-tasks.md "Task thread"
+/// ref: docs/web-client-tasks.md "Task in its topic"
 fn progress(
     dir: &TaskDir,
     record: &TaskRecord,

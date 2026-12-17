@@ -5,7 +5,7 @@
 use super::chat::{ChatRow, Last, RowKind, Speaker, TaskChip};
 use super::chat_host::{first_line, Author, ChatEntry, ChatEvent, Quote, Thread, STOPPED_BY_OWNER};
 use super::feed::{plain, title_of, LINE_CHARS};
-use super::needs::{self, Ask, Card, TaskThread, Word};
+use super::needs::{self, Ask, Card, TopicTask, Word};
 use super::owner::Asked;
 use super::view::clip;
 use serde::Serialize;
@@ -468,8 +468,8 @@ pub enum ThreadLife {
 }
 
 /// Where a thread opens, decided by what the owner reads next: the one rule both clients follow
-/// (docs/web-client-tasks.md "Task thread"). The web's `ThreadPage` reads it from the thread's
-/// root and does not decide it; the TUI's task thread has no head to open at yet, so it opens at
+/// (docs/web-client-tasks.md "Task in its topic"). The web's `ThreadPage` reads it from the thread's
+/// root and does not decide it; the TUI's thread has no head to open at yet, so it opens at
 /// its newest line whatever this says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -621,9 +621,7 @@ pub fn tasks_line(tasks: &[TaskChip]) -> String {
 /// then every other one by its newest message, so a reply in a thread brings it up; the past
 /// ones last. A reader leaves the past ones behind "Past threads".
 pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
-    let owners = |row: &ChatRow| {
-        row.word == Some(Word::Stopped) || row.thread_state == Some(ThreadState::YourTurn)
-    };
+    let owners = |row: &ChatRow| row.thread_state == Some(ThreadState::YourTurn);
     let newest = |row: &ChatRow| {
         row.last
             .as_ref()
@@ -843,7 +841,7 @@ pub(super) fn dismissed_rows(rows: &mut Vec<ChatRow>, log: &[ChatEntry]) {
 }
 
 /// A landed or closed task's card says so in its topic, where its button was.
-fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
+fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TopicTask]) {
     for task in tasks {
         let key = card_key(task.id);
         let Some(ended) = task.ended else { continue };
@@ -862,7 +860,7 @@ fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
 }
 
 /// A task's decided approval stays in its thread, where its ask was.
-fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked], tasks: &[TaskThread]) {
+fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked], tasks: &[TopicTask]) {
     for asked in approvals.iter().filter(|asked| asked.done.is_some()) {
         let Some(key) = asked
             .task
@@ -893,7 +891,7 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked], tasks: &[TaskThrea
 /// Give each of the chat's tasks its card: the task's newest line (or post) is the row that stands
 /// for it in its topic's thread, saying the task's word, and its looks are rows of that thread.
 /// A task with no line in the window has no card here: its topic's chip says it.
-fn task_cards(rows: &mut [ChatRow], tasks: &[TaskThread]) {
+fn task_cards(rows: &mut [ChatRow], tasks: &[TopicTask]) {
     for task in tasks {
         let topic = task.topic.to_string();
         for row in rows.iter_mut().filter(|row| {
@@ -924,7 +922,7 @@ pub fn arrange(
     rows: &mut Vec<ChatRow>,
     asks: &[Ask],
     approvals: &[Asked],
-    tasks: &[TaskThread],
+    tasks: &[TopicTask],
     now: u64,
     past_days: u32,
 ) {
@@ -946,7 +944,7 @@ pub fn arrange(
 /// A task's card says what it is about (`#<n> <title>`, as its `quote`, which the lists and the
 /// feed draw before its `text`); one that waits for the owner stands at its ask's words, without
 /// the `#<n>: ` the name line has (`last`).
-fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
+fn name_tasks(rows: &mut [ChatRow], tasks: &[TopicTask]) {
     for task in tasks {
         let key = card_key(task.id);
         let Some(card) = rows.iter_mut().find(|row| row.key == key) else {
@@ -971,8 +969,8 @@ fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
 /// owner's turn first (a task that asks or stopped), then working, then the rest newest first, and
 /// the thread stands at the most urgent one (`YourTurn`, active while any task is open). A topic
 /// that is not among the rows has no chips here (`chat::read_for` reads every topic's root).
-fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
-    let mut by_topic: HashMap<String, Vec<&TaskThread>> = HashMap::new();
+fn topics(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+    let mut by_topic: HashMap<String, Vec<&TopicTask>> = HashMap::new();
     for task in tasks.iter().filter(|task| task.word != Word::Closed) {
         by_topic
             .entry(task.topic.to_string())
@@ -983,7 +981,7 @@ fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
         let Some(root) = rows.iter().position(|row| row.key == topic) else {
             continue;
         };
-        let rank = |task: &TaskThread| match task.word {
+        let rank = |task: &TopicTask| match task.word {
             Word::YourTurn | Word::Stopped => 0,
             Word::InProgress => 1,
             _ => 2,
@@ -1019,7 +1017,7 @@ fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
 }
 
 /// What is open in a chat now, placed, for a view that holds the rows of earlier reads and
-/// replaces this with each read: the rows to lay over its own (a task's thread, an ask in its
+/// replaces this with each read: the rows to lay over its own (a task's card, an ask in its
 /// thread, a thread that asks) and the Threads list. `rows`: the chat's
 /// newest window, arranged (`arrange`). A mark has the
 /// `kind` it is drawn as (`Need`, `Ask`). A task's card carries its `task` and its topic as
@@ -1050,11 +1048,11 @@ pub fn open_now(rows: Vec<ChatRow>) -> (Vec<ChatRow>, Vec<ChatRow>) {
 }
 
 /// Rows follow their tasks, the one place a task's word reaches them (the read, `chat::read_for`,
-/// and the feed's, both before `arrange`): a task's thread is in progress while its task is, not
+/// and the feed's, both before `arrange`): a topic is in progress while one of its tasks is, not
 /// when the lead wrote last; a task's card and a root no log entry wrote say its `#<n> <title>`
-/// unless it asks (`mark_asks` words it); a card of its thread
+/// unless it asks (`mark_asks` words it); a card of its topic
 /// says its title.
-pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>, tasks: &[TaskThread]) {
+pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>, tasks: &[TopicTask]) {
     for row in rows.iter_mut() {
         let task = row.task.filter(|_| row.kind == RowKind::Line);
         if row.thread_state == Some(ThreadState::Done)

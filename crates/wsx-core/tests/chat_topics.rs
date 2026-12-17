@@ -7,7 +7,7 @@
 use serde_json::json;
 use wsx_core::task::chat::{announcing, chat_rows, ChatRow, Names};
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Thread};
-use wsx_core::task::needs::{TaskThread, Word};
+use wsx_core::task::needs::{TopicTask, Word};
 use wsx_core::task::thread::{arrange, listed, open_count, ThreadState};
 
 fn rows() -> Vec<ChatRow> {
@@ -23,8 +23,8 @@ fn rows() -> Vec<ChatRow> {
     chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" })
 }
 
-fn task(id: u32, word: Word, since: u64, topic: Thread) -> TaskThread {
-    TaskThread {
+fn task(id: u32, word: Word, since: u64, topic: Thread) -> TopicTask {
+    TopicTask {
         id,
         title: format!("Task {id}"),
         word,

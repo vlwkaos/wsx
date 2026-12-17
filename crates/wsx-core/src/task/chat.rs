@@ -304,7 +304,7 @@ pub struct OpenAsk {
 
 /// The replies that ask the owner (`asks`) and are not answered, oldest first. An owner
 /// message that quotes one answers it, as one that quotes a task's ask row answers the newest
-/// open one in that task's thread; one with no quote answers the newest open one in its own
+/// open one of that task, in its topic thread; one with no quote answers the newest open one in its own
 /// place; one that quotes anything else answers none. A dismiss (`Answered`) answers its reply.
 /// A question older than `ASKS_WITHIN_MS` before `now` asks no more (docs/tasks.md "Chat host").
 /// A reply whose turn made an approval request with a card (`asked_in_turn`) is no question: the
@@ -1029,7 +1029,7 @@ pub struct ChatRow {
     /// On a thread's root: where the thread opens (`thread::Opens`, set by `thread::set_life`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opens: Option<super::thread::Opens>,
-    /// On a task's thread: the task's word, shown as the thread's state.
+    /// On a task's card: the task's word, shown as the card's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<super::needs::Word>,
     /// On a task's root that no log entry wrote: the words that follow the task's number and
@@ -1133,7 +1133,7 @@ pub struct Reading {
     /// What this chat asks the owner (`needs::Attention::of`).
     pub asks: Vec<super::needs::Ask>,
     /// This chat's tasks (`needs::Attention`): each has a thread.
-    pub tasks: Vec<super::needs::TaskThread>,
+    pub tasks: Vec<super::needs::TopicTask>,
 }
 
 /// The one read of a chat for the web, the TUI and `wsx chat read`: the names the viewer sees
@@ -1464,7 +1464,7 @@ pub fn chat_rows(
             continue;
         };
         // ^ A worker's run (`wsx task run` in its copy) was asked by no turn of the lead: it is
-        // asked in its task's thread alone.
+        // asked in its task's topic alone.
         if *action == ApprovalAction::Run && task.is_some() {
             continue;
         }

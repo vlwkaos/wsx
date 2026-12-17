@@ -174,7 +174,7 @@ fn detail(task: &Value, rows: &[TaskRow]) -> Vec<Line<'static>> {
         ]),
     ];
     // ^ A landed task's report reads first, as the web's thread opens on it (docs/web-client-tasks.md
-    // "Task thread"): what changed, what proves it, what is left (`ledger::closed_row`).
+    // "Task in its topic"): what changed, what proves it, what is left (`ledger::closed_row`).
     for (name, key) in [
         ("Changed", "changed"),
         ("Proof", "evidence"),
@@ -365,7 +365,7 @@ mod tests {
 
     /// A landed task's detail reads what changed first: the state line (with the model), then
     /// Changed, Proof and Left open, before the checks; a task that lands on its own branch has no
-    /// Goes row and no Agent row. ref: docs/web-client-tasks.md "Task thread"
+    /// Goes row and no Agent row. ref: docs/web-client-tasks.md "Task in its topic"
     #[test]
     fn a_landed_tasks_detail_reads_what_changed_first() {
         let task = serde_json::json!({ "id": 640, "title": "Opens", "state": "landed",

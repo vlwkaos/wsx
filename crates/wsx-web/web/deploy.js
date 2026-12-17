@@ -11,7 +11,7 @@ import { sheetHash, useStore } from "./store.js";
 export const deployWords = ({ release, ok }) => (release ? (ok ? "Released" : "Release failed") : ok ? "Deployed" : "Deploy failed");
 
 // The note: one line as any note, its mark in the accent (done) or danger color. Each `#n` it put live opens that
-// task's thread; its time opens the Deploy sheet (the tasks, the commits, a failed run's output).
+// task in its topic; its time opens the Deploy sheet (the tasks, the commits, a failed run's output).
 export const DeployNote = ({ project, row }) => html`
   <p class="note"><span style=${`color: var(--color-${row.deploy.ok ? "accent" : "danger"})`}>${row.text.slice(0, 1)}</span>${withChips(project)(row.text.slice(1))} · <a class="note-time" href=${sheetHash(project, "deploy", row.key)}>${clock(row.at)} ›</a></p>`;
 

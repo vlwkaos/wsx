@@ -4799,7 +4799,7 @@ impl Host {
         }
     }
 
-    /// A result's look is one message in the task's thread: its pictures are kept with the task
+    /// A result's look is one message in the task's topic thread: its pictures are kept with the task
     /// and the words the worker chose go with them. A result that repeats the last look posts
     /// nothing. ref: docs/tasks.md "Looks"
     fn post_look(&mut self, result: &WorkerResult) {

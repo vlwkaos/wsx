@@ -1,6 +1,6 @@
 // One task, in its sheet over the project chat: what it is about, where it stands, what it does now
 // and the one action when it needs the owner, then three folds at one
-// level: the report, the messages to the worker and the history (docs/web-client-tasks.md "Task thread").
+// level: the report, the messages to the worker and the history (docs/web-client-tasks.md "Task in its topic").
 import { api, messageOf } from "./api.js";
 import { clock, html, Icon, Loading, plural, short, useCoalescedLoad, useEffect, useState } from "./lib.js";
 import { can, useEventLoad, useStore } from "./store.js";
@@ -137,7 +137,7 @@ function Talk({ project, talk, words }) {
 }
 
 // ^ The last read of each task this page made, so a sheet opens on its content at once and
-// reads again behind it (docs/web-client-tasks.md "Task thread"). Kept for the page's life, at most DETAILS_KEPT, oldest out first.
+// reads again behind it (docs/web-client-tasks.md "Task in its topic"). Kept for the page's life, at most DETAILS_KEPT, oldest out first.
 const details = new Map();
 const DETAILS_KEPT = 40;
 const STATUS_EVERY_MS = 60_000;
@@ -146,7 +146,7 @@ const keepDetail = (key, value) => {
   details.set(key, value);
   if (details.size > DETAILS_KEPT) details.delete(details.keys().next().value);
 };
-// A task's thread starts with where the task stands (docs/web-client-tasks.md "Task thread"):
+// A task's card starts with where the task stands (docs/web-client-tasks.md "Task in its topic"):
 // its state, what changed, the actions that are no ask's (Take over, Hand back) and
 // the rest folded. Land, Close, Approve and Deny sit on the bubble that asks.
 export function TaskState({ project, task, onOpens }) {

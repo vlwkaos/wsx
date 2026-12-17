@@ -400,7 +400,7 @@ sessions: boolean | null, names: Array<NameView>, };
 export type LogEntry = { unix_ms: number, } & ({ "kind": "created", base: string, branch: string, } | { "kind": "message", mode: MessageKind, text: string, } | { "kind": "agent", text: string, 
 /**
  * The worker's own words, not a tool call or a line of wsx.
- * ref: docs/web-client-tasks.md "Task thread"
+ * ref: docs/web-client-tasks.md "Task in its topic"
  */
 said?: boolean, } | { "kind": "blocked", denials: Array<string>, } | { "kind": "orphan", reason: string, } | { "kind": "result", status: string, summary: string, usage?: TurnUsage | null, 
 /**
@@ -739,7 +739,7 @@ life?: ThreadLife | null,
  */
 opens?: Opens | null, 
 /**
- * On a task's thread: the task's word, shown as the thread's state.
+ * On a task's card: the task's word, shown as the card's state.
  */
 word?: Word | null, 
 /**
@@ -875,7 +875,7 @@ export type TaskChanged = { project: number, task: number, };
 export type TaskChip = { id: number, title: string, word: Word, };
 export type TaskDetail = { project: number, created_unix_ms: number, default_branch: string, result: WorkerResult | null, denials: Array<string>, waiting: Waiting | null, checks: Array<CheckResult>, report: string | null, talk: Array<Talk>, timeline: TaskTimeline, usage: Usage, overlaps: Array<Overlap>, progress: Progress | null, agent: Agent, stage: Word, 
 /**
- * Where the task's thread opens by the task's own state, for a thread whose root row is not
+ * Where the task's card opens by the task's own state, for a card that is not
  * among the rows read (`thread::Opens`).
  */
 opens: Opens, word: string, conflict: boolean, land_blocked_by?: Array<string> | null, deploy: Deploy | null, flow: Flow, status: StatusView, hold: string | null, landed_commit: string | null, approvals: Array<ApprovalRow>, actions: Array<string>, id: number, state: TaskState, title: string | null, branch: string, revision: number, parent: number | null, updated_unix_ms: number, };
@@ -959,7 +959,7 @@ changed: Array<string>,
  */
 evidence: Array<Evidence>, 
 /**
- * How something looks, said to the owner as a plain message in the task's thread
+ * How something looks, said to the owner as a plain message in the task's topic thread
  * (`Look`); empty when there is nothing to show. ref: docs/tasks.md "Looks"
  */
 look: Look, left_open: Array<string>, 

@@ -785,7 +785,7 @@ pub fn row_lines(
             break 'row;
         }
         if row.kind != RowKind::Message && !row.asked.is_empty() {
-            // ^ A decided approval's line in its task's thread.
+            // ^ A decided approval's line in its topic thread.
             approval_lines(&mut lines, row, width);
             break 'row;
         }
@@ -1102,8 +1102,7 @@ fn push_shown(
 }
 
 /// A thread's mark in the Threads list, as the web's (`thread-mark.js`): the glyph and colour
-/// the sessions' rows use for the same meaning, and a short word. A thread says its state, a
-/// task's thread the task's word.
+/// the sessions' rows use for the same meaning, and a short word, from the thread's state.
 struct Mark {
     glyph: &'static str,
     color: Color,
@@ -1111,19 +1110,12 @@ struct Mark {
 }
 
 fn thread_mark(row: &ChatRow) -> Mark {
-    use wsx_core::task::needs::Word;
     use wsx_core::task::thread::ThreadState;
-    let (glyph, color, word) = match (row.word, row.thread_state) {
-        (Some(Word::YourTurn), _) | (None, Some(ThreadState::YourTurn)) => {
-            ("●", theme::IDLE, "your turn")
-        }
-        (Some(Word::InProgress), _) => ("◉", theme::WORKING, "in progress"),
-        (Some(Word::Stopped), _) => ("◐", theme::BLOCKED, "stopped"),
-        (Some(Word::Live), _) => ("✓", theme::SUCCESS, "live"),
-        (Some(Word::Closed), _) => ("✕", theme::UNKNOWN, "closed"),
-        (None, Some(ThreadState::LeadWorking)) => ("◉", theme::WORKING, "working"),
-        (None, Some(ThreadState::Held)) => ("◔", theme::TEXT_SUBTLE, "waiting"),
-        (None, Some(ThreadState::Done) | None) => ("✓", theme::TEXT_SUBTLE, "done"),
+    let (glyph, color, word) = match row.thread_state {
+        Some(ThreadState::YourTurn) => ("●", theme::IDLE, "your turn"),
+        Some(ThreadState::LeadWorking) => ("◉", theme::WORKING, "working"),
+        Some(ThreadState::Held) => ("◔", theme::TEXT_SUBTLE, "waiting"),
+        Some(ThreadState::Done) | None => ("✓", theme::TEXT_SUBTLE, "done"),
     };
     Mark {
         glyph,
@@ -1656,46 +1648,26 @@ mod tests {
     use std::path::PathBuf;
     use wsx_core::task::thread::ThreadState;
 
-    /// Each state of the Threads list has its own mark: a thread's four states and a task's five
-    /// words give seven different glyph and colour pairs (only working and in progress share one:
-    /// done is muted, live green), and the red one is the stopped task's alone.
+    /// Each state of the Threads list has its own mark: a thread's four states give four
+    /// different glyph and colour pairs.
     #[test]
-    fn each_thread_state_and_task_word_has_its_own_mark() {
-        use wsx_core::task::needs::Word;
-        let row = |word: Option<Word>, state: Option<ThreadState>| {
+    fn each_thread_state_has_its_own_mark() {
+        let row = |state: Option<ThreadState>| {
             let mut row = ChatRow::line("t".into(), 1, String::new());
-            row.word = word;
             row.thread_state = state;
-            thread_mark(&row)
+            let mark = thread_mark(&row);
+            (mark.glyph, mark.color)
         };
-        let marks: Vec<_> = [
-            row(None, Some(ThreadState::YourTurn)),
-            row(None, Some(ThreadState::LeadWorking)),
-            row(None, Some(ThreadState::Held)),
-            row(None, Some(ThreadState::Done)),
-            row(Some(Word::YourTurn), Some(ThreadState::Done)),
-            row(Some(Word::InProgress), Some(ThreadState::Done)),
-            row(Some(Word::Stopped), Some(ThreadState::Done)),
-            row(Some(Word::Live), Some(ThreadState::Done)),
-            row(Some(Word::Closed), Some(ThreadState::Done)),
-        ]
-        .into_iter()
-        .map(|mark| (mark.glyph, mark.color, mark.word))
-        .collect();
-        let mut looks: Vec<_> = marks
-            .iter()
-            .map(|(glyph, color, _)| (*glyph, *color))
-            .collect();
+        let mut looks = vec![
+            row(Some(ThreadState::YourTurn)),
+            row(Some(ThreadState::LeadWorking)),
+            row(Some(ThreadState::Held)),
+            row(Some(ThreadState::Done)),
+        ];
         looks.sort_by_key(|(glyph, color)| format!("{glyph}{color:?}"));
         looks.dedup();
-        assert_eq!(looks.len(), 7, "{marks:?}");
-        let red: Vec<_> = marks
-            .iter()
-            .filter(|mark| mark.1 == theme::BLOCKED)
-            .collect();
-        assert_eq!(red.len(), 1);
-        assert_eq!(red[0].2, "stopped");
-        assert_eq!(marks[0], marks[4]);
+        assert_eq!(looks.len(), 4, "{looks:?}");
+        assert_eq!(row(None), row(Some(ThreadState::Done)));
     }
 
     /// The name's colour starts after "with ", also for a name that is a part of that word.

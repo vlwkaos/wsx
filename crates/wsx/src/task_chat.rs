@@ -1070,7 +1070,7 @@ impl ChatScreen {
         })
     }
 
-    /// The items under the chat: in a task's thread none, else one for each task that waits, the
+    /// The items under the chat: none while a task's card is open, else one for each task that waits, the
     /// approvals and the questions. The selection follows its item.
     fn show_items(&mut self) {
         let selected = self
@@ -1531,12 +1531,12 @@ fn read(
     let asked = owner::asked(&approvals);
     let past_days = settings.chats_thread_past_days;
     thread::arrange(&mut rows, &owed, &asked, &tasks, now, past_days);
-    // ^ A task's thread is one item; its approval has its own key.
+    // ^ A task is one item; its approval has its own key.
     let turns = needs::rows(&owed);
-    let in_task = |turn: &Ask| turn.task.is_some();
+    let of_task = |turn: &Ask| turn.task.is_some();
     let mut items: Vec<Item> = turns
         .iter()
-        .filter(|turn| in_task(turn) && turn.kind != AskKind::Approval)
+        .filter(|turn| of_task(turn) && turn.kind != AskKind::Approval)
         .map(|turn| Item::Task {
             key: turn.thread.clone(),
             need: Box::new(turn.clone()),
@@ -1561,7 +1561,7 @@ fn read(
     // ^ A question a task's row asks is that row, never a second item.
     let questions = turns
         .iter()
-        .filter(|turn| !in_task(turn) && turn.kind == AskKind::Question);
+        .filter(|turn| !of_task(turn) && turn.kind == AskKind::Question);
     items.extend(questions.filter_map(|turn| {
         let id = turn.ask?;
         Some(Item::Ask {
@@ -2682,7 +2682,7 @@ mod tests {
     /// the task's page; in the chat it is the Threads list, where such a task is no row of its own but a chip.
     #[test]
     fn threads_inside_a_thread_lists_its_tasks() {
-        use wsx_core::task::needs::{TaskThread, Word};
+        use wsx_core::task::needs::{TopicTask, Word};
         let log: Vec<ChatEntry> = [
             serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
             serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
@@ -2693,7 +2693,7 @@ mod tests {
         .collect();
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-        let task = |id, word| TaskThread {
+        let task = |id, word| TopicTask {
             id,
             title: format!("Task {id}"),
             word,

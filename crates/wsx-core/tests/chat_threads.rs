@@ -10,7 +10,7 @@ use wsx_core::task::chat::{
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::compose::{compose_reply, named};
 use wsx_core::task::feed;
-use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
+use wsx_core::task::needs::{Ask, AskKind, TopicTask, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{
     arrange, bars, in_main, listed, mark_unread, open_count, preview, read_since, reading, rows_of,
@@ -768,7 +768,7 @@ fn line_two_of_a_topic_says_what_waits_on_the_owner_not_its_done_tasks() {
         json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "asks": true, "text": "Dark or light?", "thread": "reply-2" }),
     ]);
     let refs: Vec<&ChatEntry> = log.iter().collect();
-    let task = |id, word| TaskThread {
+    let task = |id, word| TopicTask {
         id,
         title: format!("Task {id}"),
         word,
@@ -786,7 +786,7 @@ fn line_two_of_a_topic_says_what_waits_on_the_owner_not_its_done_tasks() {
         ask: Some(4),
         ..Ask::default()
     };
-    let line_of = |tasks: &[TaskThread], asks: &[Ask]| {
+    let line_of = |tasks: &[TopicTask], asks: &[Ask]| {
         let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
         arrange(&mut rows, asks, &[], tasks, 200, 3);
         let root = rows.iter().find(|row| row.key == "reply-2").unwrap();
@@ -820,7 +820,7 @@ fn a_task_is_a_card_in_its_topic_and_no_row_of_the_threads_list() {
     .map(|line| serde_json::from_value(line.clone()).unwrap())
     .collect();
     let refs: Vec<&ChatEntry> = log.iter().collect();
-    let task = |id, word, topic| TaskThread {
+    let task = |id, word, topic| TopicTask {
         id,
         title: format!("Task {id}"),
         word,
@@ -901,7 +901,7 @@ fn a_task_is_a_card_in_its_topic_and_no_row_of_the_threads_list() {
 #[test]
 fn a_thread_opens_at_its_ask_or_its_end() {
     use wsx_core::task::thread::{arrange, Opens};
-    let task = |id, word, topic| TaskThread {
+    let task = |id, word, topic| TopicTask {
         id,
         title: format!("Task {id}"),
         word,

@@ -490,7 +490,7 @@ pub fn agent_label(agent: &Value) -> Option<String> {
 /// - `answer`: the owner talks to the lead: a wait for the owner or a failure.
 ///
 /// Hold stays a command for the lead: the owner's message to the worker goes
-/// through the lead (docs/web-client-tasks.md "Task thread").
+/// through the lead (docs/web-client-tasks.md "Task in its topic").
 pub fn owner_actions(
     state: TaskState,
     waiting: Option<WaitOn>,
