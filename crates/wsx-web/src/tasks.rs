@@ -2968,6 +2968,7 @@ mod tests {
                     kind,
                     task: Some(task),
                     chat: "demo".into(),
+                    thread: format!("message-{task}"),
                     line: line.into(),
                     ..Ask::default()
                 },
@@ -3008,11 +3009,15 @@ mod tests {
         assert_eq!(
             lines,
             [
-                ("Lead · #4", "#4: pick a layout", "#/c/demo/thread/task-4"),
+                (
+                    "Lead · #4",
+                    "#4: pick a layout",
+                    "#/c/demo/thread/message-4"
+                ),
                 (
                     "Lead · #6",
                     "#6: the header at 390 px",
-                    "#/c/demo/thread/task-6"
+                    "#/c/demo/thread/message-6"
                 ),
                 ("Lead · #5", "Approve land #5", "#/c/demo/thread/task-5"),
                 ("Lead", "Allow curl", "#/c/demo"),
