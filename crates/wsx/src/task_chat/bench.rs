@@ -2,6 +2,17 @@
 //! slowest tenth of each case:
 //! `cargo nextest run -p wsx --run-ignored only chat_frame_times --no-capture`
 //! `WSX_BENCH_LOG=<a chat's log.jsonl>` times a real chat in place of the made-up one.
+//!
+//! Medians in us (dev build, 40 rounds), before the retained transcript (452913c9) and after it:
+//!
+//! | frame | made up, 3000 entries | wsx chat, 3064 entries |
+//! |---|---|---|
+//! | nothing changed | 1120 / 1077 | 1544 / 1501 |
+//! | a link moved | 2157 / 1233 | 2573 / 1580 |
+//! | the wheel, 3 lines | 1930 / 1253 | 1825 / 1570 |
+//! | deep: a link moved | 2176 / 1233 | 2840 / 1546 |
+//! | a width change | 2011 / 1261 | 2688 / 1743 |
+//! | append: the frame alone | 1615 / 1060 | 1953 / 1185 |
 use super::*;
 use std::time::Instant;
 
