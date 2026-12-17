@@ -4,7 +4,7 @@
     python3 -B docs/design/loc-cut/clones.py [--fold] [--window N] [--top N] [--product]
 
 Every run of `--window` tokens (default 60; comments dropped) is hashed; a hash seen at two places
-is a copy. `--fold` first turns every name, string and number into one mark, so copies with other
+is a copy; a place that overlaps the same hash's earlier place in its file is not. `--fold` first turns every name, string and number into one mark, so copies with other
 names are found too (default window then 100, since short folded runs are noise).
 `--product` leaves test code out.
 
@@ -36,13 +36,13 @@ WINDOW = arg("--window", 100 if FOLD else 60)
 TOP = arg("--top", 40)
 PRODUCT = "--product" in sys.argv
 
-ids, per, test_line = {}, {}, {}
+ids, per, test_lines = {}, {}, {}
 for path in common.files():
     text = common.read(path)
-    test_line[path] = common.test_from(path, text)
     toks = common.tokens(text, FOLD)
+    test_lines[path] = common.test_ranges(path, text, toks)
     if PRODUCT:
-        toks = [t for t in toks if t[1] < test_line[path]]
+        toks = [t for t in toks if not common.in_test(test_lines[path], t[1])]
     per[path] = ([ids.setdefault(word, len(ids) + 1) for word, _ in toks], [line for _, line in toks])
 
 seen = collections.defaultdict(list)
@@ -58,7 +58,13 @@ for path, (words, _) in per.items():
 
 dup, extra = collections.defaultdict(set), collections.defaultdict(set)
 diagonals = collections.defaultdict(list)
-for places in seen.values():
+for found in seen.values():
+    places, last = [], {}
+    for path, at in found:
+        # A list of rows of one shape equals itself one row on: that overlap is not a copy.
+        if at - last.get(path, -WINDOW) >= WINDOW:
+            last[path] = at
+            places.append((path, at))
     if len(places) < 2:
         continue
     for nth, (path, at) in enumerate(places):
@@ -70,8 +76,7 @@ for places in seen.values():
     if len(places) <= MANY:
         for i, (a, at_a) in enumerate(places):
             for b, at_b in places[i + 1:]:
-                if a != b or at_b - at_a >= WINDOW:
-                    diagonals[(a, b, at_b - at_a)].append(at_a)
+                diagonals[(a, b, at_b - at_a)].append(at_a)
 
 pairs = []
 for (a, b, shift), starts in diagonals.items():
@@ -89,14 +94,10 @@ for (a, b, shift), starts in diagonals.items():
 pairs.sort(reverse=True)
 
 
-def is_test(path, line):
-    return line >= test_line[path]
-
-
 table = collections.defaultdict(lambda: [0, 0, 0, 0])
 for kind, found in ((0, dup), (1, extra)):
     for path, lines in found.items():
-        tests = sum(1 for line in lines if is_test(path, line))
+        tests = sum(1 for line in lines if common.in_test(test_lines[path], line))
         row = table[common.area(path)]
         row[kind] += len(lines) - tests
         row[kind + 2] += tests

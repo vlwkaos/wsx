@@ -4,8 +4,8 @@
     python3 -B docs/design/loc-cut/lines.py [--json]
 
 Counts `wc -l` lines of the tracked Rust and JS under crates/ and tools/, without vendored and
-generated files (common.SKIP). Test lines are a test file, or a file's lines from its
-`#[cfg(test)] mod` on. Run it before and after a cut: the difference is the cut.
+generated files (common.SKIP), and of the web client's CSS and HTML, which the other scripts do not
+read. Test lines are a test file, or a file's `#[cfg(test)] mod` blocks. Run it before and after a cut: the difference is the cut.
 """
 import collections
 import json
@@ -17,7 +17,8 @@ rows = collections.defaultdict(lambda: [0, 0])
 for path in common.files((".rs", ".js", ".mjs", ".css", ".html")):
     text = common.read(path)
     total = text.count("\n")
-    test = max(0, total - common.test_from(path, text) + 1)
+    ranges = common.test_ranges(path, text, common.tokens(text) if path.endswith(".rs") else ())
+    test = sum(min(last, total) - first + 1 for first, last in ranges)
     row = rows[common.area(path)]
     row[0] += total - test
     row[1] += test

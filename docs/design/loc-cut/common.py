@@ -22,10 +22,10 @@ AREAS = (
 )
 TEST_FILE = re.compile(r"(^crates/[^/]+/tests/|(^|/|_)tests?\.rs$|\.test\.mjs$)")
 TEST_MOD = re.compile(r"^#\[cfg\(test\)\]\s*\n\s*(pub(\(crate\))? )?mod \w+ \{", re.M)
-# ^ An inline test module runs to the end of its file in this code base.
 TOKEN = re.compile(
     r"(?P<c>//[^\n]*|/\*[\s\S]*?\*/)"
-    r"|(?P<s>r(#*)\"[\s\S]*?\"\3|b?\"(?:\\[\s\S]|[^\"\\])*\"|b?'(?:\\.[^']*|[^'\\])'|'(?:\\.|[^'\\\n])*'(?=[\s,;)\]}]))"
+    r"|(?P<s>r(#*)\"[\s\S]*?\"\3|b?\"(?:\\[\s\S]|[^\"\\])*\"|b?'(?:\\.[^']*|[^'\\])'|'(?:\\.|[^'\\\n])*'(?=[\s,;)\]}])"
+    r"|`(?:\\[\s\S]|[^`\\])*`)"
     r"|(?P<i>[A-Za-z_$][A-Za-z0-9_$]*)"
     r"|(?P<n>\d[\w.]*)"
     r"|(?P<p>\S)"
@@ -52,12 +52,26 @@ def read(path):
         return handle.read()
 
 
-def test_from(path, text):
-    """The first line that is test code: 1 for a test file, past the end for none."""
+def test_ranges(path, text, toks):
+    """The (first, last) lines that are test code: all of a test file, else each top-level
+    `#[cfg(test)] mod` to its closing brace. `toks` is `tokens(text)`."""
     if TEST_FILE.search(path):
-        return 1
-    found = TEST_MOD.search(text)
-    return text.count("\n", 0, found.start()) + 1 if found else 1 << 30
+        return [(1, 1 << 30)]
+    out = []
+    for found in TEST_MOD.finditer(text):
+        opened, depth, last = text.count("\n", 0, found.end()) + 1, 0, 1 << 30
+        for word, line in toks:
+            if line >= opened and word in "{}":
+                depth += 1 if word == "{" else -1
+                if depth == 0:
+                    last = line
+                    break
+        out.append((text.count("\n", 0, found.start()) + 1, last))
+    return out
+
+
+def in_test(ranges, line):
+    return any(first <= line <= last for first, last in ranges)
 
 
 def tokens(text, fold=False):

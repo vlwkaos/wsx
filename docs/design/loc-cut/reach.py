@@ -42,11 +42,14 @@ OPEN, CLOSE = "([{", ")]}"
 class File:
     def __init__(self, path):
         self.path, self.text = path, common.read(path)
-        self.test_from = common.test_from(path, self.text)
         self.toks = common.tokens(self.text)
+        self.tests = common.test_ranges(path, self.text, self.toks)
         self.at_line = {}
         for at, (_, line) in enumerate(self.toks):
             self.at_line.setdefault(line, at)
+
+    def is_test(self, line):
+        return common.in_test(self.tests, line)
 
     def line_of(self, offset):
         return self.text.count("\n", 0, offset) + 1
@@ -80,7 +83,7 @@ def counts(files):
     product, test = collections.Counter(), collections.Counter()
     for f in files:
         for word, line in f.toks:
-            into = test if line >= f.test_from else product
+            into = test if f.is_test(line) else product
             if word[0] in "\"'br`" and len(word) > 2 and not word.isidentifier():
                 into.update(WORD.findall(word))
             else:
@@ -108,12 +111,12 @@ def items():
         named = collections.Counter()
         found = list(defs(files, pattern))
         for f, line, d in found:
-            if line < f.test_from:
+            if not f.is_test(line):
                 named[d.groupdict().get("name") or d.group("a") or d.group("b")] += 1
         for f, line, d in found:
             groups = d.groupdict()
             name = groups.get("name") or groups.get("a") or groups.get("b")
-            if line >= f.test_from or (pattern is DEF and groups["pub"] != "pub "):
+            if f.is_test(line) or (pattern is DEF and groups["pub"] != "pub "):
                 continue
             if product[name] - named[name] <= 0:
                 size = f.extent(line) - line + 1
@@ -127,7 +130,7 @@ def variants():
     product, test = counts(RUST)
     rows = []
     for f, line, d in defs(RUST, DEF):
-        if d.group("kind") != "enum" or d.group("pub") != "pub " or line >= f.test_from:
+        if d.group("kind") != "enum" or d.group("pub") != "pub " or f.is_test(line):
             continue
         end = f.extent(line)
         body = f.text.split("\n")[line:end - 1]
@@ -151,12 +154,12 @@ def fields():
     dots = collections.Counter()
     for f in RUST:
         for at, (word, line) in enumerate(f.toks[:-1]):
-            if word == "." and line < f.test_from:
+            if word == "." and not f.is_test(line):
                 dots[f.toks[at + 1][0]] += 1
     named = collections.Counter()
     found = []
     for f, line, d in defs(RUST, DEF):
-        if d.group("kind") != "struct" or line >= f.test_from:
+        if d.group("kind") != "struct" or f.is_test(line):
             continue
         lines = f.text.split("\n")
         for offset, text in enumerate(lines[line:f.extent(line) - 1]):
@@ -180,7 +183,7 @@ def routes():
                 served.append((found.group(2), found.group(1), f"{f.path}:{f.line_of(found.start())}"))
     listed = subprocess.check_output(["git", "ls-files", "crates/wsx/src", "scripts", "docs", "README.md"], text=True).split()
     readers = {"browser": "".join(f.text for f in WEB),
-               "tests": "".join(f.text for f in FILES if f.test_from == 1),
+               "tests": "".join(f.text for f in FILES if common.TEST_FILE.search(f.path)),
                "wsx, scripts, docs": "".join(common.read(p) for p in listed if p.endswith((".rs", ".md", ".py", ".sh", ".js", ".mjs")))}
     rows = []
     for path, method, where in served:
@@ -204,7 +207,7 @@ def twins():
         for f, line, d in defs(files, pattern):
             groups = d.groupdict()
             name = groups.get("name") or groups.get("a") or groups.get("b")
-            if line >= f.test_from or groups.get("kind", "fn") not in ("fn", None) or name in SKIP_TWINS:
+            if f.is_test(line) or groups.get("kind", "fn") not in ("fn", None) or name in SKIP_TWINS:
                 continue
             end = f.extent(line)
             if end - line + 1 >= 6:
@@ -254,7 +257,7 @@ def fns():
     body = re.compile(sys.argv[3]) if len(sys.argv) > 3 and not sys.argv[3].startswith("--") else None
     rows, names = [], []
     for f, line, d in defs(RUST, DEF):
-        if d.group("kind") != "fn" or line >= f.test_from or not name.search(d.group("name")):
+        if d.group("kind") != "fn" or f.is_test(line) or not name.search(d.group("name")):
             continue
         end = f.extent(line)
         if body and not body.search("\n".join(f.text.split("\n")[line - 1:end])):
