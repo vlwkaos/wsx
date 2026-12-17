@@ -1245,7 +1245,6 @@ impl ChatScreen {
         out
     }
 
-    /// A click on the chat's messages: the keys go to them, and on a link it opens as Enter does.
     /// The pointer went down on the messages at `line`, `col`, of the `rows` lines in view from
     /// line `first`: a selection begins on that frame, and a click is told on release (`release`).
     pub fn press(&mut self, first: usize, rows: usize, line: usize, col: usize) {
@@ -1306,6 +1305,7 @@ impl ChatScreen {
         }
     }
 
+    /// A click on the chat's messages: the keys go to them, and on a link it opens as Enter does.
     pub fn click_message(&mut self, line: usize, col: usize) {
         self.give_keys();
         if let Some(link) = self.link_at(line, col) {

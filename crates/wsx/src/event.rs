@@ -401,7 +401,11 @@ pub fn poll_event(
                 }),
             Event::Mouse(mouse) if mode == EventMode::Workspace => {
                 escape.reset();
-                translate_mouse(mouse)
+                // ^ A drag and a release are for the chat's selection only.
+                match translate_mouse(mouse) {
+                    Action::MouseDrag { .. } | Action::MouseUp { .. } => Action::None,
+                    action => action,
+                }
             }
             Event::Mouse(mouse) => translate_mouse(mouse),
             Event::Paste(text) if mode == EventMode::Terminal => match escape.take_pending_prefix()
