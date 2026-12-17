@@ -405,7 +405,7 @@ Showing the owner how something looks is a plain message of the task in its thre
 
 ## Media
 
-The media archive (`wsx_core::task::media`) lists what was captured or posted, newest first, 24 per page (`before`, `<unix_ms>:<id>`), filtered by `kind` (`image`, `video`) and `task` (captures only). A gone item stays marked "Removed" or "Expired".
+The media archive (`wsx_core::task::media`) lists what was captured or posted, newest first, 24 per page (`before`, `<unix_ms>:<id>`), filtered by `kind` (`image`, `video`, `audio`: mp3, wav, m4a) and `task` (captures only). A gone item stays marked "Removed" or "Expired".
 
 | Source | What | Date | Gone when |
 |---|---|---|---|
@@ -547,7 +547,7 @@ Each project's ledger is read again when a store file changed (`store::watched_f
 
 **Chat.** The rows are `wsx_core::task::chat::chat_rows`, the web's ("Chat host", the row rule), over `chat_window` ("Log window"). The items that wait are cards in the chat, as on the web, with no strip under it and no fold: a task that asks is its own row, the lead's reply that asks is its row, an approval is the reply it was asked under (the selected card's rows are lit across the width); an item with no row in the chat (an approval or a question whose reply is not in the rows) is a line or three after the last row (`ui::task_chat::card_lines`). `j`/`k` move the cursor to the next card or link and show it; the keys below act on the lit card. A reply that asks has an accent bar until answered; a post of wsx (a reply marked `post`) a secondary bar. Markdown tables draw as aligned columns, narrowing to one record per row (`ui/chat_table.rs`); a `mermaid` block that fits draws as a Unicode diagram with its source behind a link, else only the link (`ui/diagram.rs`, on a worker thread). The status line asks the chat host every second.
 
-**Links.** `[text](session/<id>)` enters the session; `[text](files/<path>)` (an image too) shows the file of the main checkout (at most 256 KiB, no binary, nothing under `.git` or outside the project); `#N` shows the task beside the chat (from 120 columns of the pane; narrower it fills the pane), with the detail's actions; `[text](https://…)` shows its address on the status line; `[text](task/<n>/<path>)` shows its words, then the address. A quote line (`> <line>`) is link 0 of its message: with an id ("A quote" under "Chat host") it jumps to that message, reading the log around it (`Window::Around`) when needed, `Esc` back to the newest; without one it jumps to the newest message above with that first line.
+**Links.** `[text](session/<id>)` enters the session; `[text](files/<path>)` (an image too) shows the file of the main checkout (at most 256 KiB, nothing under `.git` or outside the project; a sound opens in the system's player, a binary file's notice gives its size and place); `#N` shows the task beside the chat (from 120 columns of the pane; narrower it fills the pane), with the detail's actions; `[text](https://…)` shows its address on the status line; `[text](task/<n>/<path>)` shows its words, then the address. A quote line (`> <line>`) is link 0 of its message: with an id ("A quote" under "Chat host") it jumps to that message, reading the log around it (`Window::Around`) when needed, `Esc` back to the newest; without one it jumps to the newest message above with that first line.
 
 **Routines** are in the Workspace tree: the preview and detail show `Last:` and the run's stdout and stderr paths.
 

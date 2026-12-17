@@ -7,7 +7,7 @@ import { useSheetRead, SheetPage } from "./ui.js";
 import { TaskChip } from "./task-words.js";
 import { Capture } from "./viewer.js";
 
-const KINDS = [["", "All"], ["image", "Images"], ["video", "Videos"]];
+const KINDS = [["", "All"], ["image", "Images"], ["video", "Videos"], ["audio", "Audio"]];
 
 // What a tile says about its file: where it came from, and why it is not shown (a picture the
 // budget removed, a file off the checkout or an upload past its TTL).
@@ -22,7 +22,8 @@ function Tile({ project, item }) {
   const name = item.text.split("/").pop();
   return html`
     <li class="media-tile" data-gone=${item.url ? null : ""}>
-      ${item.url
+      ${item.url && item.kind === "audio" ? html`<audio controls preload="metadata" src=${resolve(item.url)} aria-label=${name}></audio>`
+        : item.url
         ? html`<${Capture} href=${resolve(item.url)} download=${item.source === "capture" ? `${resolve(item.url)}?download=1` : undefined}
             video=${video} poster=${item.poster_url && resolve(item.poster_url)} label=${`${video ? "Video" : "Image"}: ${name}`} />`
         : html`<span class="media-gap" aria-hidden="true"></span>`}

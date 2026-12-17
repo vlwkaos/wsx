@@ -1,9 +1,10 @@
 // Files: browse one granted project; edit text when the site allows it.
-import { api, messageOf } from "./api.js";
-import { html, Loading, useEffect, useState } from "./lib.js";
+import { api, messageOf, resolve } from "./api.js";
+import { bytes, html, Loading, useEffect, useState } from "./lib.js";
 import { FileText, isMarkdown } from "./reader.js";
 import { can, useStore } from "./store.js";
 import { Back, toast } from "./ui.js";
+import { AudioTile } from "./viewer.js";
 
 function Editor({ project, path, text, onSaved }) {
   const [original, setOriginal] = useState(text);
@@ -30,6 +31,23 @@ function Editor({ project, path, text, onSaved }) {
     <div class="actions">
       <button class="button button-primary" type="button" disabled=${busy} onClick=${save}>Save</button>
       ${error && html`<span class="error" role="alert">${error}</span>`}
+    </div>`;
+}
+
+// A file the page does not show as text (not text, or too long): its size and the way to keep it. "Save to
+// Files" is a download (`file/raw`, by byte ranges, `Content-Disposition: attachment`); a picture, video or
+// sound also opens or plays from the same address.
+function FileCard({ project, path, size, kind }) {
+  const raw = resolve(`api/file/raw?project=${project}&path=${encodeURIComponent(path)}`);
+  const name = path.split("/").pop();
+  return html`
+    <div class="file-card">
+      ${kind !== "audio" && html`<p class="file-facts">${bytes(size)} · ${kind ? `${kind} file` : "not shown as text"}</p>`}
+      ${kind === "audio" && html`<${AudioTile} src=${raw} name=${name} />`}
+      <div class="file-actions">
+        <a class="button button-primary" href=${`${raw}&download=1`} download=${name}>Save to Files</a>
+        ${kind && kind !== "audio" && html`<a class="button" href=${raw} target="_blank" rel="noopener">Open</a>`}
+      </div>
     </div>`;
 }
 
@@ -62,7 +80,7 @@ export function Files({ project, file: linked = "" }) {
   const store = useStore();
   const file = linked !== "" && !linked.endsWith("/");
   const path = linked.replace(/\/$/, "");
-  /** @type {State<(Partial<import("../web-types/replies").FileList> & { file?: boolean, pageToken?: string | null, error?: string, text?: string, binary?: boolean, sourceError?: string }) | null>} */
+  /** @type {State<(Partial<import("../web-types/replies").FileList> & { file?: boolean, pageToken?: string | null, error?: string, text?: string, binary?: boolean, size?: number, kind?: import("../web-types/replies").Kind | null, sourceError?: string }) | null>} */
   const [view, setView] = useState(null);
   const [rendered, setRendered] = useState(true);
   const name = store.projects.find((candidate) => candidate.id === project)?.name ?? "Project";
@@ -91,7 +109,7 @@ export function Files({ project, file: linked = "" }) {
   const rendering = Boolean(view?.file && !view.binary && (prose || can("files_write")));
   if (view?.error) body = html`<p class="error" role="alert">${view.error}</p>`;
   else if (view?.file) {
-    body = view.binary ? html`<p class="empty">This file is not text and cannot be shown here.</p>`
+    body = view.binary ? html`<${FileCard} project=${project} path=${path} size=${view.size} kind=${view.kind} />`
       : html`<${FileView} key=${path} project=${project} path=${path} text=${view.text} pageToken=${view.pageToken} sourceError=${view.sourceError} source=${rendering && !rendered} />`;
   } else if (view) {
     body = html`

@@ -92,6 +92,9 @@ impl Entry {
     pub fn is_image(&self) -> bool {
         self.mime.starts_with("image/")
     }
+    pub fn is_audio(&self) -> bool {
+        self.mime.starts_with("audio/")
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -510,15 +513,22 @@ pub fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
         Some(("wav", "audio/wav"))
     } else if at(0, b"%PDF-") {
         Some(("pdf", "application/pdf"))
+    } else if at(4, b"ftyp") && (at(8, b"M4A ") || at(8, b"M4B ") || at(8, b"M4P ")) {
+        Some(("m4a", "audio/mp4"))
     } else if at(4, b"ftyp") {
         Some(("mp4", "video/mp4"))
     } else if at(0, b"\x1a\x45\xdf\xa3") {
         Some(("webm", "video/webm"))
-    } else if at(0, b"ID3") {
+    } else if at(0, b"ID3") || mp3_frame(head) {
         Some(("mp3", "audio/mpeg"))
     } else {
         None
     }
+}
+
+/// An MP3 with no ID3 tag starts at a frame: 11 sync bits, then a layer other than "reserved".
+fn mp3_frame(head: &[u8]) -> bool {
+    matches!(head, [0xff, second, ..] if second & 0xe0 == 0xe0 && second & 0x06 != 0 && second & 0x18 != 0x08)
 }
 
 fn now_unix() -> u64 {
@@ -533,6 +543,19 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    /// The sound types by their content: an m4a is no mp4 video, an MP3 needs no ID3 tag.
+    #[test]
+    fn sound_is_told_by_its_signature() {
+        let sniffed = |head: &[u8]| sniff(head).map(|(ext, _)| ext);
+        assert_eq!(sniffed(b"RIFF\0\0\0\0WAVEfmt "), Some("wav"));
+        assert_eq!(sniffed(b"ID3\x04\0\0\0\0\0\0"), Some("mp3"));
+        assert_eq!(sniffed(&[0xff, 0xfb, 0x90, 0x00]), Some("mp3"));
+        assert_eq!(sniffed(b"\0\0\0\x20ftypM4A \0\0\0\0"), Some("m4a"));
+        assert_eq!(sniffed(b"\0\0\0\x20ftypisom\0\0\0\0"), Some("mp4"));
+        assert_eq!(sniffed(&[0xff, 0xd8, 0xff, 0xe0]), Some("jpg"));
+        assert_eq!(sniffed(&[0xff, 0xe0, 0x00]), None);
+    }
 
     /// A copy that fails, one that panics and one with no files all end the claim, so the
     /// chip stops polling; the prompt line of the empty copy names the original.

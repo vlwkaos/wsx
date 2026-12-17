@@ -4,7 +4,7 @@
 // an arrow key goes to the other images of the same set. ×, Escape, a tap beside the image (not
 // zoomed) and Back close it: it has its own history entry, so the phone's back gesture closes it
 // and the page under it keeps its place.
-import { html, Icon, render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
+import { bytes, html, Icon, render, useEffect, useLayoutEffect, useRef, useState } from "./lib.js";
 import { attach, isDoubleTap, isTap, useGesture } from "./interact.js";
 import { useOverlay } from "./ui.js";
 
@@ -27,6 +27,14 @@ export function openViewer(images, index, opener, { dark = true } = {}) {
   };
   render(html`<${Viewer} images=${images} start=${index} dark=${dark} onClosed=${closed} />`, host);
 }
+
+// A sound: its name and size over the browser's own player (play, seek, time). The file comes by byte
+// ranges (docs/web-client.md "Media"), so iPhone Safari plays and seeks it in place. `preload=metadata` reads only its length.
+export const AudioTile = ({ src, name, size }) => html`
+  <div class="audio-tile">
+    <p class="audio-name"><span class="path">${name}</span>${size ? html`<span>${bytes(size)}</span>` : null}</p>
+    <audio controls preload="metadata" src=${src} aria-label=${name}></audio>
+  </div>`;
 
 // The tap target of a picture or a video that opens in the viewer: a look's picture (bubbles.js `Pictures`)
 // and a video a chat message shows (chat.js `Attachments`). A video shows its `poster` (or its first frame)

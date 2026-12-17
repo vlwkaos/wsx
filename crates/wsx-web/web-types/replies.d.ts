@@ -290,7 +290,7 @@ export type Evidence = { check: string,
 proof: string, };
 export type ExchangeView = { id: AgentExchangeId, pane_id: PaneId, session_id: SessionId, round: number, state: AgentExchangeState, evidence: AgentExchangeEvidence, delivery: string, access: AgentExchangeAccess, active: boolean, failure: string | null, updated_unix_ms: number, };
 export type FileList = { path: string, entries: Array<Entry>, truncated: boolean, };
-export type FileRead = { path: string, text: string, } | { path: string, binary: boolean, };
+export type FileRead = { path: string, text: string, } | { path: string, binary: boolean, size: number, kind: Kind | null, };
 export type FileSaved = { saved: boolean, };
 export type Flow = { held: string | null, after: FlowAfter | null, parent: number | null, into: string | null, step: FlowStep | null, place: Place | null, waits_on: WaitsOn | null, phrase: string, };
 export type FlowAfter = { task: number, because: string, };
@@ -354,7 +354,7 @@ id?: string | null, };
 export type HistoryChanged = { session_id: number, };
 export type Holder = "owner" | "lead" | "review" | "task" | "host" | "check" | "queue" | "limit" | "disk";
 export type Item = { "kind": "gauge", label: string, used: Num, total: Num, unit: string | null, level: Level | null, } | { "kind": "stat", label: string, value: string, note: string | null, level: Level | null, } | { "kind": "table", columns: Array<string>, rows: Array<Array<string>>, links?: Array<Link>, } | { "kind": "list", items: Array<string>, level: Level | null, links?: Array<Link>, } | { "kind": "cards", title: string | null, items: Array<Card>, };
-export type Kind = "image" | "video";
+export type Kind = "image" | "video" | "audio";
 export type Last = { 
 /**
  * None for a line of wsx (`Landed #1`), which no one says.

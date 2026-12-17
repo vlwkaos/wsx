@@ -133,7 +133,7 @@ Its top row has *Find in chat*; its `⋯` holds *Rename chat and lead* (a sheet 
 
 # Media
 
-The `⋯` menu's *Media* opens `#/c/<chat>/media` (`web/media.js`): the project's look pictures, linked files and uploads ([tasks.md](tasks.md) "Media") from `GET api/tasks/<project>/media?kind=image|video&task=<n>&before=<cursor>` (24 items and `next`). Square tiles (two columns on a phone), each with the task chip, file name, and a line with its state, who posted it and its age: `Look`, `Upload` or the poster's name. A gone file shows *Removed* (*Expired* for a dropped upload), a refused one *Unavailable*. A tap opens the viewer over the list. Kind chips and a task select filter on the server; *More* pages. A capture is served by its item's route, a linked file through `Chat::grant` (needs `media_download`) and an upload from the media store ([web-client.md](web-client.md) "Media").
+The `⋯` menu's *Media* opens `#/c/<chat>/media` (`web/media.js`): the project's look pictures, linked files and uploads ([tasks.md](tasks.md) "Media") from `GET api/tasks/<project>/media?kind=image|video|audio&task=<n>&before=<cursor>` (24 items and `next`). Square tiles (two columns on a phone; a sound is a full-width row with its player), each with the task chip, file name, and a line with its state, who posted it and its age: `Look`, `Upload` or the poster's name. A gone file shows *Removed* (*Expired* for a dropped upload), a refused one *Unavailable*. A tap opens the viewer over the list. Kind chips and a task select filter on the server; *More* pages. A capture is served by its item's route, a linked file through `Chat::grant` (needs `media_download`) and an upload from the media store ([web-client.md](web-client.md) "Media").
 
 # Usage
 

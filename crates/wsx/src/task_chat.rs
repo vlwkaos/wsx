@@ -60,8 +60,8 @@ pub enum Target {
     More(String),
     /// A task named as `#N`: it opens the task beside the chat (`ChatScreen::task`).
     Task(u64),
-    /// An image a message shows (`![alt](files/<path>)`, `![alt](task/<n>/<path>)`): Enter and a
-    /// click open the file in the system's viewer (`open_file`). `task` is the open task whose
+    /// An image a message shows (`![alt](files/<path>)`, `![alt](task/<n>/<path>)`) or a sound it
+    /// links (`[x](files/<path>.wav)`): Enter and a click open the file in the system's viewer (`open_file`). `task` is the open task whose
     /// working copy holds it; none is the main checkout.
     Image {
         task: Option<u32>,
@@ -328,12 +328,13 @@ impl MediaList {
         };
     }
 
-    /// `v`: all, images, videos, all.
+    /// `v`: all, images, videos, audio, all.
     fn step_kind(&mut self) {
         self.kind = match self.kind {
             None => Some(Kind::Image),
             Some(Kind::Image) => Some(Kind::Video),
-            Some(Kind::Video) => None,
+            Some(Kind::Video) => Some(Kind::Audio),
+            Some(Kind::Audio) => None,
         };
     }
 }
@@ -381,7 +382,13 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
         .and_then(|file| file.take(FILE_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
     if bytes.contains(&0) {
-        return Err("a binary file".into());
+        // ^ The notice names the file's place and size: the viewer opens only pictures, PDFs, sound and video.
+        let size = real.metadata().map_or(0, |metadata| metadata.len());
+        return Err(format!(
+            "a binary file, {:.1} MB: {}",
+            size as f64 / 1e6,
+            real.display()
+        ));
     }
     let cut = bytes.len() as u64 > FILE_BYTES;
     bytes.truncate(FILE_BYTES as usize);
@@ -2537,6 +2544,7 @@ impl ChatScreen {
         let kind = match item.kind {
             Kind::Image => "image",
             Kind::Video => "video",
+            Kind::Audio => "audio",
         };
         let from = match item.source {
             media::Source::Capture => format!(

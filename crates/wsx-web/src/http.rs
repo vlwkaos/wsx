@@ -8,7 +8,7 @@ use crate::{
     events::{DaemonState, Empty, Message, ServerEvent},
     push::{Choices, SubscriptionInput},
     routes::Table,
-    sandbox::{SandboxError, MAX_TEXT_BYTES},
+    sandbox::{read_bounded, SandboxError, MAX_TEXT_BYTES},
     site::{Capability, Panel},
     tasks::Scope,
     terminal, views, App,
@@ -139,6 +139,7 @@ pub(crate) fn routes() -> Table {
         .get("/api/files", files_list)
         // A text file is at most 1 MiB and a write carries the old and the new text.
         .get("/api/file", file_read)
+        .other("/api/file/raw", get(file_raw))
         .put_limited("/api/file", 3 * 1024 * 1024, file_write)
         .get("/api/file/page", file_page)
         .other("/api/file/image", get(file_image))
@@ -2033,15 +2034,48 @@ async fn media_get(
         return Err(Fault::forbidden("media"));
     }
     let (entry, remaining) = app.media.get(&file).ok_or_else(Fault::not_found)?;
-    let range = match byte_range(&headers, entry.size) {
+    let source = std::fs::File::open(app.media.path(&entry)).map_err(|_| Fault::not_found())?;
+    let disposition = if shows_inline(&entry.mime) {
+        "inline".to_owned()
+    } else {
+        attachment_disposition(&entry.name)
+    };
+    let mut response = stream_file(source, entry.size, &entry.mime, &disposition, &headers)?;
+    let held = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&format!("private, max-age={remaining}, immutable")) {
+        held.insert(header::CACHE_CONTROL, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&format!("\"{}\"", entry.hash)) {
+        held.insert(header::ETAG, value);
+    }
+    Ok(response)
+}
+
+/// Only a picture, a video or a sound shows in the browser; any other type is saved.
+fn shows_inline(mime: &str) -> bool {
+    ["image/", "video/", "audio/"]
+        .iter()
+        .any(|shown| mime.starts_with(shown))
+}
+
+/// The `size` bytes of `source` as one response: all of them, or the one `Range` the request
+/// asks (206), so iPhone Safari plays a sound or video and resumes a download. The reader
+/// is a blocking task that sends 64 KiB pieces, so a slow client holds no thread of the server.
+fn stream_file(
+    mut source: std::fs::File,
+    size: u64,
+    mime: &str,
+    disposition: &str,
+    headers: &HeaderMap,
+) -> Outcome<Response> {
+    let range = match byte_range(headers, size) {
         Ok(range) => range,
         Err(refused) => return Ok(refused.into_response()),
     };
     let (start, len) = match range {
         Some((start, end)) => (start, end - start + 1),
-        None => (0, entry.size),
+        None => (0, size),
     };
-    let mut source = std::fs::File::open(app.media.path(&entry)).map_err(|_| Fault::not_found())?;
     source
         .seek(SeekFrom::Start(start))
         .map_err(|_| Fault::not_found())?;
@@ -2069,39 +2103,25 @@ async fn media_get(
             }
         }
     });
-    let disposition =
-        if entry.is_image() || entry.mime.starts_with("video/") || entry.mime.starts_with("audio/")
-        {
-            "inline".to_owned()
-        } else {
-            attachment_disposition(&entry.name)
-        };
     let mut response = Response::builder()
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
         } else {
             StatusCode::OK
         })
-        .header(header::CONTENT_TYPE, entry.mime.as_str())
+        .header(header::CONTENT_TYPE, mime)
         .header(header::CONTENT_LENGTH, len)
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(
-            header::CACHE_CONTROL,
-            format!("private, max-age={remaining}, immutable"),
-        )
-        .header(header::ETAG, format!("\"{}\"", entry.hash));
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     if let Some((start, end)) = range {
-        response = response.header(
-            header::CONTENT_RANGE,
-            format!("bytes {start}-{end}/{}", entry.size),
-        );
+        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
     }
-    if let Ok(value) = HeaderValue::from_str(&disposition) {
+    if let Ok(value) = HeaderValue::from_str(disposition) {
         response = response.header(header::CONTENT_DISPOSITION, value);
     }
     response
         .body(Body::from_stream(ReceiverStream::new(receiver)))
-        .map_err(|_| Fault::new(500, "media_store", "cannot build the response"))
+        .map_err(|_| Fault::new(500, "file_stream", "cannot build the response"))
 }
 
 fn sandbox_fault(error: SandboxError) -> Fault {
@@ -2128,6 +2148,32 @@ struct PathQuery {
     path: String,
 }
 
+/// The type and disposition `file/raw` answers a file with, from its first bytes: a picture,
+/// video or sound shows inline (unless `download`); everything else is saved under its name.
+fn raw_type(head: &[u8], path: &str, download: bool) -> (&'static str, String) {
+    let mime = wsx_core::media_store::sniff(head)
+        .map(|(_, mime)| mime)
+        .filter(|mime| shows_inline(mime))
+        .unwrap_or("application/octet-stream");
+    if download || !shows_inline(mime) {
+        let name = Path::new(path)
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().replace('"', "_"));
+        (mime, attachment_disposition(&name))
+    } else {
+        (mime, "inline".to_owned())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawQuery {
+    project: u64,
+    path: String,
+    /// `1` saves the file (`Content-Disposition: attachment`) even where the browser shows it.
+    download: Option<u8>,
+}
+
 /// The pinned root of one granted project.
 fn project_root(app: &App, project: u64) -> Outcome<Arc<crate::sandbox::Root>> {
     app.root(&chat::project_path(app, project)?)
@@ -2142,12 +2188,22 @@ struct FileList {
     truncated: bool,
 }
 
-/// `GET api/file`: the text of a file, or `binary` when it is not text.
+/// `GET api/file`: the text of a file, or `binary` when it is not text or too long to show.
 #[derive(Serialize, TS)]
 #[serde(untagged)]
 enum FileRead {
-    Text { path: String, text: String },
-    Binary { path: String, binary: bool },
+    Text {
+        path: String,
+        text: String,
+    },
+    /// A file the page does not show as text (not text, or over 1 MiB): its size, and what its
+    /// name says it is when the browser can show that (`file/raw`): a sound the page plays.
+    Binary {
+        path: String,
+        binary: bool,
+        size: u64,
+        kind: Option<wsx_core::task::media::Kind>,
+    },
 }
 
 /// `PUT api/file`.
@@ -2188,21 +2244,66 @@ async fn file_read(
 ) -> Outcome<Json<FileRead>> {
     need(&app, Panel::Files)?;
     allow(&app, Capability::FilesRead, "reading files")?;
-    let bytes = blocking(|| {
-        project_root(&app, query.project)?
-            .read(Path::new(&query.path), MAX_TEXT_BYTES)
-            .map_err(sandbox_fault)
-    })?;
-    Ok(Json(match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => FileRead::Text {
-            path: query.path,
-            text,
-        },
-        _ => FileRead::Binary {
-            path: query.path,
+    let root = project_root(&app, query.project)?;
+    blocking(|| read_for_page(&root, query.path).map(Json))
+}
+
+/// What the Files page shows of a file: its text up to 1 MiB, else its size (never a refusal for
+/// length: the page offers the file to save).
+fn read_for_page(root: &crate::sandbox::Root, path: String) -> Outcome<FileRead> {
+    let file = root.open_file(Path::new(&path)).map_err(sandbox_fault)?;
+    let size = file.metadata().map_or(0, |metadata| metadata.len());
+    let bytes = match read_bounded(file, MAX_TEXT_BYTES) {
+        Ok(bytes) => Some(bytes),
+        Err(SandboxError::TooLarge) => None,
+        Err(error) => return Err(sandbox_fault(error)),
+    };
+    let text = bytes
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .filter(|text| !text.contains('\0'));
+    Ok(match text {
+        Some(text) => FileRead::Text { path, text },
+        None => FileRead::Binary {
+            kind: wsx_core::task::media::Kind::of(&path),
+            path,
             binary: true,
+            size,
         },
-    }))
+    })
+}
+
+/// `GET api/file/raw`: the file's own bytes, by `Range` (docs/web-client.md "Files"). The type is
+/// the bytes' (`sniff`), never the name's: a picture, video or sound shows in the browser, any
+/// other file, and every file with `download=1`, is saved.
+async fn file_raw(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    Query(query): Query<RawQuery>,
+    headers: HeaderMap,
+) -> Outcome<Response> {
+    need(&app, Panel::Files)?;
+    allow(&app, Capability::FilesRead, "reading files")?;
+    let (mut file, size, head) = blocking(|| {
+        let file = project_root(&app, query.project)?
+            .open_file(Path::new(&query.path))
+            .map_err(sandbox_fault)?;
+        let size = file.metadata().map_or(0, |metadata| metadata.len());
+        let mut head = Vec::new();
+        (&file)
+            .take(32)
+            .read_to_end(&mut head)
+            .map_err(|_| Fault::new(403, "path_refused", "this path is not allowed"))?;
+        Ok::<_, Fault>((file, size, head))
+    })?;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| Fault::not_found())?;
+    let (mime, disposition) = raw_type(&head, &query.path, query.download == Some(1));
+    let mut response = stream_file(file, size, mime, &disposition, &headers)?;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -2975,5 +3076,119 @@ mod asset_headers {
         let (font, _) = served("JetBrainsMono-2.304-Bold.woff2", Some("gzip")).await;
         assert!(font.headers().get(header::CONTENT_ENCODING).is_none());
         assert!(font.headers().get(header::VARY).is_none());
+    }
+}
+
+#[cfg(test)]
+mod saved_files {
+    use super::*;
+    use std::io::Write;
+    use wsx_core::task::media::Kind;
+
+    fn project(files: &[(&str, Vec<u8>)]) -> (tempfile::TempDir, crate::sandbox::Root) {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes) in files {
+            std::fs::File::create(dir.path().join(name))
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        }
+        let root = crate::sandbox::Root::pin(dir.path()).unwrap();
+        (dir, root)
+    }
+
+    fn wav(size: usize) -> Vec<u8> {
+        let mut bytes = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        bytes.resize(size, 7);
+        bytes
+    }
+
+    async fn answer(
+        path: &std::path::Path,
+        range: Option<&str>,
+        mime: &str,
+    ) -> (Response, Vec<u8>) {
+        let mut headers = HeaderMap::new();
+        if let Some(range) = range {
+            headers.insert(header::RANGE, HeaderValue::from_str(range).unwrap());
+        }
+        let file = std::fs::File::open(path).unwrap();
+        let size = file.metadata().unwrap().len();
+        let response = stream_file(file, size, mime, "inline", &headers).unwrap();
+        let (parts, body) = response.into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        (Response::from_parts(parts, Body::empty()), body.to_vec())
+    }
+
+    /// A sound is played by byte ranges: one range answers 206 with its bytes and `Content-Range`,
+    /// one past the end 416.
+    #[tokio::test]
+    async fn a_range_of_a_sound_answers_206_and_a_range_past_its_end_416() {
+        let bytes = wav(5000);
+        let (dir, _) = project(&[("take.wav", bytes.clone())]);
+        let path = dir.path().join("take.wav");
+        let (whole, body) = answer(&path, None, "audio/wav").await;
+        assert_eq!((whole.status(), body.len()), (StatusCode::OK, 5000));
+        assert_eq!(whole.headers()[header::ACCEPT_RANGES], "bytes");
+        let (part, body) = answer(&path, Some("bytes=100-199"), "audio/wav").await;
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 100-199/5000");
+        assert_eq!(body, bytes[100..200]);
+        let (open, body) = answer(&path, Some("bytes=4900-"), "audio/wav").await;
+        assert_eq!(
+            open.headers()[header::CONTENT_RANGE],
+            "bytes 4900-4999/5000"
+        );
+        assert_eq!(body.len(), 100);
+        let (past, _) = answer(&path, Some("bytes=9000-"), "audio/wav").await;
+        assert_eq!(past.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    }
+
+    /// A file over 1 MiB that is not text, and a text one, are offered to save with their size:
+    /// no refusal for length. A sound is marked so the page plays it.
+    #[test]
+    fn a_large_or_binary_file_answers_its_size_not_a_refusal() {
+        let (_dir, root) = project(&[
+            ("big.zip", vec![0u8; 3 * 1024 * 1024]),
+            ("log.txt", vec![b'a'; 2 * 1024 * 1024]),
+            ("session.wav", wav(2 * 1024 * 1024)),
+            ("small.txt", b"hello".to_vec()),
+        ]);
+        let read = |name: &str| read_for_page(&root, name.to_string()).unwrap();
+        let shown = |name: &str| match read(name) {
+            FileRead::Binary { size, kind, .. } => Some((size, kind)),
+            FileRead::Text { .. } => None,
+        };
+        assert_eq!(shown("big.zip"), Some((3 * 1024 * 1024, None)));
+        assert_eq!(shown("log.txt"), Some((2 * 1024 * 1024, None)));
+        assert_eq!(
+            shown("session.wav"),
+            Some((2 * 1024 * 1024, Some(Kind::Audio)))
+        );
+        assert_eq!(shown("small.txt"), None);
+        assert!(matches!(read("small.txt"), FileRead::Text { text, .. } if text == "hello"));
+    }
+
+    /// The bytes decide the type: a sound shows inline unless `download` asks to save it, and a
+    /// file of any other type, whatever its name, is saved under its name.
+    #[test]
+    fn the_raw_file_shows_only_what_its_bytes_say_and_otherwise_saves() {
+        let (mime, how) = raw_type(&wav(64), "audio/take.wav", false);
+        assert_eq!((mime, how.as_str()), ("audio/wav", "inline"));
+        let (mime, how) = raw_type(&wav(64), "audio/take.wav", true);
+        assert_eq!(mime, "audio/wav");
+        assert!(
+            how.starts_with("attachment; filename=\"take.wav\""),
+            "{how}"
+        );
+        for (head, name) in [
+            (&b"<script>alert(1)</script>"[..], "a.html"),
+            (b"PK\x03\x04", "dist/pack.zip"),
+            (b"<svg onload=x>", "x.svg"),
+        ] {
+            let (mime, how) = raw_type(head, name, false);
+            assert_eq!(mime, "application/octet-stream", "{name}");
+            assert!(how.starts_with("attachment;"), "{name}: {how}");
+        }
     }
 }

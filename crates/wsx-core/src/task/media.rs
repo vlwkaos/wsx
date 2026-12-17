@@ -1,7 +1,7 @@
 //! The media archive of a project: what was captured or posted, newest first, for the web's
 //! Media sheet and the TUI's list, which only render it. ref: docs/tasks.md "Media"
 //!
-//! Three sources: the pictures of looks (`Short::pictures`), the pictures and videos that messages of the
+//! Three sources: the pictures of looks (`Short::pictures`), the pictures, videos and sound that messages of the
 //! lead, its chats and its peers link (`files/<path>`), and the files an owner message
 //! attached (the web's media store, which this crate cannot read: an upload's item names the
 //! store's file and the web says whether the store still has it).
@@ -21,6 +21,7 @@ pub const ATTACHMENT_HEADER: &str = "[attached files]";
 const PAGE_ITEMS: usize = 24;
 const IMAGE_EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
 const VIDEO_EXTENSIONS: [&str; 2] = ["mp4", "webm"];
+const AUDIO_EXTENSIONS: [&str; 3] = ["mp3", "wav", "m4a"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -28,6 +29,7 @@ const VIDEO_EXTENSIONS: [&str; 2] = ["mp4", "webm"];
 pub enum Kind {
     Image,
     Video,
+    Audio,
 }
 
 impl Kind {
@@ -35,6 +37,7 @@ impl Kind {
         match word {
             "image" => Some(Self::Image),
             "video" => Some(Self::Video),
+            "audio" => Some(Self::Audio),
             _ => None,
         }
     }
@@ -46,6 +49,8 @@ impl Kind {
             Some(Self::Image)
         } else if VIDEO_EXTENSIONS.contains(&extension.as_str()) {
             Some(Self::Video)
+        } else if AUDIO_EXTENSIONS.contains(&extension.as_str()) {
+            Some(Self::Audio)
         } else {
             None
         }
@@ -288,4 +293,19 @@ fn attachment(line: &str) -> Option<(String, String)> {
         })
         .unwrap_or(file);
     Some((file.to_string(), name.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_is_a_kind_by_its_extension_and_its_word() {
+        for name in ["a.wav", "dir/B.MP3", "c.m4a"] {
+            assert_eq!(Kind::of(name), Some(Kind::Audio), "{name}");
+        }
+        assert_eq!(Kind::parse("audio"), Some(Kind::Audio));
+        assert_eq!(Kind::of("a.zip"), None);
+        assert_eq!(Kind::of("a.png"), Some(Kind::Image));
+    }
 }

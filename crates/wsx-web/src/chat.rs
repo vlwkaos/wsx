@@ -616,8 +616,8 @@ impl Chat {
         found
     }
 
-    /// One file of `root` that a message names (`granted_files` for a single path): a picture
-    /// or video by its name and its content, else none.
+    /// One file of `root` that a message names (`granted_files` for a single path): a picture,
+    /// video or sound by its name and its content, else none.
     pub fn granted_file(&self, path: &str, root: &Root, media: &Media) -> Option<Attachment> {
         let relative = PathBuf::from(path);
         wsx_core::task::media::Kind::of(path)?;
@@ -637,7 +637,7 @@ impl Chat {
     /// One project file, copied into the media store (once per version): the one rule of what
     /// the web client hands out of a project. Inside `root` without a symlink (`open_file`), not
     /// a secret (`private_name`), within the size limit and, with `fresh`, newer than the TTL;
-    /// `only_shown` takes only a picture or video, by content signature.
+    /// `only_shown` takes only a picture, video or sound, by content signature.
     fn grant(
         &self,
         relative: &Path,
@@ -674,7 +674,10 @@ impl Chat {
         let name = relative.file_name().unwrap_or_default().to_string_lossy();
         let entry = media
             .ingest(file, &name, |mime| {
-                !only_shown || mime.starts_with("image/") || mime.starts_with("video/")
+                !only_shown
+                    || ["image/", "video/", "audio/"]
+                        .iter()
+                        .any(|shown| mime.starts_with(shown))
             })
             .ok();
         crate::locked(&self.produced).insert(key, entry.as_ref().map(|entry| entry.hash.clone()));
@@ -1869,5 +1872,44 @@ mod tests {
         let root = Root::pin(&project).unwrap();
         let shown = Chat::new().granted_files(&text, &root, &|_| None, &media);
         assert_eq!(shown.len(), 12);
+    }
+
+    /// A linked wav, mp3 and m4a are granted as sound; a name that says sound over other bytes,
+    /// and a zip, are not.
+    #[test]
+    fn a_message_grants_the_sound_it_links_by_its_content() {
+        let _tmp_dir = tempfile::tempdir().unwrap();
+        let dir = _tmp_dir.path().to_path_buf();
+        let (project, state) = (dir.join("project"), dir.join("state"));
+        fs::create_dir_all(&project).unwrap();
+        let files: [(&str, &[u8]); 5] = [
+            ("take.wav", b"RIFF\0\0\0\0WAVEfmt ......"),
+            ("tune.mp3", b"ID3\x04\0\0\0\0\0\0...."),
+            ("memo.m4a", b"\0\0\0\x20ftypM4A \0\0\0\0...."),
+            ("fake.wav", b"just words, no signature at all"),
+            ("pack.zip", b"PK\x03\x04 a zip"),
+        ];
+        let mut text = String::new();
+        for (name, bytes) in files {
+            fs::write(project.join(name), bytes).unwrap();
+            text.push_str(&format!("[{name}](files/{name})\n"));
+        }
+        let media = Media::open(&state, Default::default()).unwrap();
+        let root = Root::pin(&project).unwrap();
+        let chat = Chat::new();
+        let shown = chat.granted_files(&text, &root, &|_| None, &media);
+        let granted: Vec<_> = shown
+            .iter()
+            .map(|file| (file.name.as_str(), file.mime.as_str()))
+            .collect();
+        assert_eq!(
+            granted,
+            [
+                ("take.wav", "audio/wav"),
+                ("tune.mp3", "audio/mpeg"),
+                ("memo.m4a", "audio/mp4")
+            ]
+        );
+        assert!(chat.granted_file("pack.zip", &root, &media).is_none());
     }
 }

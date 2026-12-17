@@ -399,6 +399,7 @@ fn render_media(
         None => "all",
         Some(wsx_core::task::media::Kind::Image) => "images",
         Some(wsx_core::task::media::Kind::Video) => "videos",
+        Some(wsx_core::task::media::Kind::Audio) => "audio",
     };
     let task = list
         .task
@@ -435,6 +436,7 @@ fn render_media(
         let kind = match item.kind {
             wsx_core::task::media::Kind::Image => "img",
             wsx_core::task::media::Kind::Video => "vid",
+            wsx_core::task::media::Kind::Audio => "aud",
         };
         let state = if item.gone {
             "removed".to_string()

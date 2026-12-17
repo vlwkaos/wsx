@@ -132,14 +132,20 @@ fn parted(markdown: &str) -> String {
     out.join("\n")
 }
 
-/// What a link address opens: a session, a file of the main checkout, a web address. Anything
-/// else (`task/<n>/<path>`, a relative address) is no target: its words show, then the address.
+/// What a link address opens: a session, a file of the main checkout (a sound opens in the
+/// system's viewer, as a picture does), a web address. Anything else (`task/<n>/<path>`, a relative address) is no target: its words show, then the address.
 fn target_of(href: &str) -> Option<Target> {
     if let Some(id) = href.strip_prefix("session/") {
         return id.parse().ok().map(Target::Session);
     }
     if let Some(path) = chat::file_href(href) {
-        return Some(Target::File(path));
+        let sound =
+            wsx_core::task::media::Kind::of(&path) == Some(wsx_core::task::media::Kind::Audio);
+        return Some(if sound {
+            Target::Image { task: None, path }
+        } else {
+            Target::File(path)
+        });
     }
     ["http://", "https://", "mailto:"]
         .iter()
@@ -767,6 +773,21 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A link to a sound opens in the system's viewer, as a picture does; any other file shows in the chat.
+    #[test]
+    fn a_link_to_a_sound_opens_in_the_viewer() {
+        assert_eq!(
+            targets("[take](files/a/take.wav) and [log](files/a.log)"),
+            [
+                Target::Image {
+                    task: None,
+                    path: "a/take.wav".into()
+                },
+                Target::File("a.log".into()),
+            ]
+        );
     }
 
     /// A link shows its words, not its address; the address stays as what Enter and a click open.

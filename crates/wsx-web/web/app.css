@@ -566,6 +566,18 @@ a[data-view] { cursor: zoom-in; }
 /* The controls under a message: Copy, Send again. A control never touches its neighbour (space-3, as .actions and .row-actions). */
 .bubble-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .attachments { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--font-size-sm); }
+/* A sound in a message, the Media sheet and the Files page: its name and size over the browser's player, the width of its box. */
+/* ^ min-width: a bubble wraps its content, so the player keeps room for play, time and seek there. */
+.audio-tile { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; min-width: min(17rem, 70vw); }
+.audio-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); margin: 0; font-size: var(--font-size-sm); }
+.audio-name .path { overflow-wrap: anywhere; }
+.audio-name span:last-child:not(:first-child) { color: var(--color-muted); white-space: nowrap; }
+.audio-tile audio { width: 100%; min-height: var(--size-control); }
+.attachments li:has(.audio-tile) { flex-basis: 100%; min-width: 0; }
+/* The Files page's card for a file it does not show as text. */
+.file-card { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); }
+.file-facts { margin: 0; color: var(--color-muted); font-size: var(--font-size-sm); }
+.file-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 /* A file that is not a picture: its name and size, a whole control tall so a finger finds it. */
 .attachments a[download] { display: inline-flex; align-items: center; min-height: var(--size-control); padding-inline: var(--space-3);
   border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); color: var(--color-text); text-decoration: none; overflow-wrap: anywhere; }
@@ -1643,6 +1655,8 @@ a.panel-tile .panel-tile-title { color: var(--color-accent); text-decoration: un
 .media-task select { min-height: var(--size-control); padding: 0 var(--space-3); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); }
 .media-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--size-rail) * 0.45), 1fr)); gap: var(--space-3); }
 .media-tile { min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.media-tile:has(audio) { grid-column: 1 / -1; }
+.media-tile audio { width: 100%; min-height: var(--size-control); }
 .media-tile .check-capture, .media-gap { width: 100%; aspect-ratio: 1; }
 /* ^ Not content-sized: a portrait picture would stretch the tile (its automatic minimum height). */
 .media-tile .check-capture { min-height: 0; overflow: hidden; }
