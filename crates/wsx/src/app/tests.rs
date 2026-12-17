@@ -5968,7 +5968,7 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         &["Where is #3?"][..],
         &["Recap"],
         &["Quiet day: one landing."],
-        &["from elsewhere", "1 message", "Show"],
+        &["with elsewhere", "1 message", "Show"],
         &["Should I land #4?"],
         &["Shall I deploy it too?"],
         &["stopped 2 times: agent exited"],
