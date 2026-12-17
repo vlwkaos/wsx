@@ -546,6 +546,9 @@ pub(crate) fn close_ended_session(
     }
     let revision = state.revision.saturating_add(1);
     remove_session(&mut state.persisted, &session, revision);
+    // ^ Dropping an exited runtime under the state lock is safe: its `terminate` only ends what
+    // is left of its process group, and its exit already cleared the selection, so it does not
+    // call the exit callback that locks the state again.
     for pane_id in &session.panes {
         state.forget_pane(*pane_id);
     }
