@@ -99,6 +99,8 @@ fn each_revision_records_its_paths_and_open_tasks_overlap() {
     let ledger = fixture.json(&["chat", "ledger", "--json"]);
     let recent = row(ledger["recent"].as_array().expect("recent"), memo);
     assert_eq!(recent["memo"], "fixtures stay small", "{recent}");
+    // ^ A closed row names the model too: the thread's head says it (`ui::chat_head`).
+    assert_eq!(recent["agent"]["model"], "sonnet", "{recent}");
 
     let record = &show(&fixture, x1)["record"];
     assert_eq!(record["paths"], json!(["x.txt"]));

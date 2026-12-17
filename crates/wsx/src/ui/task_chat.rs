@@ -169,7 +169,7 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     // ^ Scrolled up from the newest: a chip on the last row says how many lines are below, and a
     // click on it goes there (`G` does too).
     if chat.drawn.get() > 0 && frozen.is_none() && shown > 0 {
-        let text = format!(" ↓ {} newer · (G) ", chat.drawn.get());
+        let text = format!(" ↓ {} lines below · (G) newest ", chat.drawn.get());
         let wide = (cells(&text) as u16).min(messages.width);
         let chip = Rect {
             x: messages.x + messages.width - wide,

@@ -463,6 +463,7 @@ enum Stop {
     Link((u64, usize)),
 }
 
+#[derive(Default)]
 struct View {
     rows: Vec<ChatRow>,
     /// The rows of the whole chat's threads, newer or older than `rows` (`Window::Threads`).
@@ -948,8 +949,23 @@ impl ChatScreen {
         }
         self.older.paged = true;
         self.all = rows;
+        self.add_pictures(page.pictures);
         self.show_rows();
         true
+    }
+
+    /// Keep the pictures a read decoded with those of the rows paged in before, and only the ones
+    /// a row still loaded names: a page above the window has its own, which the next read of the
+    /// window does not hold.
+    fn add_pictures(&mut self, found: HashMap<String, Arc<crate::picture::Bitmap>>) {
+        let had = self.pictures.len();
+        self.pictures.extend(found);
+        let (all, threads) = (&self.all, &self.thread_rows);
+        self.pictures
+            .retain(|path, _| all.iter().chain(threads).any(|row| row.text.contains(path)));
+        if self.pictures.len() != had {
+            self.layouts.take();
+        }
     }
 
     fn apply(&mut self, read: Read) -> bool {
@@ -987,13 +1003,10 @@ impl ChatScreen {
                     view.rows
                 };
                 self.thread_rows = view.thread_rows;
-                if view.pictures.len() != self.pictures.len() {
-                    self.layouts.take();
-                }
-                self.pictures = view.pictures;
                 if rows != self.all {
                     self.all = rows;
                 }
+                self.add_pictures(view.pictures);
                 self.show_rows();
                 self.private = view.private;
                 if (&view.shown, &view.name) != (&self.shown, &self.name) {
@@ -1285,7 +1298,7 @@ impl ChatScreen {
             let lines = text.lines().count();
             self.notice = Some((
                 format!(
-                    "{lines} {} copied · Esc clears",
+                    "Copied {lines} {} · Esc removes the highlight",
                     if lines == 1 { "line" } else { "lines" }
                 ),
                 false,
@@ -1822,7 +1835,7 @@ impl ChatScreen {
         // ^ A key lets go of the selection; Esc only that.
         if self.select.take().is_some() && *action == Action::InputEscape {
             self.notice = None;
-            return false;
+            return true;
         }
         // ^ A page is the chat's height less a line; it pages in the message line too.
         if matches!(self.focus, Focus::Chat | Focus::Compose) {
@@ -2789,7 +2802,7 @@ impl ChatScreen {
         opened.hash(&mut hasher);
         self.bars.get(&row.key).hash(&mut hasher);
         (self.pictures.len(), self.picture_rows.get()).hash(&mut hasher);
-        let head = self.head().filter(|_| index == 0);
+        let head = (index == 0).then(|| self.head()).flatten();
         head.hash(&mut hasher);
         let key = hasher.finish();
         let mut layouts = self.layouts.borrow_mut();

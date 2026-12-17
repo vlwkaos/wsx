@@ -14,7 +14,7 @@ pub enum Spot {
     Heading(usize),
     /// A line of the chat's messages (an index into the wrapped lines) and the column in it.
     Messages { line: usize, col: usize },
-    /// The chip that takes the messages to the newest (`↓ N newer`).
+    /// The chip that takes the messages to the newest (`↓ N lines below`).
     Newest,
     /// An entry of the message line's list (`#`, `@`, `/`).
     Offer(usize),

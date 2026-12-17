@@ -305,7 +305,7 @@ const REPORT_LINES: usize = 4;
 
 /// The row of a landed or closed task; its usage is added once the row stays.
 fn closed_row(record: &TaskRecord, title: &str, result: &Option<Value>) -> Value {
-    let mut row = json!({ "id": record.id, "title": title, "state": record.state, "revision": record.revision });
+    let mut row = json!({ "id": record.id, "title": title, "state": record.state, "revision": record.revision, "agent": task_agent(record) });
     // ^ The worker's memo, also in its land or close event (docs/tasks.md "Memo").
     if let Some(memo) = result
         .as_ref()

@@ -19,6 +19,8 @@ pub struct Head {
     pub id: u64,
     pub title: String,
     pub state: String,
+    /// What the task waits for (`chat_view::status_words`), as the detail beside the chat says it.
+    pub status: String,
     /// The agent and model words, drawn muted after the state.
     pub muted: String,
     pub changed: Vec<String>,
@@ -40,6 +42,7 @@ impl Head {
             id: task["id"].as_u64()?,
             title: task["title"].as_str()?.to_string(),
             state: task["state"].as_str().unwrap_or_default().to_string(),
+            status: crate::chat_view::status_words(task),
             muted: wsx_core::task::view::agent_label(&task["agent"]).unwrap_or_default(),
             changed: strings("changed"),
             proof: strings("evidence"),
@@ -65,6 +68,10 @@ impl Head {
             ),
             Span::styled(self.state.clone(), Style::default().fg(color)),
         ];
+        // ^ A landed or closed row has none; the state says it.
+        if !self.status.is_empty() && self.status != self.state {
+            state.push(Span::raw(format!(" · {}", self.status)));
+        }
         if !self.muted.is_empty() {
             state.push(Span::styled(
                 format!("  {}", self.muted),

@@ -94,7 +94,7 @@ pub fn cells(bitmap: &Bitmap, room: usize, rows: usize) -> Vec<Vec<Cell>> {
 pub fn caption(path: &str, bitmap: Option<&Bitmap>) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
     let size = bitmap.map_or(String::new(), |b| format!(" · {}x{}", b.width, b.height));
-    format!("▎ look · {name}{size}   Enter opens")
+    format!("▎ picture {name}{size} · Enter or click opens it in the viewer")
 }
 
 #[cfg(test)]
@@ -152,8 +152,11 @@ mod tests {
         let picture = bitmap(4, 2, [0; 3]);
         assert_eq!(
             caption("/s/captures/l1-0.png", Some(&picture)),
-            "▎ look · l1-0.png · 4x2   Enter opens"
+            "▎ picture l1-0.png · 4x2 · Enter or click opens it in the viewer"
         );
-        assert_eq!(caption("/s/a.png", None), "▎ look · a.png   Enter opens");
+        assert_eq!(
+            caption("/s/a.png", None),
+            "▎ picture a.png · Enter or click opens it in the viewer"
+        );
     }
 }

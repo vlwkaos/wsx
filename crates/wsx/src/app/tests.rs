@@ -5565,6 +5565,50 @@ fn a_click_on_a_link_opens_it() {
     assert_eq!(view.detail, Some(7), "the task of the link opened");
 }
 
+/// Esc after a drag only removes the highlight: the chat stays open (and so does the task beside it).
+#[test]
+fn esc_on_a_selection_removes_the_highlight_and_leaves_the_chat_open() {
+    use wsx_core::task::chat::{chat_rows, Names};
+    let (mut app, mut terminal) = chats_app(80);
+    chats_home(&mut app).open(0, Some("plain".into()));
+    let log: Vec<wsx_core::task::chat_host::ChatEntry> = vec![serde_json::from_value(
+        serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner",
+                            "text": "words to select" }),
+    )
+    .unwrap()];
+    let refs: Vec<&_> = log.iter().collect();
+    let view = chats_home(&mut app).view.as_mut().unwrap();
+    view.chat.rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    view.chat.loaded = true;
+    draw_chats(&mut app, 80);
+    let messages = chats_home(&mut app).areas.messages.get();
+    let line = messages.y + messages.height - 1;
+    for action in [
+        Action::MouseClick {
+            col: messages.x + 2,
+            row: line,
+        },
+        Action::MouseDrag {
+            col: messages.x + 8,
+            row: line,
+        },
+        Action::MouseUp {
+            col: messages.x + 8,
+            row: line,
+        },
+    ] {
+        app.dispatch(action, &mut terminal).unwrap();
+    }
+    let view = chats_home(&mut app).view.as_ref().unwrap();
+    assert!(view.chat.select.is_some(), "the drag left words lit");
+    app.dispatch(Action::InputEscape, &mut terminal).unwrap();
+    let view = chats_home(&mut app)
+        .view
+        .as_ref()
+        .expect("the chat stays open");
+    assert!(view.chat.select.is_none(), "the highlight is gone");
+}
+
 /// A link's columns are screen cells: after Korean text, two cells a letter, a click on the
 /// link's last cell opens it and the terminal's hyperlink is written over its own cells.
 #[test]

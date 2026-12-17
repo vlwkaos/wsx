@@ -496,11 +496,7 @@ pub fn rows(ledger: &Value) -> Vec<TaskRow> {
         state: task["state"].as_str().unwrap_or_default().to_string(),
         // ^ The words of wsx-core `task::status` (docs/tasks.md "Status"), with where it goes
         // (`flow.phrase`: held, after, step, children, into), as the web's row.
-        status: [&task["status"]["label"], &task["flow"]["phrase"]]
-            .iter()
-            .filter_map(|word| word.as_str().filter(|word| !word.is_empty()))
-            .collect::<Vec<_>>()
-            .join(" · "),
+        status: status_words(task),
         open,
         root: task["flow"]["place"]["root"].as_u64().unwrap_or_default(),
         depth: task["flow"]["place"]["depth"].as_u64().unwrap_or_default() as u8,
@@ -538,4 +534,14 @@ fn heads(ledger: &Value) -> std::collections::HashMap<u64, crate::ui::chat_head:
         .filter_map(crate::ui::chat_head::Head::from_ledger)
         .map(|head| (head.id, head))
         .collect()
+}
+
+/// The words of a ledger row's status (`status.label`) with where it goes (`flow.phrase`): what
+/// the detail and the thread's head say the task waits for.
+pub fn status_words(task: &Value) -> String {
+    [&task["status"]["label"], &task["flow"]["phrase"]]
+        .iter()
+        .filter_map(|word| word.as_str().filter(|word| !word.is_empty()))
+        .collect::<Vec<_>>()
+        .join(" · ")
 }

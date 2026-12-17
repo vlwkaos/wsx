@@ -31,6 +31,7 @@ fn thread_chat(opens: Opens) -> ChatScreen {
             id: 7,
             title: "Fix it".into(),
             state: "landed".into(),
+            status: String::new(),
             muted: "claude · sonnet".into(),
             changed: vec!["The thread opens on its head".into()],
             proof: vec!["cargo nextest run".into()],
@@ -109,7 +110,8 @@ fn a_drag_selects_on_its_own_frame_and_copies_only_words() {
     assert!(chat
         .notice
         .as_ref()
-        .is_some_and(|(words, _)| words.contains("copied")));
+        .is_some_and(|(words, _)| words.starts_with("Copied ")
+            && words.ends_with("Esc removes the highlight")));
     // ^ Rows that come while it is lit change nothing in its frame.
     let held = chat.select.as_ref().unwrap().paint();
     log.push(
@@ -125,7 +127,7 @@ fn a_drag_selects_on_its_own_frame_and_copies_only_words() {
     assert_eq!(chat.select.as_ref().unwrap().paint(), held);
     assert_eq!(areas.first.get(), chat.select.as_ref().unwrap().first);
     // ^ Esc lets go of it and goes no further.
-    assert!(!chat.key(&Action::InputEscape));
+    assert!(chat.key(&Action::InputEscape), "the chat stays open");
     assert!(chat.select.is_none());
     // ^ A press that does not move copies nothing.
     chat.press(areas.first.get(), rows, line, col);
@@ -189,7 +191,7 @@ fn a_looks_picture_is_cells_after_its_paragraph_and_a_link_to_its_file() {
     let first = |lines: &[String], word: &str| lines.iter().position(|line| line.contains(word));
     // ^ Not decoded: the caption alone, between the two paragraphs.
     let bare = text(&chat);
-    let caption = first(&bare, "look · l170-0.png").expect("the caption");
+    let caption = first(&bare, "picture l170-0.png").expect("the caption");
     assert!(
         first(&bare, "words before") < Some(caption) && Some(caption) < first(&bare, "words after")
     );
@@ -208,7 +210,7 @@ fn a_looks_picture_is_cells_after_its_paragraph_and_a_link_to_its_file() {
     assert_eq!(rows.len(), 6, "{drawn:?}");
     assert_eq!(
         rows.last().map(|last| last + 1),
-        first(&drawn, "look · l170-0.png")
+        first(&drawn, "picture l170-0.png")
     );
     assert!(first(&drawn, "words before") < rows.first().copied());
     chat.picture_rows.set(3);
@@ -217,4 +219,54 @@ fn a_looks_picture_is_cells_after_its_paragraph_and_a_link_to_its_file() {
         3,
         "the setting changes the layout"
     );
+}
+
+/// A look's picture in a page paged in above the window is still drawn after the window is read
+/// again, and one whose row is gone is dropped.
+#[test]
+fn a_paged_in_looks_picture_survives_the_next_read() {
+    let path = "/s/t/7/captures/l170-0.png";
+    let (mut chat, _) = short_chat(3);
+    let bitmap = Arc::new(crate::picture::Bitmap {
+        width: 8,
+        height: 4,
+        kept: (8, 4),
+        rgb: vec![90; 8 * 4 * 3],
+    });
+    let mut row = chat.all[0].clone();
+    row.key = "older".into();
+    row.unix_ms = 1;
+    row.text = format!("before\n{path}");
+    let page = View {
+        rows: vec![row],
+        oldest: Some(1),
+        pictures: HashMap::from([(path.to_string(), bitmap)]),
+        ..View::default()
+    };
+    chat.older.from = Some(100);
+    assert!(chat.add_older(Ok(page)));
+    assert!(
+        chat.pictures.contains_key(path),
+        "the page's picture is kept"
+    );
+    // ^ The window's own read knows only its rows' pictures.
+    let read = Read {
+        searched: String::new(),
+        around: None,
+        status: None,
+        deploying: None,
+        view: Some((
+            Stamp::new(),
+            Ok(View {
+                rows: chat.all[1..].to_vec(),
+                ..View::default()
+            }),
+        )),
+    };
+    chat.apply(read);
+    assert!(chat.pictures.contains_key(path), "the next read keeps it");
+    // ^ Rows that left the chat take their pictures along.
+    chat.all.retain(|row| row.key != "older");
+    chat.add_pictures(HashMap::new());
+    assert!(chat.pictures.is_empty());
 }
