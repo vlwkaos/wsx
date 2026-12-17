@@ -840,7 +840,8 @@ fn waiting_on(
             "It goes on by itself once there is space.",
             now_ms,
         ),
-        // ^ A reason with no note beyond the queue is the queue alone; a note is what the Mac lacks.
+        // ^ A reason with no note beyond the queue is the queue alone; a note is what the Mac lacks (its
+        // cores, memory or the most turns at once), which `queue_words` says.
         WaitOn::Load if queue(&waiting.reason).is_some_and(|queue| queue.note.is_none()) => words(
             "queue",
             "Waiting for its turn to start",
@@ -851,7 +852,7 @@ fn waiting_on(
         ),
         WaitOn::Load => words(
             "load",
-            "Waiting for the Mac's CPU to free up",
+            "Waiting for room on the Mac",
             Some(entered),
             &queue_words(record, &waiting.reason, "goes on first"),
             "Its turn starts by itself once the Mac has room.",

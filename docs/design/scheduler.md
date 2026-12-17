@@ -49,13 +49,16 @@ flowchart TD
   together, with no hold between starts.
 - Cost: the cores one turn adds. One number in `tasks/turn-slot/cost`, moved at each admission toward the mean cores
   of the turns past `watchSeconds` (average over the last `costTurns`); `costCores` while the file is missing.
-- A waiter looks every `pollSeconds`; only the head of the queue reads the Mac, so a turn starts within about
-  `pollSeconds` of the Mac having room.
+- A waiter looks every `pollSeconds` on its own clock; only the head of the queue reads the Mac. The turn at the head
+  starts within about `pollSeconds` of the Mac having room, and the k-th behind it after about k x `pollSeconds`
+  (each one must become the head first).
 - Starvation: the turn at the head that waited `waitSeconds` starts anyway (never past `max`).
 - The status says which: no note beyond the queue reads "Waiting for its turn to start" (`kind` `queue`), a note about
-  the Mac "Waiting for the Mac's CPU to free up" (`kind` `load`), with the `procs::blame` groups. One owner of the
+  the Mac "Waiting for room on the Mac" (`kind` `load`); the note says what is short (cores busy, with the `procs::blame` groups; free memory; the most turns at once). One owner of the
   words, `status::queue_words`.
-- Settings, `tasks.turns` of the project that asks (defaults in `TurnGate`): `headroom` 0.8 (share of cores),
+- Settings, `tasks.turns` of the owner config only, because the queue is the whole Mac's: every ticket opens the same
+  `max` slot files and applies the same limits. A project's own `tasks.turns` is refused like `tasks.boundary`
+  (defaults in `TurnGate`): `headroom` 0.8 (share of cores),
   `costCores` 1.0, `costTurns` 8, `ramMb` 1024, `watchSeconds` 30, `waitSeconds` 900, `pollSeconds` 2, `max` 16.
 - The checks and scenarios lanes keep their own rule below: their runs last minutes, so the load average fits.
 

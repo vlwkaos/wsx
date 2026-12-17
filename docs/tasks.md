@@ -46,7 +46,7 @@ Three groups: `wsx chat` talks and decides, `wsx task` runs one task's life, `ws
   | `owner` | the worker returned `blocked`, was stopped, its host restarted during a turn, or the task lost its mover (an `orphan`, see Check-run); a stored `paused` reads as `owner` | an `add` |
   | `check_run` | the worker returned `waits_on`: its turn ended on its own `check-run`, which is out; nothing is asked | the run's answer as the worker's next turn (see Check-run), or an `add` |
   | `disk` | less is free than `tasks.minFreeGb` plus the build its copy will still write ("Free disk"), or another task resumes from its disk wait | the host finds space (every 30 s) and it is first in the disk queue |
-  | `queue` / `load` | the turn waits in the turn queue behind others (`queue`), or the Mac has no room: its cores in use plus a turn's learned cost are over `tasks.turns.headroom` (`load`) | the host looks every `tasks.turns.pollSeconds` and starts the turn by itself, first in the turn queue by urgency |
+  | `load` | the turn waits in the turn queue behind others (status kind `queue`), or the Mac has no room: its cores in use plus a turn's learned cost are over `tasks.turns.headroom`, free memory is short, or `tasks.turns.max` turns run (status kind `load`) | the host looks every `tasks.turns.pollSeconds` and starts the turn by itself, first in the turn queue by urgency |
   | `hand` | the owner works in the copy (see By hand) | `handback` |
   | `plan` | a `--plan` task's first result is its plan (see Workflow) | an `add` |
   | `limit` | the agent hit its usage limit (see Claude adapter); `until_ms` names when it resumes | the host continues the session at that time, first in the limit queue |
@@ -947,7 +947,7 @@ tasks:
   profiles: { go: { detect: ["**/go.mod"], quick: "go vet ./...", scoped: "go test {units}", unit: { marker: go.mod, arg: "{dir}/..." } } }   # see Profiles
   checkTimeoutSeconds: 1200
   minFreeGb: 5                                                   # a turn also needs the build its copy will still write (Free disk)
-  turns: { headroom: 0.8, costCores: 1.0, costTurns: 8, ramMb: 1024, watchSeconds: 30, waitSeconds: 900, pollSeconds: 2, max: 16 }   # when a worker turn starts (design/scheduler.md "Turns")
+  turns: { headroom: 0.8, costCores: 1.0, costTurns: 8, ramMb: 1024, watchSeconds: 30, waitSeconds: 900, pollSeconds: 2, max: 16 }   # owner config only: when a worker turn starts (design/scheduler.md "Turns")
   reclaimBelowGb: 15                                             # free disk under which idle copies lose their build folder
   warmCopies: 8                                                  # task copies that keep their build folder (Reclaim)
   dropIdleHours: 24                                              # a copy idle this long loses it at any free disk; 0: off

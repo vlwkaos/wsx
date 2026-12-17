@@ -3,7 +3,7 @@
 
 use crate::fs_util::{write_atomic, AtomicWrite, Publish};
 use crate::model::workspace::{
-    DefaultSessionConfig, OwnerReminderConfig, ProjectConfig, Scenario, TaskConfig,
+    DefaultSessionConfig, OwnerReminderConfig, ProjectConfig, Scenario, TaskConfig, TurnGate,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -513,22 +513,28 @@ fn warn_once(warning: String) {
 /// cannot be read or parsed is an error: a task must not run with default tools.
 pub fn load_task_config(repo_path: &Path) -> Result<TaskConfig, String> {
     let mut tasks = read_tasks(&repo_path.join(PROJECT_CONFIG_FILE))?;
-    // ^ A repository must not widen its own agents' boundary: only the owner's file does.
-    if !tasks.writable.is_empty() {
-        return Err(format!(
-            "tasks.boundary is read only from the owner config ({}), not from {}",
+    // ^ A repository must not widen its own agents' boundary: only the owner's file does. The turn
+    // gate is one queue for the whole Mac, so its numbers are the owner's too (every ticket must
+    // open the same slot files and apply the same limits).
+    let owner_only = |key: &str| {
+        format!(
+            "{key} is read only from the owner config ({}), not from {}",
             owner_config_path().map_or("~/.config/wsx/wsx.config.yml".into(), |path| path
                 .display()
                 .to_string()),
             repo_path.join(PROJECT_CONFIG_FILE).display()
-        ));
+        )
+    };
+    if !tasks.writable.is_empty() {
+        return Err(owner_only("tasks.boundary"));
     }
-    // ^ The owner's workflow, stand-in agents and reminder apply to every project that names none of
-    // its own (docs/tasks.md "Workflow", "Agents").
-    let wants_owner = tasks.workflow.steps.is_empty()
-        || tasks.chats_stand_ins.is_empty()
-        || !tasks.owner_reminder_own;
-    if let Some(path) = owner_config_path().filter(|_| wants_owner) {
+    if tasks.turns != TurnGate::default() {
+        return Err(owner_only("tasks.turns"));
+    }
+    // ^ The owner's workflow and stand-in agents apply to every project that names none of its own,
+    // and the owner's reminder to every project that names none (docs/tasks.md "Workflow",
+    // "Agents").
+    if let Some(path) = owner_config_path() {
         let owner = read_tasks(&path)?;
         if tasks.workflow.steps.is_empty() {
             tasks.workflow.steps = owner.workflow.steps;
@@ -539,12 +545,14 @@ pub fn load_task_config(repo_path: &Path) -> Result<TaskConfig, String> {
         if !tasks.owner_reminder_own {
             tasks.owner_reminder = owner.owner_reminder;
         }
+        tasks.turns = owner.turns;
     }
     Ok(tasks)
 }
 
 /// `~/.config/wsx/wsx.config.yml` (or under `$XDG_CONFIG_HOME`): only its
-/// `tasks.workflow.steps` and `tasks.chats.standIns` are read.
+/// `tasks.workflow.steps`, `tasks.chats.standIns`, `tasks.ownerReminder` and `tasks.turns` are read
+/// (and `tasks.boundary`, `owner_writable`).
 /// ref: docs/tasks.md "Workflow", "Agents"
 pub(super) fn owner_config_path() -> Option<std::path::PathBuf> {
     crate::folders::user_config_dir().map(|dir| dir.join(PROJECT_CONFIG_FILE))
@@ -1405,7 +1413,6 @@ mod tests {
 
     #[test]
     fn turn_gate_has_defaults_and_takes_each_key_alone() {
-        use crate::model::workspace::TurnGate;
         let read = |yaml: &str| {
             let dir = TestDir::new("turns");
             fs::write(dir.0.join(PROJECT_CONFIG_FILE), yaml).unwrap();

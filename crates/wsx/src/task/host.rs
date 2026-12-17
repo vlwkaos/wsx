@@ -22,7 +22,7 @@ use wsx_core::config::project::{load_project_config, load_task_config};
 use wsx_core::git::{git_cmd, output_with_timeout_tail};
 use wsx_core::memory::start::{self as memory_start, Start};
 use wsx_core::memory::{manage as memory_manage, Store};
-use wsx_core::model::workspace::WorkflowStep;
+use wsx_core::model::workspace::{TurnGate, WorkflowStep};
 use wsx_core::runtime;
 use wsx_core::skill::{SkillStore, Use};
 use wsx_core::task::chat_host::asks_owner;
@@ -405,7 +405,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         disk_slot: None,
         turn_slot: None,
         load_since: None,
-        load_poll: Duration::from_secs(2),
+        load_poll: Duration::from_secs(TurnGate::default().poll_secs),
         limit_wait: None,
         limit_attempt: 0,
         limit_queue: None,

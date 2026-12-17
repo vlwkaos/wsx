@@ -301,8 +301,9 @@ pub struct OwnerReminderConfig {
     pub every_hours: u64,
 }
 
-/// `tasks.turns`: when a worker turn may start on this Mac (docs/design/scheduler.md "Turns").
-/// These defaults are their only copy.
+/// `tasks.turns`: when a worker turn may start on this Mac (docs/design/scheduler.md "Turns"). One
+/// queue serves the whole Mac, so it is read from the owner config only. These defaults are their
+/// only copy.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TurnGate {
     /// The share of the Mac's cores a start may fill: cores in use now, plus what the turns just

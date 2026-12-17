@@ -65,7 +65,7 @@ Paths: `core/` = `crates/wsx-core/src/task/`, `wsx/` = `crates/wsx/src/`, `web/`
 | waiting `owner` + `after` | `Waiting for #m to land` | task |
 | waiting `plan` | `Plan ready, waiting for you` | owner |
 | waiting `hand` | `Waiting for you to hand it back` | owner |
-| waiting `check_run` / checking / `check_slot` / `load` | `Running checks`, queue words, `Waiting for its turn to start` / `Waiting for the Mac's CPU to free up` | check or queue |
+| waiting `check_run` / checking / `check_slot` / `load` | `Running checks`, queue words, `Waiting for its turn to start` / `Waiting for room on the Mac` | check or queue |
 | waiting `limit` / `disk` | `Waiting for the usage limit` / `… disk space` | limit, disk |
 | ready, `asks` | `Waiting for your answer` | lead, or owner |
 | ready, reviewing | `Ready, under review` | review |

@@ -1,5 +1,5 @@
 //! A turn that waits is told by what holds it: behind another turn it reads as the turn queue, on
-//! a Mac without room it reads as the Mac's CPU, with the cause. One owner of the wording
+//! a Mac without room it reads as room on the Mac, with what is short. One owner of the wording
 //! (`status::queue_words`). ref: docs/design/scheduler.md "Turns"
 
 use serde_json::json;
@@ -57,5 +57,15 @@ fn a_turn_behind_another_reads_as_the_queue_and_a_busy_mac_as_the_load() {
     );
     assert_eq!(busy.kind, "load");
     assert!(busy.sentence.contains("8.4 in use"), "{}", busy.sentence);
+    // ^ Memory or the most turns at once is no CPU wait: the label says room, the note says what is short.
+    for note in [
+        "free memory 900 MB, a turn needs ~1024 MB",
+        "16 turns run, at most 16",
+    ] {
+        let short = waiting_on_load(&dir, &format!("queued for the turn slot; {note}"));
+        assert_eq!(short.kind, "load");
+        assert!(!short.label.contains("CPU"), "{}", short.label);
+        assert!(short.sentence.contains(note), "{}", short.sentence);
+    }
     let _ = fs::remove_dir_all(&state);
 }
