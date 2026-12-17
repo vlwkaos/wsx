@@ -840,12 +840,21 @@ fn waiting_on(
             "It goes on by itself once there is space.",
             now_ms,
         ),
-        WaitOn::Load => words(
-            "load",
-            "Waiting for the Mac's load to fall",
+        // ^ A reason with no note beyond the queue is the queue alone; a note is what the Mac lacks.
+        WaitOn::Load if queue(&waiting.reason).is_some_and(|queue| queue.note.is_none()) => words(
+            "queue",
+            "Waiting for its turn to start",
             Some(entered),
             &queue_words(record, &waiting.reason, "goes on first"),
-            "Its turn starts by itself once the load allows.",
+            "It starts by itself once the turns ahead of it have.",
+            now_ms,
+        ),
+        WaitOn::Load => words(
+            "load",
+            "Waiting for the Mac's CPU to free up",
+            Some(entered),
+            &queue_words(record, &waiting.reason, "goes on first"),
+            "Its turn starts by itself once the Mac has room.",
             now_ms,
         ),
         // ^ No elapsed time: it reads as the time left. The reason names the window and the
@@ -1166,15 +1175,18 @@ fn queue_words(record: &TaskRecord, reason: &str, holder_does: &str) -> String {
         // ^ Every holder is a task (`Host::slot_label`): with no label, none holds the slot.
         None => queue.holder.to_string(),
     };
-    let ahead = match queue.ahead {
-        0 => String::new(),
-        1 => ", 1 more task ahead".into(),
-        n => format!(", {n} more tasks ahead"),
+    let ahead = match (holder.is_empty(), queue.ahead) {
+        (_, 0) => String::new(),
+        (true, 1) => "1 task goes first".into(),
+        (true, n) => format!("{n} tasks go first"),
+        (false, 1) => ", 1 more task ahead".into(),
+        (false, n) => format!(", {n} more tasks ahead"),
     };
+    let first = format!("{holder}{ahead}");
     match queue.note {
-        Some(note) if holder.is_empty() => note.to_string(),
-        Some(note) => format!("{holder}{ahead}; {note}"),
-        None => format!("{holder}{ahead}"),
+        Some(note) if first.is_empty() => note.to_string(),
+        Some(note) => format!("{first}; {note}"),
+        None => first,
     }
 }
 
@@ -1236,7 +1248,7 @@ pub(crate) struct Queue<'a> {
     pub note: Option<&'a str>,
 }
 
-/// `queued for <slot>[ behind <holders>[ and <n> more]][; <note>]` (`slot.rs`).
+/// `queued for <slot>[ behind <holders>[ and <n> more]][; <n> more ahead][; <note>]` (`slot.rs`).
 pub(crate) fn queue(reason: &str) -> Option<Queue<'_>> {
     let rest = reason.strip_prefix("queued for ")?;
     let (rest, note) = match rest.split_once("; ") {
@@ -1248,6 +1260,19 @@ pub(crate) fn queue(reason: &str) -> Option<Queue<'_>> {
         .rsplit_once(" and ")
         .and_then(|(holder, more)| Some((holder, more.strip_suffix(" more")?.parse().ok()?)));
     let (holder, ahead) = more.unwrap_or((holder, 0));
+    // ^ No holder: the waiters ahead come first in the note.
+    let (note, ahead) = match (holder.is_empty(), note) {
+        (true, Some(note)) => {
+            let (first, after) = note
+                .split_once("; ")
+                .map_or((note, None), |(first, after)| (first, Some(after)));
+            match first.strip_suffix(" more ahead").map(str::parse) {
+                Some(Ok(n)) => (after, n),
+                _ => (Some(note), ahead),
+            }
+        }
+        _ => (note, ahead),
+    };
     Some(Queue {
         holder,
         ahead,

@@ -140,6 +140,8 @@ struct TasksFile {
     drop_idle_hours: Option<u64>,
     #[serde(rename = "ownerReminder", skip_serializing_if = "Option::is_none")]
     owner_reminder: Option<OwnerReminderFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turns: Option<TurnsFile>,
     /// Read from the owner config only (`owner_writable`).
     #[serde(skip_serializing_if = "Option::is_none")]
     boundary: Option<TaskBoundaryFile>,
@@ -184,6 +186,28 @@ struct OwnerReminderFile {
     first_hours: Option<u64>,
     #[serde(rename = "everyHours", skip_serializing_if = "Option::is_none")]
     every_hours: Option<u64>,
+}
+
+/// `tasks.turns` (docs/design/scheduler.md "Turns").
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+struct TurnsFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    headroom: Option<f64>,
+    #[serde(rename = "costCores", skip_serializing_if = "Option::is_none")]
+    cost_cores: Option<f64>,
+    #[serde(rename = "costTurns", skip_serializing_if = "Option::is_none")]
+    cost_turns: Option<u32>,
+    #[serde(rename = "ramMb", skip_serializing_if = "Option::is_none")]
+    ram_mb: Option<u64>,
+    #[serde(rename = "watchSeconds", skip_serializing_if = "Option::is_none")]
+    watch_secs: Option<u64>,
+    #[serde(rename = "waitSeconds", skip_serializing_if = "Option::is_none")]
+    wait_secs: Option<u64>,
+    #[serde(rename = "pollSeconds", skip_serializing_if = "Option::is_none")]
+    poll_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max: Option<usize>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -711,6 +735,48 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
                 return Err(format!("tasks.ownerReminder.{key} must be 1..={max}"));
             }
             *into = hours;
+        }
+    }
+    if let Some(turns) = file.turns {
+        let set = &mut config.turns;
+        if let Some(share) = turns.headroom {
+            if !(0.1..=1.0).contains(&share) {
+                return Err("tasks.turns.headroom must be 0.1..=1".into());
+            }
+            set.headroom = share;
+        }
+        if let Some(cores) = turns.cost_cores {
+            if !(0.1..=64.0).contains(&cores) {
+                return Err("tasks.turns.costCores must be 0.1..=64".into());
+            }
+            set.cost_cores = cores;
+        }
+        let within = |key: &str, value: u64, min: u64, max: u64| {
+            (min..=max)
+                .contains(&value)
+                .then_some(value)
+                .ok_or_else(|| format!("tasks.turns.{key} must be {min}..={max}"))
+        };
+        if let Some(n) = turns.cost_turns {
+            set.cost_turns = within("costTurns", n.into(), 1, 1000)? as u32;
+        }
+        if let Some(mb) = turns.ram_mb {
+            set.ram_mb = within("ramMb", mb, 0, 1 << 20)?;
+        }
+        if let Some(secs) = turns.watch_secs {
+            set.watch_secs = within("watchSeconds", secs, 0, 3600)?;
+        }
+        if let Some(secs) = turns.wait_secs {
+            set.wait_secs = within("waitSeconds", secs, 0, 86_400)?;
+        }
+        if let Some(secs) = turns.poll_secs {
+            set.poll_secs = within("pollSeconds", secs, 1, 60)?;
+        }
+        if let Some(max) = turns.max {
+            if !(1..=64).contains(&max) {
+                return Err("tasks.turns.max must be 1..=64".into());
+            }
+            set.max = max;
         }
     }
     if let Some(mb) = file.capture_budget_mb {
@@ -1334,6 +1400,36 @@ mod tests {
     impl Drop for TestDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn turn_gate_has_defaults_and_takes_each_key_alone() {
+        use crate::model::workspace::TurnGate;
+        let read = |yaml: &str| {
+            let dir = TestDir::new("turns");
+            fs::write(dir.0.join(PROJECT_CONFIG_FILE), yaml).unwrap();
+            read_tasks(&dir.0.join(PROJECT_CONFIG_FILE)).map(|config| config.turns)
+        };
+        let default = TurnGate::default();
+        assert_eq!(read("tasks: {}\n"), Ok(default));
+        assert_eq!(
+            read("tasks:\n  turns: { headroom: 0.5, waitSeconds: 60, max: 4 }\n"),
+            Ok(TurnGate {
+                headroom: 0.5,
+                wait_secs: 60,
+                max: 4,
+                ..default
+            })
+        );
+        for bad in [
+            "headroom: 0",
+            "pollSeconds: 0",
+            "max: 65",
+            "costCores: .nan",
+        ] {
+            let yaml = format!("tasks:\n  turns: {{ {bad} }}\n");
+            assert!(read(&yaml).is_err(), "{bad}");
         }
     }
 

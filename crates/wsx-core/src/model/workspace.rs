@@ -134,6 +134,8 @@ pub struct TaskConfig {
     pub drop_idle_hours: u64,
     /// `tasks.ownerReminder`: when the owner is reminded of a task that waits on them.
     pub owner_reminder: OwnerReminderConfig,
+    /// `tasks.turns`: the gate a worker turn starts through.
+    pub turns: TurnGate,
     /// The project's file names it; else the owner config's applies (`config::reminder`).
     pub owner_reminder_own: bool,
     /// `tasks.boundary.writable`, read from the owner config only: folders under `/Volumes`
@@ -299,6 +301,47 @@ pub struct OwnerReminderConfig {
     pub every_hours: u64,
 }
 
+/// `tasks.turns`: when a worker turn may start on this Mac (docs/design/scheduler.md "Turns").
+/// These defaults are their only copy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnGate {
+    /// The share of the Mac's cores a start may fill: cores in use now, plus what the turns just
+    /// started still owe, plus what this turn is expected to add, stay under it.
+    pub headroom: f64,
+    /// What a turn is expected to add, in cores, until a measurement of turns replaces it.
+    pub cost_cores: f64,
+    /// How many recent measurements the learned cost averages over.
+    pub cost_turns: u32,
+    /// Free memory a turn needs, in MiB.
+    pub ram_mb: u64,
+    /// A started turn counts with its expected cost this long, or until its CPU is seen.
+    pub watch_secs: u64,
+    /// A turn at the head of the queue that waited this long starts anyway.
+    pub wait_secs: u64,
+    /// How often a waiting turn looks again.
+    pub poll_secs: u64,
+    /// The most turns that run at once.
+    pub max: usize,
+}
+
+// ^ The config rejects a NaN, so the floats compare as a total order.
+impl Eq for TurnGate {}
+
+impl Default for TurnGate {
+    fn default() -> Self {
+        Self {
+            headroom: 0.8,
+            cost_cores: 1.0,
+            cost_turns: 8,
+            ram_mb: 1024,
+            watch_secs: 30,
+            wait_secs: 15 * 60,
+            poll_secs: 2,
+            max: 16,
+        }
+    }
+}
+
 impl OwnerReminderConfig {
     /// The longest delay a config may name; a sent reminder's key is kept at least this long.
     pub const MAX_HOURS: u64 = 30 * 24;
@@ -340,6 +383,7 @@ impl Default for TaskConfig {
             warm_copies: 8,
             drop_idle_hours: 24,
             owner_reminder: OwnerReminderConfig::default(),
+            turns: TurnGate::default(),
             owner_reminder_own: false,
             writable: Vec::new(),
             capture_budget_mb: DEFAULT_CAPTURE_BUDGET_MB,

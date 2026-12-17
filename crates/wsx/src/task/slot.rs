@@ -3,7 +3,8 @@
 //! Mac, urgency); this file holds the runs. The `checks` lane takes plain checks, one at a
 //! time; the `scenarios` lane the slow end-to-end ones, up to `schedule::MAX_SCENARIO_RUNS` at once.
 //! The disk and limit queues (`tasks/disk-slot/`) use the same tickets with one slot and no rule:
-//! one task resumes at a time, and holds the slot for a short settle time.
+//! one task resumes at a time, and holds the slot for a short settle time. The `turns` lane
+//! holds one slot per running worker turn, for the turn's life (`schedule::decide_turn`).
 //! ref: docs/tasks.md "Checks, revisions and report", docs/design/scheduler.md
 //!
 //! A slot is an `flock` on `tasks/<queue>/slot.lock`, which the kernel drops with the process,
@@ -18,9 +19,11 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
+use wsx_core::fs_util::{write_atomic, AtomicWrite};
+use wsx_core::model::workspace::TurnGate;
 pub use wsx_core::task::schedule::Priority;
-use wsx_core::task::schedule::{self, Verdict};
-use wsx_core::task::{now_unix_ms, store};
+use wsx_core::task::schedule::{self, Running, TurnLane, Verdict};
+use wsx_core::task::{now_unix_ms, procs, store};
 
 const POLL: Duration = Duration::from_millis(250);
 const SLOT_FILE: &str = "slot.lock";
@@ -32,8 +35,7 @@ pub enum Lane {
     Checks,
     /// A worker's `check-run` that names a scenario.
     Scenarios,
-    /// The start of a worker turn, one at a time, `schedule::SETTLE`
-    /// apart, while the load allows.
+    /// A worker turn, from its start to its end, while the Mac has room (`schedule::decide_turn`).
     Turns,
 }
 
@@ -46,7 +48,8 @@ impl Lane {
         }
     }
 
-    /// The most runs of the lane at once; `WSX_SCENARIO_SLOTS` lowers it (a fixture sets 1).
+    /// The most runs of the lane at once; `WSX_SCENARIO_SLOTS` lowers it (a fixture sets 1). The
+    /// turns lane's width is `tasks.turns.max` (`Want::width`).
     fn max(self) -> usize {
         match self {
             Lane::Checks | Lane::Turns => 1,
@@ -81,6 +84,8 @@ pub struct Want {
     pub priority: Priority,
     /// `tasks.minFreeGb` in MiB, which a second run leaves free.
     pub min_free_mb: u64,
+    /// `tasks.turns`, for the turns lane.
+    pub gate: TurnGate,
 }
 
 impl Want {
@@ -89,7 +94,17 @@ impl Want {
             lane,
             priority,
             min_free_mb: 0,
+            gate: TurnGate::default(),
         }
+    }
+
+    /// A place in the lane's queue.
+    pub fn ticket(&self) -> io::Result<Ticket> {
+        let width = match self.lane {
+            Lane::Turns => self.gate.max,
+            lane => lane.max(),
+        };
+        Ticket::join(self.lane.queue(), self.lane.what(), width, self.priority)
     }
 }
 
@@ -107,8 +122,7 @@ fn try_lock(file: &File) -> bool {
 /// Wait for a slot. `label` names the holder to the waiters (`demo t3`); `queued` hears each new
 /// reason this run waits, never when the slot is free at once.
 pub fn take(want: &Want, label: &str, mut queued: impl FnMut(String)) -> io::Result<Slot> {
-    let lane = want.lane;
-    let ticket = Ticket::join(lane.queue(), lane.what(), lane.max(), want.priority)?;
+    let ticket = want.ticket()?;
     let mut load_since = None;
     let mut said = String::new();
     loop {
@@ -134,24 +148,103 @@ pub fn admit(
     load_since: &mut Option<Instant>,
 ) -> Result<Slot, String> {
     let lane = want.lane;
-    ticket.try_take_by(label, |held| {
+    if matches!(lane, Lane::Turns) {
+        return admit_turn(ticket, want, label, load_since);
+    }
+    ticket.try_take_by(label, true, |held| {
         schedule::decide(&schedule::Lane {
             machine: schedule::sample(&store::state_dir()),
             holders: held.holders,
             fresh: held.fresh,
             ahead: held.ahead,
             waited: schedule::load_waited(load_since, held.holders + held.ahead == 0),
-            ptys: !matches!(lane, Lane::Turns) && ruled(),
-            paced: matches!(lane, Lane::Scenarios | Lane::Turns) && ruled(),
+            ptys: ruled(),
+            paced: matches!(lane, Lane::Scenarios) && ruled(),
             max: lane.max(),
             min_free_mb: want.min_free_mb,
         })
     })
 }
 
+/// The turns lane: a turn starts when the Mac has room now (`schedule::decide_turn`). Only the
+/// head of the queue reads the Mac; the running turns' CPU comes from the reading by their
+/// holder labels, and each admission folds the cores the older ones use into the learned cost.
+fn admit_turn(
+    ticket: &Ticket,
+    want: &Want,
+    label: &str,
+    load_since: &mut Option<Instant>,
+) -> Result<Slot, String> {
+    let gate = want.gate;
+    ticket.try_take_by(label, false, |held| {
+        let waited = schedule::load_waited(load_since, held.ahead == 0);
+        if held.ahead > 0 {
+            return Verdict::Wait(None);
+        }
+        let machine = schedule::sample(&store::state_dir());
+        let usage = procs::usage(Duration::from_secs(gate.poll_secs));
+        let cost = turn_cost(&gate);
+        let lane = TurnLane {
+            machine,
+            gate,
+            in_use: usage
+                .as_ref()
+                .map_or(machine.load1.min(machine.cores as f64), |usage| usage.total),
+            running: held
+                .running
+                .iter()
+                .map(|(holder, age)| Running {
+                    age: *age,
+                    cores: usage.as_ref().map_or(0.0, |usage| usage.cores_of(holder)),
+                })
+                .collect(),
+            cost,
+            ahead: held.ahead,
+            waited,
+        };
+        let verdict = schedule::decide_turn(&lane);
+        if verdict == Verdict::Go {
+            let seen: Vec<f64> = lane
+                .running
+                .iter()
+                .filter(|turn| turn.age >= Duration::from_secs(gate.watch_secs))
+                .map(|turn| turn.cores)
+                .collect();
+            let next = schedule::learned(&gate, cost, &seen, machine.cores);
+            if next != cost {
+                let _ = write_atomic(
+                    &cost_file(),
+                    next.to_string().as_bytes(),
+                    AtomicWrite::replace(),
+                );
+            }
+        }
+        verdict
+    })
+}
+
+/// The learned cost of a turn in cores: one number in `tasks/turn-slot/cost`, the setting's seed
+/// while the file is missing or unreadable.
+fn turn_cost(gate: &TurnGate) -> f64 {
+    fs::read_to_string(cost_file())
+        .ok()
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|cost| cost.is_finite() && *cost > 0.0)
+        .unwrap_or(gate.cost_cores)
+}
+
+fn cost_file() -> PathBuf {
+    store::state_dir()
+        .join("tasks")
+        .join(Lane::Turns.queue())
+        .join("cost")
+}
+
 /// The slots of a lane as a waiter sees them.
 pub struct Held {
     pub holders: usize,
+    /// The holders and how long each has held its slot.
+    pub running: Vec<(String, Duration)>,
     /// The holders that took their slot less than `schedule::SETTLE` ago.
     pub fresh: usize,
     pub ahead: usize,
@@ -221,17 +314,19 @@ impl Ticket {
     /// The slot when no live ticket is ahead and nobody holds it, else the reason it waits.
     /// The disk and limit queues take it this way: one slot, no rule.
     pub fn try_take(&self, label: &str) -> Result<Slot, String> {
-        self.try_take_by(label, |held| match held.ahead + held.holders {
+        self.try_take_by(label, true, |held| match held.ahead + held.holders {
             0 => Verdict::Go,
             _ => Verdict::Wait(None),
         })
     }
 
     /// The slot when `decide` says go and a slot is free, else the reason the run waits:
-    /// "queued for <slot> behind <holders>[ and <n> more][; <note>]".
+    /// "queued for <slot> behind <holders>[ and <n> more][; <note>]"; a lane whose holders do not
+    /// block the run (`names_holders` false: turns) names none.
     pub fn try_take_by(
         &self,
         label: &str,
+        names_holders: bool,
         decide: impl FnOnce(&Held) -> Verdict,
     ) -> Result<Slot, String> {
         let ahead = live_ahead(&self.dir, &self.name);
@@ -247,8 +342,13 @@ impl Ticket {
             .iter()
             .filter(|(_, at)| at.elapsed().unwrap_or_default() < schedule::SETTLE)
             .count();
+        let running = held
+            .iter()
+            .map(|(label, at)| (label.clone(), at.elapsed().unwrap_or_default()))
+            .collect();
         let note = match decide(&Held {
             holders: held.len(),
+            running,
             fresh,
             ahead,
         }) {
@@ -270,6 +370,7 @@ impl Ticket {
         // ^ A slot whose lock is free names no holder: its file keeps the last one's label.
         let holders = held
             .into_iter()
+            .filter(|_| names_holders)
             .map(|(label, _)| label)
             .collect::<Vec<_>>()
             .join(", ");
@@ -352,5 +453,37 @@ mod tests {
         assert_eq!(order, [1, 2, 2, 3, 4]);
         // Within a priority the earlier arrival goes first.
         assert!(queue[1] < queue[2] && queue[1].contains("0000000000000002"));
+    }
+
+    #[test]
+    fn a_turn_slot_is_held_per_turn_and_no_holder_blocks_the_next() {
+        let state = std::env::temp_dir().join(format!("wsx-turn-slot-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&state);
+        fs::create_dir_all(&state).unwrap();
+        // SAFETY: this test is the only one that reads the environment, in its own process under nextest.
+        unsafe { std::env::set_var("XDG_STATE_HOME", &state) };
+        let want = Want::new(Lane::Turns, Priority::Normal);
+        let tickets: Vec<Ticket> = (0..4).map(|_| want.ticket().unwrap()).collect();
+        // Three turns take a slot each, one after the other, and each sees the ones before it.
+        let slots: Vec<Slot> = tickets[..3]
+            .iter()
+            .enumerate()
+            .map(|(n, ticket)| {
+                ticket
+                    .try_take_by(&format!("demo t{n}"), false, |held| {
+                        assert_eq!(held.running.len(), n);
+                        Verdict::Go
+                    })
+                    .unwrap()
+            })
+            .collect();
+        // The fourth is told to wait by the rule; the running turns are not named as the cause.
+        let reason = tickets[3]
+            .try_take_by("demo t3", false, |_| Verdict::Wait(None))
+            .err()
+            .unwrap();
+        assert_eq!(reason, "queued for the turn slot; 3 more ahead");
+        drop(slots);
+        let _ = fs::remove_dir_all(&state);
     }
 }

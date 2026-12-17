@@ -1,7 +1,8 @@
 //! What loads this Mac: the CPU the processes use, grouped by whose work they are (a task's working
 //! copy and the runs it started, wsxd, the live web site, a chat's agent, the rest). The agents'
 //! boundary refuses `ps` and `top`; the host and wsxd read the process table with libproc, so a load
-//! wait and the `this-mac` panel name the cause. One reading serves both: at most one per `FRESH`.
+//! wait and the `this-mac` panel name the cause, and the turn gate reads the cores in use now from
+//! it (`usage`). One reading serves all: at most one per the age its reader accepts.
 //! ref: docs/design/scheduler.md "Sample"
 
 use super::store::{self, TaskDir};
@@ -149,12 +150,29 @@ pub fn group(table: &[Proc], owners: &Owners) -> Vec<Group> {
     groups
 }
 
+/// The cores in use now, in all and by owner (the busiest first, none under 0 cores).
+#[derive(Clone, Debug, Default)]
+pub struct Usage {
+    pub total: f64,
+    pub groups: Vec<Group>,
+}
+
+impl Usage {
+    /// The cores one owner uses (`wsx t551`, the same label a queue holder carries); 0 for none.
+    pub fn cores_of(&self, name: &str) -> f64 {
+        self.groups
+            .iter()
+            .find(|group| group.name == name)
+            .map_or(0.0, |group| group.cores)
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// The CPU time (ns) of each process at the last reading, by pid and start time.
     cpu: HashMap<(i32, u64, u64), u64>,
     at: Option<Instant>,
-    shown: Vec<Group>,
+    shown: Option<Usage>,
     shown_at: Option<Instant>,
     /// Each task's folders by project and number: a record is read once.
     known: HashMap<(String, u32), (Vec<PathBuf>, String)>,
@@ -162,16 +180,25 @@ struct State {
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 
-/// The busiest groups now, at most `n` of them over `SHOWN_CORES`. A reading takes a new sample
-/// only when the last is older than `FRESH`; the first one waits `COLD_GAP` for the difference.
-/// Empty where the system gives no process table (not macOS).
-pub fn top_groups(n: usize) -> Vec<Group> {
+/// The CPU in use now, from a reading at most `max_age` old (a new one takes a new sample; the
+/// first waits `COLD_GAP` for the difference). None where the system gives no process table (not
+/// macOS).
+pub fn usage(max_age: Duration) -> Option<Usage> {
     let mut state = STATE.lock().unwrap_or_else(PoisonError::into_inner);
-    if state.shown_at.is_none_or(|at| at.elapsed() >= FRESH) {
+    if state.shown_at.is_none_or(|at| at.elapsed() >= max_age) {
         state.refresh();
     }
-    let shown = state.shown.iter().filter(|g| g.cores >= SHOWN_CORES);
-    shown.take(n).cloned().collect()
+    state.shown.clone()
+}
+
+/// The busiest groups now, at most `n` of them over `SHOWN_CORES`; a reading is used for `FRESH`.
+pub fn top_groups(n: usize) -> Vec<Group> {
+    let groups = usage(FRESH).map(|usage| usage.groups).unwrap_or_default();
+    groups
+        .into_iter()
+        .filter(|g| g.cores >= SHOWN_CORES)
+        .take(n)
+        .collect()
 }
 
 /// The groups as a load wait says them: "t551 wsx 6.1 cores (nextest 5.0, rustc 0.9), outside 2.1
@@ -214,7 +241,13 @@ impl State {
         self.cpu = rows.iter().map(|row| (row.key, row.ns)).collect();
         self.at = Some(now);
         let owners = self.owners();
-        self.shown = group(&table, &owners);
+        self.shown = (!table.is_empty()).then(|| {
+            let groups = group(&table, &owners);
+            Usage {
+                total: groups.iter().map(|group| group.cores).sum(),
+                groups,
+            }
+        });
         self.shown_at = Some(now);
     }
 

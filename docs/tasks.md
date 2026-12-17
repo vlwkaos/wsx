@@ -344,7 +344,7 @@ A worker commits every change to the repository. A deliverable that belongs outs
 
 A `ready` revision that changed nothing (`paths_total` 0) is never reviewed or landed by itself: its status has kind `unchanged`, the owner's button is Close instead of Land (`view::owner_actions`), and `wsx task close <n>` ends it. Under auto land nothing else would move it, so it wakes its chat ("Chat host").
 
-**Check slot.** Machine-wide, two lanes (policy and widths: [scheduler](design/scheduler.md), `wsx_core::task::schedule`): `checks`, one at a time, for `tasks.checks` runs and plain `check-run`s; `scenarios`, load-bounded and at most 3 (`WSX_SCENARIO_SLOTS` lowers it), for runs that name a scenario. Worker turns also queue (`turn-slot`, `waiting.on: load`). Slots are `flock`s (`slot.rs`), so a dead host never blocks. Order: landing checks, runs another task waits for, owner-made tasks, the rest. A `check-run` of only plain `cargo fmt`, `build` or `check` commands skips the queue. A waiting run shows `waiting: {on: check_slot}` and logs `check_queued`; timeouts count from the start.
+**Check slot.** Machine-wide, two lanes (policy and widths: [scheduler](design/scheduler.md), `wsx_core::task::schedule`): `checks`, one at a time, for `tasks.checks` runs and plain `check-run`s; `scenarios`, load-bounded and at most 3 (`WSX_SCENARIO_SLOTS` lowers it), for runs that name a scenario. Worker turns have their own lane (`turn-slot`, `waiting.on: load`): a turn starts when the Mac has room now, several at once, and holds a slot while it runs (`tasks.turns`). Slots are `flock`s (`slot.rs`), so a dead host never blocks. Order: landing checks, runs another task waits for, owner-made tasks, the rest. A `check-run` of only plain `cargo fmt`, `build` or `check` commands skips the queue. A waiting run shows `waiting: {on: check_slot}` and logs `check_queued`; timeouts count from the start.
 
 **Time.** Each check result (log events, `result.json`, `show --json`, the ledger) has `ms`, `queued_ms` (slot wait) and, when reused, `stored: true` with that run's `ms`.
 
@@ -947,6 +947,7 @@ tasks:
   profiles: { go: { detect: ["**/go.mod"], quick: "go vet ./...", scoped: "go test {units}", unit: { marker: go.mod, arg: "{dir}/..." } } }   # see Profiles
   checkTimeoutSeconds: 1200
   minFreeGb: 5                                                   # a turn also needs the build its copy will still write (Free disk)
+  turns: { headroom: 0.8, costCores: 1.0, costTurns: 8, ramMb: 1024, watchSeconds: 30, waitSeconds: 900, pollSeconds: 2, max: 16 }   # when a worker turn starts (design/scheduler.md "Turns")
   reclaimBelowGb: 15                                             # free disk under which idle copies lose their build folder
   warmCopies: 8                                                  # task copies that keep their build folder (Reclaim)
   dropIdleHours: 24                                              # a copy idle this long loses it at any free disk; 0: off

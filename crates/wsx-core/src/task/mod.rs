@@ -147,8 +147,8 @@ pub enum WaitOn {
     /// The owner works in the working copy; nothing runs until `handback`.
     /// ref: docs/tasks.md "By hand"
     Hand,
-    /// The Mac's load: a worker turn waits in the turn queue until the load per core is under
-    /// `schedule::START_LOAD` ; the host starts it by itself.
+    /// The Mac's room: a worker turn waits in the turn queue (behind the turns ahead, or until the
+    /// cores in use allow, `schedule::decide_turn`); the host starts it by itself.
     /// ref: docs/design/scheduler.md
     Load,
     /// The machine's check slot: a `checking` task, or a worker's `check-run`, waits for the

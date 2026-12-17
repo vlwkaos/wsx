@@ -110,7 +110,7 @@ const MAX_REVIEW_ROUNDS: u32 = 2;
 const REVIEW_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// What waits for free disk, resumed once `tasks.minFreeGb` is free again; a turn held for the
-/// load (`wait_for_load`) rides the same wait.
+/// Mac (`wait_for_load`) rides the same wait.
 enum DiskWait {
     Turn(String),
     Checks,
@@ -274,8 +274,12 @@ struct Host {
     /// resume, with when it took it: held for `disk_settle()` or until its turn or checks end.
     disk_queue: Option<slot::Ticket>,
     disk_slot: Option<(slot::Slot, Instant)>,
-    /// When the turn held in the turn queue (`wait_for_load`) began to wait.
+    /// The place of a turn in the machine's turn queue is `disk_queue`; this is the slot it holds
+    /// for the life of the turn (dropped when no turn runs), and when it began to wait.
+    turn_slot: Option<slot::Slot>,
     load_since: Option<Instant>,
+    /// How often the turn in the queue looks again (`tasks.turns.pollSeconds`).
+    load_poll: Duration,
     limit_wait: Option<LimitWait>,
     /// Usage limits in a row, for the backoff when no reset time is known.
     limit_attempt: u32,
@@ -399,7 +403,9 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         disk_wait: None,
         disk_queue: None,
         disk_slot: None,
+        turn_slot: None,
         load_since: None,
+        load_poll: Duration::from_secs(2),
         limit_wait: None,
         limit_attempt: 0,
         limit_queue: None,
@@ -563,6 +569,7 @@ impl Host {
             // ref: docs/tasks.md "Claude adapter"
             if self.turn.is_none() {
                 self.limit_slot = None;
+                self.turn_slot = None;
             }
             if self
                 .disk_slot
@@ -572,10 +579,14 @@ impl Host {
                 self.disk_slot = None;
             }
             // ^ On a deadline, not after a quiet spell: status calls arrive all the time.
+            let poll = match self.record.waiting.as_ref().map(|waiting| waiting.on) {
+                Some(WaitOn::Load) => self.load_poll,
+                _ => disk_poll(),
+            };
             let disk_due = self
                 .disk_wait
                 .as_ref()
-                .map(|_| disk_poll().saturating_sub(disk_checked.elapsed()));
+                .map(|_| poll.saturating_sub(disk_checked.elapsed()));
             let settle_due = self
                 .disk_slot
                 .as_ref()
@@ -2800,18 +2811,25 @@ impl Host {
         true
     }
 
-    /// A turn starts only when the scheduler lets it (the load, in the
-    /// order of `schedule::urgency`), one at a time `disk_settle()` apart so the next sees the
-    /// load this one adds. The turn waits in the `turn` queue and resumes by itself; its text
-    /// joins `disk_wait` like a turn held for disk. True when it waits.
+    /// The turns' queue place for this task, with `tasks.turns` of its project.
+    fn turn_want(&self) -> Want {
+        let mut want = Want::new(Lane::Turns, self.urgency());
+        want.gate = self.settings().turns;
+        want
+    }
+
+    /// A turn starts only when the Mac has room now (`schedule::decide_turn`, in the order of
+    /// `schedule::urgency`); turns that fit start together. It holds a turn slot for its life. A
+    /// turn that waits keeps its place in the turn queue and resumes by itself; its text joins
+    /// `disk_wait` like a turn held for disk. True when it waits.
     /// ref: docs/design/scheduler.md
     fn wait_for_load(&mut self, what: DiskWait) -> bool {
         // ^ A fixture (`WSX_SCENARIO_SLOTS`) starts its turns at once: its tests read the first wait.
-        if self.disk_slot.is_some() || !slot::ruled() {
+        if self.turn_slot.is_some() || !slot::ruled() {
             return false;
         }
-        let want = Want::new(Lane::Turns, self.urgency());
-        let ticket = match slot::Ticket::join("turn-slot", "the turn slot", 1, want.priority) {
+        let want = self.turn_want();
+        let ticket = match want.ticket() {
             Ok(ticket) => ticket,
             Err(error) => {
                 self.say(&format!("cannot join the turn queue: {error}"));
@@ -2820,13 +2838,14 @@ impl Host {
         };
         match slot::admit(&ticket, &want, &self.slot_label(), &mut self.load_since) {
             Ok(taken) => {
-                self.disk_slot = Some((taken, Instant::now()));
+                self.turn_slot = Some(taken);
                 false
             }
             Err(reason) => {
                 self.disk_queue = Some(ticket);
                 self.disk_wait = Some(what);
-                self.say(&format!("waiting for the load: {reason}"));
+                self.load_poll = Duration::from_secs(want.gate.poll_secs);
+                self.say(&format!("waiting in the turn queue: {reason}"));
                 self.wait(WaitOn::Load, reason);
                 true
             }
@@ -2847,12 +2866,15 @@ impl Host {
         }
         if let Some(queue) = &self.disk_queue {
             let label = self.slot_label();
-            let want = Want::new(Lane::Turns, self.urgency());
-            let taken = match self.record.waiting.as_ref().map(|waiting| waiting.on) {
-                Some(WaitOn::Load) => slot::admit(queue, &want, &label, &mut self.load_since),
-                _ => queue.try_take(&label),
+            let on_load =
+                self.record.waiting.as_ref().map(|waiting| waiting.on) == Some(WaitOn::Load);
+            let want = self.turn_want();
+            let taken = match on_load {
+                true => slot::admit(queue, &want, &label, &mut self.load_since),
+                false => queue.try_take(&label),
             };
             match taken {
+                Ok(taken) if on_load => self.turn_slot = Some(taken),
                 Ok(taken) => self.disk_slot = Some((taken, Instant::now())),
                 Err(reason) => {
                     // ^ Not again for new CPU figures in a load reason (`schedule::wait_key`).

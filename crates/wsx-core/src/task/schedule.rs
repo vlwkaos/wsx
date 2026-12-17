@@ -1,10 +1,11 @@
-//! The machine's scheduler: when a heavy run (a scenario round, a task's checks) may start on
-//! this Mac, and in which order the waiting runs go. Plain rules over plain
+//! The machine's scheduler: when a heavy run (a scenario round, a task's checks) or a worker's
+//! turn may start on this Mac, and in which order the waiting runs go. Plain rules over plain
 //! facts; the lock files and tickets that hold the runs are `crates/wsx/src/task/slot.rs`.
 //! ref: docs/design/scheduler.md, docs/tasks.md "Check slot"
 
 use super::status::Waiter;
 use super::{Actor, TaskRecord};
+use crate::model::workspace::TurnGate;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,8 @@ use std::time::{Duration, Instant};
 pub const MAX_SCENARIO_RUNS: usize = 3;
 
 // ^ Measured limits (docs/design/scheduler.md "Measured"). Load is the 1-minute average per core.
-/// A first run starts under this load; a run that waited `LOAD_WAIT` starts anyway.
+/// A first run starts under this load; a run that waited `LOAD_WAIT` starts anyway. (The turn
+/// gate's numbers are `tasks.turns`, `TurnGate`.)
 const START_LOAD: f64 = 2.5;
 const LOAD_WAIT: Duration = Duration::from_secs(15 * 60);
 /// A run beside another starts under this load, with this much memory and disk free, and when the
@@ -175,12 +177,12 @@ pub struct Lane {
     pub ahead: usize,
     /// How long the run has waited for the load with the lane free (`load_waited`).
     pub waited: Duration,
-    /// Whether the PTY rule holds the lane's runs: off for the turn lane and with the machine
-    /// rules off.
+    /// Whether the PTY rule holds the lane's runs: off with the machine rules off.
     pub ptys: bool,
     /// The load, memory and disk rule sets the width. Off, the lane is first come, first served with
     /// its `max` slots: the checks lane, and a scenarios lane whose width the owner fixed
-    /// (`WSX_SCENARIO_SLOTS`, which every fixture sets).
+    /// (`WSX_SCENARIO_SLOTS`, which every fixture sets). Worker turns have their own rule
+    /// (`decide_turn`).
     pub paced: bool,
     /// The slots the lane has.
     pub max: usize,
@@ -199,7 +201,7 @@ pub enum Verdict {
 /// A wait reason without its list of the busiest groups: the CPU figures change at each reading, and
 /// a waiter says its reason again only when the rest changes.
 pub fn wait_key(reason: &str) -> String {
-    match (reason.find(" ("), reason.find("), ")) {
+    match (reason.find(" ("), reason.rfind("), ")) {
         (Some(from), Some(to)) if from < to => format!("{}{}", &reason[..from], &reason[to + 1..]),
         _ => reason.to_string(),
     }
@@ -225,6 +227,83 @@ fn pty_wait(lane: &Lane, free: Option<u64>) -> Option<String> {
     Some(format!(
         "waiting for PTYs: {free} free, a run needs ~{need}"
     ))
+}
+
+/// A worker turn that runs: how long ago it started and the cores its owner uses now.
+#[derive(Clone, Copy, Debug)]
+pub struct Running {
+    pub age: Duration,
+    pub cores: f64,
+}
+
+/// The turn gate as a waiter at the head of the queue sees it.
+pub struct TurnLane {
+    pub machine: Machine,
+    pub gate: TurnGate,
+    /// The cores in use now (`procs::usage`; the load average where the system gives no table).
+    pub in_use: f64,
+    pub running: Vec<Running>,
+    /// What a turn is expected to add, in cores (`learned`).
+    pub cost: f64,
+    pub ahead: usize,
+    /// How long the turn has been at the head of the queue without room (`load_waited`).
+    pub waited: Duration,
+}
+
+/// Whether a worker turn starts now. Measured room, not a fixed hold: the cores in use now, plus
+/// what each turn started less than `watch` ago still owes of its expected cost (until its own
+/// CPU shows), plus this turn's cost, stay under the headroom, and memory covers the same count.
+/// Turns that fit start together. A turn at the head that waited `wait` starts anyway.
+pub fn decide_turn(lane: &TurnLane) -> Verdict {
+    let gate = &lane.gate;
+    if lane.ahead > 0 {
+        return Verdict::Wait(None);
+    }
+    if lane.running.len() >= gate.max {
+        return Verdict::Wait(Some(format!(
+            "{} turns run, at most {}",
+            lane.running.len(),
+            gate.max
+        )));
+    }
+    if lane.waited >= Duration::from_secs(gate.wait_secs) {
+        return Verdict::Go;
+    }
+    let young = lane
+        .running
+        .iter()
+        .filter(|turn| turn.age < Duration::from_secs(gate.watch_secs));
+    let owed: f64 = young
+        .clone()
+        .map(|turn| (lane.cost - turn.cores).max(0.0))
+        .sum();
+    let cores = lane.machine.cores as f64;
+    let limit = gate.headroom * cores;
+    if lane.in_use + owed + lane.cost > limit {
+        // ^ The figures that change at each reading sit in the parentheses (`wait_key`).
+        let blame = super::procs::blame(3).map_or_else(String::new, |b| format!(": {b}"));
+        return Verdict::Wait(Some(format!(
+            "the Mac's {} cores are busy ({:.1} in use{blame}), a turn adds ~{:.1}, it starts under {limit:.1}",
+            lane.machine.cores, lane.in_use, lane.cost
+        )));
+    }
+    let need = (young.count() as u64 + 1) * gate.ram_mb;
+    match lane.machine.free_ram_mb {
+        Some(free) if free < need => Verdict::Wait(Some(format!(
+            "free memory {free} MB, a turn needs ~{need} MB"
+        ))),
+        _ => Verdict::Go,
+    }
+}
+
+/// The turn cost after one more measurement: the running average over the last `gate.cost_turns`,
+/// moved toward the mean cores the turns that run (past `watch`) use now. Never over the Mac's cores.
+pub fn learned(gate: &TurnGate, cost: f64, seen: &[f64], cores: usize) -> f64 {
+    if seen.is_empty() {
+        return cost;
+    }
+    let mean = seen.iter().sum::<f64>() / seen.len() as f64;
+    (cost + (mean - cost) / f64::from(gate.cost_turns.max(1))).clamp(0.1, cores as f64)
 }
 
 /// Whether the run starts now or waits for the lane. A lane starts a first run when the load
