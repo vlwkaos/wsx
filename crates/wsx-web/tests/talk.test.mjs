@@ -73,4 +73,10 @@ test("an opened exchange says each message's way under it, and its head spans th
   assert.match(ways(said("chat:wsx", at))[0], /^from wsx · /);
   assert.match(talkSpan([{ unix_ms: at }, { unix_ms: at + 3_600_000 }]), /–/);
   assert.doesNotMatch(talkSpan([{ unix_ms: at }, { unix_ms: at + 1000 }]), /–/);
+  // ^ A day before today: the date shows once when both ends are of that day, twice across days.
+  const day = new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
+  const dates = (span) => span.split(day).length - 1;
+  assert.equal(dates(talkSpan([{ unix_ms: at }, { unix_ms: at + 3_600_000 }])), 1);
+  const next = new Date(at + 86_400_000).toLocaleDateString([], { month: "short", day: "numeric" });
+  assert.ok(talkSpan([{ unix_ms: at }, { unix_ms: at + 86_400_000 }]).split("–")[1].includes(next));
 });

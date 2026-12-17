@@ -367,9 +367,14 @@ export const TalkSaid = ({ project, said, home, first = false, with: chat }) => 
 };
 
 // The head's time: the exchange's first and last message, `17:07–19:27`; one time for a single message.
+// The date (`clock` adds it before today) shows once, on the first, when both are of one day.
 export const talkSpan = (said) => {
-  const [first, last] = [clock(said[0].unix_ms), clock(said.at(-1).unix_ms)];
-  return first === last ? last : `${first}–${last}`;
+  const [start, end] = [said[0].unix_ms, said.at(-1).unix_ms];
+  const [first, last] = [clock(start), clock(end)];
+  if (first === last) return last;
+  const oneDay = new Date(start).toDateString() === new Date(end).toDateString();
+  const time = new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return `${first}–${oneDay ? time : last}`;
 };
 
 // What the lead and another chat said to each other: a rounded card under the bubbles and over the
