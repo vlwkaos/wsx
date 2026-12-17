@@ -9,21 +9,11 @@
 
 mod common;
 
-use common::{chat_runs_in, Fixture};
+use common::{chat_runs_in, owner_steps, Fixture};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-
-fn owner_steps(fixture: &Fixture, steps: &[(&str, &str)]) {
-    let dir = fixture.root.join("config/wsx");
-    fs::create_dir_all(&dir).expect("owner config folder");
-    let mut text = String::from("tasks:\n  workflow:\n    steps:\n");
-    for (name, prompt) in steps {
-        text.push_str(&format!("      - name: {name}\n        prompt: {prompt}\n"));
-    }
-    fs::write(dir.join("wsx.config.yml"), text).expect("write the owner config");
-}
 
 /// The summaries of the task's turns, one per `result` entry.
 fn turns(fixture: &Fixture, task: &Value) -> Vec<String> {

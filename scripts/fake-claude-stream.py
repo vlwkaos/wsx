@@ -751,7 +751,7 @@ def main():
             os.makedirs(os.path.dirname(shown) or '.', exist_ok=True)
             with open(shown, 'wb') as out:
                 out.write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHbd6WQAAAABJRU5ErkJggg=='))
-            look = {'say': 'it looks like this', 'pictures': [shown]}
+            look = {'say': 'it looks like ' + os.path.basename(shown), 'pictures': [shown]}
             if 'LOOKCOPY' in words:
                 copied = words[words.index('LOOKCOPY') + 1]
                 own_repo()

@@ -140,6 +140,22 @@ struct BackgroundWait {
     turn: Option<TurnResult>,
 }
 
+/// Whether `state` ends a round of work: the task is ready, over, or waits on a person (an answer,
+/// a plan's reading, the owner's own hands, a stopped land), not on a turn, a check or the machine.
+/// The look of the round posts then, once. ref: docs/tasks.md "Looks"
+fn round_ends(state: TaskState, waiting: Option<&Waiting>) -> bool {
+    match state {
+        TaskState::Ready | TaskState::Failed | TaskState::Landed | TaskState::Closed => true,
+        TaskState::Waiting => waiting.is_some_and(|waiting| {
+            matches!(
+                waiting.on,
+                WaitOn::Owner | WaitOn::Plan | WaitOn::Hand | WaitOn::LandStopped
+            )
+        }),
+        _ => false,
+    }
+}
+
 /// The turn that continues after a usage limit.
 const LIMIT_CONTINUE: &str = "The usage limit has reset. Continue the task where it stopped.";
 /// How often a resumable task behind another in the limit queue looks again.
@@ -323,9 +339,12 @@ struct Host {
     gate: Option<(Option<String>, bool)>,
     /// The check-run results of one clean tree: a repeat on that tree answers from them.
     stored_checks: Option<StoredChecks>,
-    /// The look the owner was last shown (`pictures::signature`): a result that repeats it, with the
-    /// same words and the same picture bytes, posts nothing.
+    /// The look the owner was last shown (`pictures::signature`): a round whose look repeats it,
+    /// with the same words and the same picture bytes, posts nothing.
     looked: Option<u64>,
+    /// The newest look of the round, its pictures kept: posted once when the round ends
+    /// (`post_held_look`), replaced by a newer result's.
+    held_look: Option<(u64, Vec<pictures::Part>)>,
     /// The contract files this land adds to and changes no line of: the main chat hears of them
     /// once the land is done (`require_contracts_kept`).
     stricter_contracts: Vec<String>,
@@ -413,6 +432,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         last_denials: Vec::new(),
         check_retries: 0,
         looked: None,
+        held_look: None,
         review: None,
         reviews: 0,
         result_asked: false,
@@ -2276,7 +2296,7 @@ impl Host {
         if let Some((_, newer)) = &mut self.gate {
             *newer = true;
         }
-        self.post_look(&result);
+        self.keep_look(&result);
         let step = self.record.step as usize;
         let to = phase::settle_to(&phase::Settle {
             status: &result.status,
@@ -4799,10 +4819,10 @@ impl Host {
         }
     }
 
-    /// A result's look is one message in the task's topic thread: its pictures are kept with the task
-    /// and the words the worker chose go with them. A result that repeats the last look posts
-    /// nothing. ref: docs/tasks.md "Looks"
-    fn post_look(&mut self, result: &WorkerResult) {
+    /// A result's look is kept with the task: its pictures go to `captures/` and the newest look of
+    /// the round is held for `post_held_look`, so a worker's steps post none of their own.
+    /// ref: docs/tasks.md "Looks"
+    fn keep_look(&mut self, result: &WorkerResult) {
         let look = &result.look;
         let (mut loaded, mut sources) = (Vec::new(), Vec::new());
         for path in &look.pictures {
@@ -4814,11 +4834,10 @@ impl Host {
                 Err(error) => self.say(&format!("picture not kept: {error:#}")),
             }
         }
-        let signature = pictures::signature(&look.say, &loaded);
-        if loaded.is_empty() || self.looked == Some(signature) {
+        if loaded.is_empty() {
             return;
         }
-        self.looked = Some(signature);
+        let signature = pictures::signature(&look.say, &loaded);
         let now = now_unix_ms();
         let mut kept = Vec::new();
         for (k, picture) in loaded.iter().enumerate() {
@@ -4827,20 +4846,35 @@ impl Host {
                 Err(error) => self.say(&format!("picture not kept: {error:#}")),
             }
         }
-        if kept.is_empty() {
+        if !kept.is_empty() {
+            // ^ Where each picture sits among the words is fixed here, once (`pictures::parts`).
+            self.held_look = Some((signature, pictures::parts(&look.say, &kept)));
+        }
+    }
+
+    /// The round ended (`round_ends`): its held look is one message in the task's topic thread,
+    /// with the words the worker chose. A look that repeats the last posted one posts nothing.
+    /// ref: docs/tasks.md "Looks"
+    fn post_held_look(&mut self) {
+        let Some((signature, parts)) = self.held_look.take() else {
+            return;
+        };
+        if self.looked == Some(signature) {
             return;
         }
+        self.looked = Some(signature);
         let id = self.record.id;
-        // ^ Where each picture sits among the words is fixed here, once (`pictures::parts`).
-        let parts = pictures::parts(&look.say, &kept);
+        let count = parts
+            .iter()
+            .filter(|part| matches!(part, pictures::Part::Picture { .. }))
+            .count();
         let text = format!(
-            "#{id} showed the owner {}: {}",
-            kept.len(),
+            "#{id} showed the owner {count}: {}",
             pictures::words(&parts)
         );
         let owner = self.record.owner_chat().map(str::to_string);
         self.tell_chat_as(
-            format!("look-{id}-{now}"),
+            format!("look-{id}-{}", now_unix_ms()),
             text,
             owner,
             Short::look(id, parts),
@@ -5000,6 +5034,9 @@ impl Host {
         self.save();
         if changed {
             self.say(&format!("state {}", state.as_str()));
+        }
+        if round_ends(state, self.record.waiting.as_ref()) {
+            self.post_held_look();
         }
         self.report_agent(state != TaskState::Closed);
     }

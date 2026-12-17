@@ -1095,7 +1095,10 @@ p.story-meta { margin: 0; }
 .talk-bar > .fold-toggle:focus-visible { outline: none; }
 .talk-bar > .fold-toggle:focus-visible::after { outline: var(--focus-width) solid var(--color-accent); outline-offset: calc(-1 * var(--focus-width)); }
 @media (hover: hover) { .talk-bar > .fold-toggle:hover { background: none; } }
-.talk-head { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
+.talk-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-1); min-width: 0; }
+/* ^ The head reads "with <chat> · 2 messages · time" on one line; only when it is too wide for the card
+   does the time go whole to the next line, never the count's words. */
+.talk-head > .fold-count { white-space: nowrap; }
 .talk-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .talk-time::before { content: "· "; }
 .talk-open { grid-column: 2; grid-row: 1 / span 2; display: inline-flex; color: var(--color-muted); }

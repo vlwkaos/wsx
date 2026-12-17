@@ -264,6 +264,17 @@ impl Drop for Fixture {
     }
 }
 
+/// The owner's own workflow steps (name, prompt) in the fixture's config.
+pub fn owner_steps(fixture: &Fixture, steps: &[(&str, &str)]) {
+    let dir = fixture.root.join("config/wsx");
+    fs::create_dir_all(&dir).expect("owner config folder");
+    let mut text = String::from("tasks:\n  workflow:\n    steps:\n");
+    for (name, prompt) in steps {
+        text.push_str(&format!("      - name: {name}\n        prompt: {prompt}\n"));
+    }
+    fs::write(dir.join("wsx.config.yml"), text).expect("write the owner config");
+}
+
 /// The reply of chat `chat` to the owner's message `text`.
 pub fn chat_runs_in(fixture: &Fixture, chat: &str, text: &str) -> String {
     let id = fixture.json(&["chat", "say", "--to", chat, text, "--json"])["id"]

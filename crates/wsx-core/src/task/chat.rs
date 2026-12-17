@@ -1186,6 +1186,7 @@ pub fn read_for(
         super::thread::follow_tasks(&mut page.rows, &attention.words, &tasks);
         attention.of(dir)
     });
+    super::thread::place_tasks(&mut page.rows, &tasks);
     Ok(Reading {
         page,
         approvals,
@@ -1309,13 +1310,26 @@ pub fn page(
 
 /// The rows of a read after an id as the chat's newest part places them, with the root of each
 /// thread they are in: placed among themselves alone, a message that quotes an older row had no
-/// thread and showed in the main chat.
+/// thread and showed in the main chat, and a message that joins an exchange of the rows before it
+/// was a card of its own.
 fn placed(new: Vec<ChatRow>, newest: Vec<ChatRow>) -> Vec<ChatRow> {
     let same = |one: &ChatRow, other: &ChatRow| {
         let line = |row: &ChatRow| row.task.filter(|_| row.kind == RowKind::Line);
+        // ^ An exchange is one row (`push_row`) keyed by its first message: a row of a later
+        // message of it alone is the same row, and the newest part's whole one replaces it.
+        let joined = |one: &ChatRow, other: &ChatRow| {
+            one.kind == RowKind::Talk
+                && other.kind == RowKind::Talk
+                && other
+                    .said
+                    .first()
+                    .is_some_and(|first| one.said.contains(first))
+        };
         one.key == other.key
             || (one.id.is_some() && one.id == other.id)
             || (line(one).is_some() && line(one) == line(other))
+            || joined(one, other)
+            || joined(other, one)
     };
     let said: Vec<bool> = newest
         .iter()

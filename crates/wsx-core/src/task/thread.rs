@@ -888,20 +888,28 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked], tasks: &[TopicTask
     }
 }
 
+/// A task's own rows (its looks and its state lines) are rows of its topic's thread, never of the
+/// main chat. The one place a row gets its task's topic: `chat::read_for` calls it on every read, so
+/// no client draws a row of a task unplaced, and `arrange` again for rows that came by another way.
+pub fn place_tasks(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+    for task in tasks {
+        for row in rows.iter_mut().filter(|row| {
+            row.task == Some(task.id)
+                && row.thread.is_none()
+                && matches!(row.kind, RowKind::Message | RowKind::Line)
+        }) {
+            row.thread = Some(task.topic.to_string());
+        }
+    }
+}
+
 /// Give each of the chat's tasks its card: the task's newest line (or post) is the row that stands
 /// for it in its topic's thread, saying the task's word, and its looks are rows of that thread.
 /// A task with no line in the window has no card here: its topic's chip says it.
 fn task_cards(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+    place_tasks(rows, tasks);
     for task in tasks {
         let topic = task.topic.to_string();
-        for row in rows.iter_mut().filter(|row| {
-            row.task == Some(task.id)
-                && row.thread.is_none()
-                && row.kind == RowKind::Message
-                && !row.post
-        }) {
-            row.thread = Some(topic.clone());
-        }
         let Some(at) = rows
             .iter()
             .rposition(|row| row.task == Some(task.id) && (row.kind == RowKind::Line || row.post))
