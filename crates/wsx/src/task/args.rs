@@ -252,7 +252,7 @@ pub struct NewArgs {
     #[arg(long, value_name = "WHY")]
     pub(crate) hold: Option<String>,
     /// The chat thread this task belongs to (`reply-<id>` or `message-<id>`): the thread lists
-    /// it as a chip and in its task list. Default: a thread of its own
+    /// it as a chip and in its task list. Default: the thread of the owner message the lead's turn answers
     #[arg(long, value_name = "KEY")]
     pub(crate) thread: Option<String>,
     /// A glob of the paths it expects to change, relative to the checkout (repeatable)

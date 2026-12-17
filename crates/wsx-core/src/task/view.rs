@@ -192,7 +192,11 @@ fn topic_id(key: &str) -> Result<u64> {
 /// that thread. A message in a task's thread has no topic of its own.
 pub fn topic_root(dir: &store::ChatDir, key: &str) -> Result<String> {
     let id = topic_id(key)?;
-    let log = dir.read_holding(store::FIRST_READ_BYTES, &[id])?;
+    topic_in(&dir.read_holding(store::FIRST_READ_BYTES, &[id])?, key)
+}
+
+fn topic_in(log: &[super::chat_host::ChatEntry], key: &str) -> Result<String> {
+    let id = topic_id(key)?;
     let Some(entry) = log.iter().find(|entry| entry.id() == Some(id)) else {
         anyhow::bail!("{key} is not in this chat");
     };
@@ -202,6 +206,31 @@ pub fn topic_root(dir: &store::ChatDir, key: &str) -> Result<String> {
         }
         Some(root) => Ok(root.to_string()),
         None => Ok(key.to_string()),
+    }
+}
+
+/// The thread a task made now belongs to without `--thread`: where the owner wrote the messages
+/// of the lead's running turn. Every message of one thread (the main chat's messages are each a
+/// thread's root) names that thread; messages in several threads are refused, since only the
+/// lead knows which one the task is for. None when the turn has no owner message, or only ones
+/// written in a task's thread, which is no topic. ref: docs/tasks.md "Chat host"
+pub fn default_topic(dir: &store::ChatDir) -> Result<Option<String>> {
+    let log = dir.read_log()?;
+    let mut places: Vec<String> = Vec::new();
+    for id in super::chat_host::owner_messages_of_turn(&log) {
+        if let Ok(place) = topic_in(&log, &format!("message-{id}")) {
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+    match places.as_slice() {
+        [] => Ok(None),
+        [place] => Ok(Some(place.clone())),
+        _ => anyhow::bail!(
+            "this turn answers messages in {}: name the thread the task is for with `--thread <reply-id|message-id>`; no task was created",
+            places.join(", ")
+        ),
     }
 }
 

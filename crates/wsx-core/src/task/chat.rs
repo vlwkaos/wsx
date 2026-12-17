@@ -606,6 +606,48 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
     Ok(compose::place_words(place))
 }
 
+/// Move what an ended task wrote and was written in its own thread (`task-<n>`) into the topic
+/// thread the task belongs to (`TaskRecord::topic`): one stored `Moved` per topic, the log is not
+/// rewritten, so a second run finds nothing. A task that is still open keeps its thread: the
+/// readers of an open task's ask, wait and events (`lead_asked`, `replies_to_events`,
+/// `needs::waiting`) find them there. A task with no topic, or whose topic root is not in the log,
+/// stays. Returns each topic with the ids moved into it.
+pub fn migrate_task_threads(dir: &ChatDir) -> Result<Vec<(Thread, Vec<u64>)>> {
+    let log = dir.read_log()?;
+    let mut moves: Vec<(Thread, Vec<u64>)> = Vec::new();
+    let mut ended: HashMap<u32, Option<Thread>> = HashMap::new();
+    for entry in &log {
+        let (Some(id), Some(Thread::Task(task))) = (entry.id(), entry.thread()) else {
+            continue;
+        };
+        let topic = ended.entry(task).or_insert_with(|| {
+            let record = store::TaskDir::open(&dir.project_id, task)
+                .and_then(|task| task.read_record())
+                .ok()
+                .filter(|record| !record.state.is_open())?;
+            let topic: Thread = record.topic?.parse().ok()?;
+            let (Thread::Message(root) | Thread::Reply(root)) = topic else {
+                return None;
+            };
+            let root = log.iter().find(|entry| entry.id() == Some(root))?;
+            root.thread().is_none().then_some(topic)
+        });
+        let Some(topic) = *topic else { continue };
+        match moves.iter_mut().find(|(to, _)| *to == topic) {
+            Some((_, ids)) => ids.push(id),
+            None => moves.push((topic, vec![id])),
+        }
+    }
+    for (to, ids) in &moves {
+        dir.append(ChatEvent::Moved {
+            ids: ids.clone(),
+            to: Some(*to),
+            said: None,
+        })?;
+    }
+    Ok(moves)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]

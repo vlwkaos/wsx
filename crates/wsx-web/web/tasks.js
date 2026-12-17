@@ -20,6 +20,7 @@ import { RoutineActions, routineAct, routineRow, useRoutines } from "./routines.
 import { shownTrays, threadCounts, TRAYS, trayCounts, trayWords, useTray } from "./trays.js";
 import { PanelsButton, PanelsPage } from "./panels.js";
 import { loadTasks } from "./task-api.js";
+import { rootKey } from "./thread-rows.js";
 import { Approval, AskActions, asThread, useRowAction } from "./asks.js";
 import { agentWords, readSkills, skillCuts, TaskTitle, withChips, WORDS, wordTone } from "./task-words.js";
 
@@ -733,7 +734,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const focusThread = useRef(false);
   /** @type {State<{ thread: string, line: string, quote: number } | null>} */
   const [aimed, setAimed] = useState(null);
-  const rootOf = (key) => everything.find((row) => row.key === key)?.thread ?? key;
+  const rootOf = (key) => rootKey(everything, key);
   const replyTo = (line, id, key) => {
     const row = everything.find((row) => row.key === key);
     const target = row ? row.thread ?? row.key : key;

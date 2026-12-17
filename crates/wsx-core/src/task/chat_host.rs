@@ -988,21 +988,8 @@ pub fn decided_request(lines: &[ApprovalLine], at: usize) -> Option<&ApprovalLin
 /// turn is delivered on its own, so every delivery since the reply counts, not only the
 /// last. ref: docs/tasks.md "Approvals"
 pub fn owner_said_in_turn(log: &[ChatEntry], id: u64) -> Result<(), String> {
-    let since_reply = log.iter().rev().take_while(|entry| match &entry.event {
-        ChatEvent::Reply { .. } => false,
-        ChatEvent::Stopped { reason } => reason != STOPPED_BY_OWNER,
-        _ => true,
-    });
-    let mut delivered = since_reply
-        .filter_map(|entry| match &entry.event {
-            ChatEvent::Delivered { ids } => Some(ids),
-            _ => None,
-        })
-        .peekable();
-    if delivered.peek().is_none() {
-        return Err("no chat turn runs".into());
-    }
-    if !delivered.any(|ids| ids.contains(&id)) {
+    let ids = turn_ids(log).ok_or("no chat turn runs")?;
+    if !ids.contains(&id) {
         return Err(format!("message {id} is not in the running turn"));
     }
     let from = log.iter().find_map(|entry| match &entry.event {
@@ -1014,6 +1001,36 @@ pub fn owner_said_in_turn(log: &[ChatEntry], id: u64) -> Result<(), String> {
         Some(_) => Err(format!("message {id} is not from the owner")),
         None => Err(format!("there is no message {id}")),
     }
+}
+
+/// What was delivered to the lead since its last reply: none when no turn runs.
+fn turn_ids(log: &[ChatEntry]) -> Option<Vec<u64>> {
+    let since_reply = log.iter().rev().take_while(|entry| match &entry.event {
+        ChatEvent::Reply { .. } => false,
+        ChatEvent::Stopped { reason } => reason != STOPPED_BY_OWNER,
+        _ => true,
+    });
+    let mut delivered = since_reply
+        .filter_map(|entry| match &entry.event {
+            ChatEvent::Delivered { ids } => Some(ids),
+            _ => None,
+        })
+        .peekable();
+    delivered.peek()?;
+    Some(delivered.flatten().copied().collect())
+}
+
+/// The owner's messages of the lead's running turn, oldest first: the ones it answers, which
+/// is what `task new` files a task under (`view::default_topic`). Empty when no turn runs.
+pub fn owner_messages_of_turn(log: &[ChatEntry]) -> Vec<u64> {
+    let mut ids: Vec<u64> = turn_ids(log)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| owner_said_in_turn(log, *id).is_ok())
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// The reason of the `stopped` entry that `wsx project stop` logs: it drops the running turn.

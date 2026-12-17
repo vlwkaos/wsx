@@ -9,6 +9,7 @@ import { conversation, Dot, LimitLine, runs } from "./bubbles.js";
 import { markFound, useReply } from "./reply.js";
 import { TaskState } from "./task.js";
 import { TaskChip } from "./task-words.js";
+import { rootKey, rowsOf } from "./thread-rows.js";
 
 // The main chat's rows and each thread's bar (reply count and newest reply), by root key. A row in
 // a thread stays out of the main chat, also the one that asks: its root's bar says so. A row whose
@@ -53,13 +54,6 @@ export function pageRows(chat, ready, sent, reading = []) {
   return { everything, rows, bars };
 }
 
-// The rows of the thread `key` names: its root, then its replies in time order.
-export function rowsOf(rows, key) {
-  const root = rows.find((row) => row.key === key)?.thread ?? key;
-  return rows.filter((row) => row.key === root || row.thread === root)
-    .sort((left, right) => Number(left.key !== root) - Number(right.key !== root) || left.at - right.at);
-}
-
 // A thread's tasks (`row.tasks`, wsx-core `thread::topics`: the owner's turn first) as chips on one line under its row in the
 // Threads list, at most three; `+N` is the rest and opens the thread's task list (`onMore`). None without tasks.
 export const MAX_CHIPS = 3;
@@ -99,7 +93,7 @@ export function ThreadLink({ row, bar, onOpen }) {
 export function ThreadPage({ project, item: key, rows = [], draw, composer, onClose, onReply, grip, reading = [], typing = null, limit = null }) {
   const shown = rowsOf(rows, key).map((row) => ({ ...row, first: undefined, last: undefined }));
   runs(shown, (row) => row.kind === "message");
-  const root = rows.find((row) => row.key === key)?.thread ?? key;
+  const root = rootKey(rows, key);
   const { log, node, scrolled, toEnd, reveal } = useFollowEnd(`thread-${root}`, shown.length > 0);
   // ^ Where a thread opens is its root's `opens` (wsx-core `thread::Opens`, what the owner reads next):
   // `ask` at the first bubble that asks, `top` at the task's head (title, Live, What changed),

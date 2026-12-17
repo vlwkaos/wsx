@@ -271,6 +271,10 @@ pub fn run(chat: &str) -> Result<()> {
     for problem in wsx_core::task::chat_migrate::sweep(Some(&dir.chat)).problems {
         eprintln!("{problem}");
     }
+    // ^ The threads of tasks that ended move into their topics (`chat::migrate_task_threads`).
+    if let Err(error) = wsx_core::task::chat::migrate_task_threads(&dir) {
+        eprintln!("cannot move the threads of ended tasks: {error:#}");
+    }
     let state = dir.read_state()?;
     let chats::Runs {
         adapter,

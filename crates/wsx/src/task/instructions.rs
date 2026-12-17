@@ -81,7 +81,7 @@ pub(super) fn instructions(
          its `look` pictures, which show in its thread (wsx keeps them: a copy of one is never committed).\n\n\
          Tasks. {tasks}Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
          now carries more). \
-         A task for the subject of a thread you answer in is made with `--thread <key>` (`reply-<id>` or `message-<id>`, the thread's root): the thread lists it as a chip and holds its tasks, and the Threads list has no row for the task. Without it the task is a thread of its own. \
+         A task belongs to the thread of the owner message your turn answers (a message in the main chat roots its own): the thread lists it as a chip and holds its tasks, and the Threads list has no row for the task. When the turn answers messages in more than one thread, `task new` refuses until you name the thread with `--thread <key>` (`reply-<id>` or `message-<id>`, the thread's root); `--thread` also files a task under another thread than the turn's. \
          Every new task names its files:\n\
          wsx task new --title <title> --files <glob> - <<'EOF'\n\
          <prompt>\n\

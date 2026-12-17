@@ -75,3 +75,9 @@ A thread has one root, a message or a reply (`message-<id>`, `reply-<id>`). A ta
 4. Then remove `Thread::Task`, `task_roots`, `fold_tasks`, `in_topic`.
 
 None of 1 to 4 is started: each changes what the owner sees in the Threads list and in push links to `task-<n>`.
+
+## Topic of a task (#714)
+
+- `task new` without `--thread` reads the lead's turn from the chat log (`delivered` ids since the last reply, `chat_host::owner_messages_of_turn`), not from an environment variable: a long-lived agent process keeps the environment of its start, the log is current. One thread among the turn's owner messages is the topic; several refuse.
+- A topic thread's page holds its tasks' rows and what is written in their `task-<n>` threads (`thread-rows.js`); a task row of the thread opens the page at the task.
+- `chat::migrate_task_threads` moves the entries of an *ended* task's thread into its topic at host start. An open task keeps `task-<n>`: `lead_asked`, `replies_to_events` and `needs::waiting` find its ask and wait by that place. Placing an open task's entries in its topic at write time needs those readers to name a task another way; not built.
