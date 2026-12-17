@@ -49,6 +49,7 @@ fn interaction_recognizers() {
                 "limit.test.mjs",
                 "snapshot.test.mjs",
                 "row-action.test.mjs",
+                "file-read.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

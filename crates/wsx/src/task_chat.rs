@@ -375,20 +375,35 @@ fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
+/// What a `files/` link opens in the TUI: its lines, or (a file that is not text) a line saying where it is.
+enum Opened {
+    Lines(Vec<String>),
+    Elsewhere(String),
+}
+
+/// A size as a person reads it: `812 B`, `48.2 KB`, `3.1 MB`.
+fn human_size(size: u64) -> String {
+    match size {
+        0..=1023 => format!("{size} B"),
+        1024..=1_048_575 => format!("{:.1} KB", size as f64 / 1024.0),
+        _ => format!("{:.1} MB", size as f64 / 1_048_576.0),
+    }
+}
+
+fn read_file(main: &Path, relative: &str) -> Result<Opened, String> {
     let real = inside(main, relative)?;
     let mut bytes = Vec::new();
     std::fs::File::open(&real)
         .and_then(|file| file.take(FILE_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
     if bytes.contains(&0) {
-        // ^ The notice names the file's place and size: the viewer opens only pictures, PDFs, sound and video.
+        // ^ The viewer opens only pictures, PDFs, sound and video: the notice says where the file is.
         let size = real.metadata().map_or(0, |metadata| metadata.len());
-        return Err(format!(
-            "a binary file, {:.1} MB: {}",
-            size as f64 / 1e6,
+        return Ok(Opened::Elsewhere(format!(
+            "files/{relative} is not text ({}); it is at {}",
+            human_size(size),
             real.display()
-        ));
+        )));
     }
     let cut = bytes.len() as u64 > FILE_BYTES;
     bytes.truncate(FILE_BYTES as usize);
@@ -399,7 +414,7 @@ fn read_file(main: &Path, relative: &str) -> Result<Vec<String>, String> {
     if cut {
         lines.push("… cut at 256 KiB".into());
     }
-    Ok(lines)
+    Ok(Opened::Lines(lines))
 }
 
 /// What the owner decides: a task that waits (its looks show in its thread), a waiting
@@ -2229,7 +2244,8 @@ impl ChatScreen {
             Some(Target::Thread(key)) => self.open_thread(Some(key)),
             Some(Target::Deploy(key)) => self.open_deploy(&key),
             Some(Target::File(path)) => match read_file(&self.main, &path) {
-                Ok(lines) => {
+                Ok(Opened::Elsewhere(notice)) => self.notice = Some((notice, false)),
+                Ok(Opened::Lines(lines)) => {
                     self.file = Some(FileView {
                         name: path,
                         lines,
@@ -2972,6 +2988,26 @@ mod tests {
     use super::*;
     use std::time::Instant;
     use wsx_core::task::chat::{chat_rows, Names};
+
+    /// A file that is not text opens as a line a reader can act on: its size in a unit that is not
+    /// zero for a small file, and where it is.
+    #[test]
+    fn a_binary_file_is_told_by_size_and_place() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("x.bin"), [0u8; 700]).unwrap();
+        std::fs::write(dir.path().join("big.bin"), vec![0u8; 3 * 1024 * 1024]).unwrap();
+        let notice = |name| match read_file(dir.path(), name).unwrap() {
+            Opened::Elsewhere(notice) => notice,
+            Opened::Lines(_) => panic!("{name} is text"),
+        };
+        let small = notice("x.bin");
+        assert!(
+            small.starts_with("files/x.bin is not text (700 B); it is at "),
+            "{small}"
+        );
+        assert!(small.contains("x.bin") && small.contains('/'), "{small}");
+        assert!(notice("big.bin").contains("(3.0 MB)"));
+    }
 
     /// A look's pictures are file paths in the TUI: each right after its paragraph, in the order
     /// the look stored; a look stored without parts keeps its words first.

@@ -290,7 +290,7 @@ export type Evidence = { check: string,
 proof: string, };
 export type ExchangeView = { id: AgentExchangeId, pane_id: PaneId, session_id: SessionId, round: number, state: AgentExchangeState, evidence: AgentExchangeEvidence, delivery: string, access: AgentExchangeAccess, active: boolean, failure: string | null, updated_unix_ms: number, };
 export type FileList = { path: string, entries: Array<Entry>, truncated: boolean, };
-export type FileRead = { path: string, text: string, } | { path: string, binary: boolean, size: number, kind: Kind | null, };
+export type FileRead = { path: string, text: string, } | { path: string, binary: boolean, size: number, too_long: boolean, kind: Kind | null, };
 export type FileSaved = { saved: boolean, };
 export type Flow = { held: string | null, after: FlowAfter | null, parent: number | null, into: string | null, step: FlowStep | null, place: Place | null, waits_on: WaitsOn | null, phrase: string, };
 export type FlowAfter = { task: number, because: string, };

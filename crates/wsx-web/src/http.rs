@@ -2192,12 +2192,14 @@ enum FileRead {
         path: String,
         text: String,
     },
-    /// A file the page does not show as text (not text, or over 1 MiB): its size, and what its
-    /// name says it is when the browser can show that (`file/raw`): a sound the page plays.
+    /// A file the page does not show as text (not text, or over 1 MiB): its size, whether it is text
+    /// that is only too long (`too_long`), and what its name says it is when the browser can show
+    /// that (`file/raw`): a sound the page plays.
     Binary {
         path: String,
         binary: bool,
         size: u64,
+        too_long: bool,
         kind: Option<wsx_core::task::media::Kind>,
     },
 }
@@ -2244,27 +2246,46 @@ async fn file_read(
     blocking(|| read_for_page(&root, query.path).map(Json))
 }
 
+/// How much of a file over the text limit tells whether it is text.
+const HEAD_BYTES: u64 = 64 * 1024;
+
 /// What the Files page shows of a file: its text up to 1 MiB, else its size (never a refusal for
 /// length: the page offers the file to save).
 fn read_for_page(root: &crate::sandbox::Root, path: String) -> Outcome<FileRead> {
+    use std::io::Read as _;
     let file = root.open_file(Path::new(&path)).map_err(sandbox_fault)?;
     let size = file.metadata().map_or(0, |metadata| metadata.len());
+    let binary = |path: String, too_long| FileRead::Binary {
+        kind: wsx_core::task::media::Kind::of(&path),
+        path,
+        binary: true,
+        size,
+        too_long,
+    };
     let bytes = match read_bounded(file, MAX_TEXT_BYTES) {
-        Ok(bytes) => Some(bytes),
-        Err(SandboxError::TooLarge) => None,
+        Ok(bytes) => bytes,
+        Err(SandboxError::TooLarge) => {
+            // ^ Over the limit: text that is only too long, or a file that is not text at all.
+            let mut head = Vec::new();
+            let head_read = root
+                .open_file(Path::new(&path))
+                .map_err(sandbox_fault)?
+                .take(HEAD_BYTES)
+                .read_to_end(&mut head);
+            let text = head_read.is_ok()
+                && !head.contains(&0)
+                && std::str::from_utf8(&head)
+                    .map_or_else(|error| error.error_len().is_none(), |_| true);
+            return Ok(binary(path, text));
+        }
         Err(error) => return Err(sandbox_fault(error)),
     };
-    let text = bytes
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+    let text = String::from_utf8(bytes)
+        .ok()
         .filter(|text| !text.contains('\0'));
     Ok(match text {
         Some(text) => FileRead::Text { path, text },
-        None => FileRead::Binary {
-            kind: wsx_core::task::media::Kind::of(&path),
-            path,
-            binary: true,
-            size,
-        },
+        None => binary(path, false),
     })
 }
 
@@ -3152,14 +3173,20 @@ mod saved_files {
         ]);
         let read = |name: &str| read_for_page(&root, name.to_string()).unwrap();
         let shown = |name: &str| match read(name) {
-            FileRead::Binary { size, kind, .. } => Some((size, kind)),
+            FileRead::Binary {
+                size,
+                kind,
+                too_long,
+                ..
+            } => Some((size, kind, too_long)),
             FileRead::Text { .. } => None,
         };
-        assert_eq!(shown("big.zip"), Some((3 * 1024 * 1024, None)));
-        assert_eq!(shown("log.txt"), Some((2 * 1024 * 1024, None)));
+        // ^ `too_long`: text over the limit, told from a file that is not text at all.
+        assert_eq!(shown("big.zip"), Some((3 * 1024 * 1024, None, false)));
+        assert_eq!(shown("log.txt"), Some((2 * 1024 * 1024, None, true)));
         assert_eq!(
             shown("session.wav"),
-            Some((2 * 1024 * 1024, Some(Kind::Audio)))
+            Some((2 * 1024 * 1024, Some(Kind::Audio), false))
         );
         assert_eq!(shown("small.txt"), None);
         assert!(matches!(read("small.txt"), FileRead::Text { text, .. } if text == "hello"));
