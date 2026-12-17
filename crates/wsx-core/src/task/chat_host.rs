@@ -1026,7 +1026,11 @@ pub fn owner_messages_of_turn(log: &[ChatEntry]) -> Vec<u64> {
     let mut ids: Vec<u64> = turn_ids(log)
         .unwrap_or_default()
         .into_iter()
-        .filter(|id| owner_said_in_turn(log, *id).is_ok())
+        .filter(|id| {
+            log.iter().any(|entry| {
+                matches!(&entry.event, ChatEvent::Message { id: said, from: Author::Owner, .. } if said == id)
+            })
+        })
         .collect();
     ids.sort_unstable();
     ids.dedup();
