@@ -1,0 +1,29 @@
+== ghostty_pty
+cursor 10,1 screen "hello\nworld bold"
+ok
+ghostty_pty: exit 0
+== spawn_disclaim
+self 74786; plain child 74787 responsible 2128; disclaimed child 74788 responsible 74788
+ok
+spawn_disclaim: exit 0
+== hello_server
+{"type":"hello","data":{"protocol":16,"epoch":1,"capabilities":{"resume_shell_fallback":true,"foreground_jobs":true,"agent_exchanges":true,"raw_terminal_stream":true}}}
+{"type":"error","data":{"code":"unsupported","message":"only hello is answered"}}
+hello_server: exit 0
+== peer_token
+peer euid 501 (mine 501), peer pid 74820 (mine 74820)
+ok
+peer_token: exit 0
+== fd_pass
+the second process wrote to the PTY: passed on\n
+ok
+fd_pass: exit 0
+== wsx's own client against hello_server (run by hand, a throwaway Rust test, deleted afterwards)
+$ hello_server serve <path>/s.sock     # started from a second shell
+$ ZIG_HELLO_SOCKET=<path>/s.sock cargo test -p wsx-core --test zz_zig_hello
+  zz_zig_hello.rs: Client::new(socket).status() must fail with "only hello is answered"
+test zig_server_answers_hello ... ok
+# What it showed: wsx-core's client accepted the socket (owner-only mode 0600 and the peer's owner
+# through the audit token), sent Hello, accepted the Zig reply, then sent Snapshot, which the server
+# answers with its error. Before the capabilities and the mode were added the client refused:
+# "wsxd socket is not an owner-only same-user socket", then Incompatible { daemon_protocol: Some(16) }.

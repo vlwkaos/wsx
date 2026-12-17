@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """The four build numbers of docs/design/language-choice.md, for one language and size.
 
-  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|go|goose|goose-debug|swift> <copies>
+  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|go|goose|goose-debug|swift|zig|zig-safe> <copies> [clean|shared]
 
 The sample is the cron module beside this file with its checks, repeated <copies> times under
 different names (24 copies are about 5k lines, 240 about 50k). Each run starts from an empty
@@ -10,6 +10,10 @@ build folder under .work/lang/gen and removes it afterwards; a failed build keep
   folder  MB the build left on disk
   edit    the same after one added function in one copy
   four    four copies of the tree built at once: wall s and CPU s
+`clean` stops after the clean build (the run at wsx's size). `shared` (zig, zig-safe) builds the tree
+twice at two paths on one Zig global cache and prints the second build and what it added to the cache.
+Zig is the 0.15.2 on PATH; `zig` is its Debug build and `zig-safe` ReleaseSafe. Each tree keeps its own
+Zig caches, a clean build compiles the standard library.
 The Goose compiler and the Go toolchain are the release archives unpacked under .work/lang
 (GOOSE and GO below). Go keeps its cache and its home inside the tree it builds.
 """
@@ -103,10 +107,25 @@ def gen_swift(root, copies):
     return lines
 
 
+def gen_zig(root, copies):
+    lines = 0
+    names = ["%03d" % i for i in range(copies)]
+    for n in names:
+        lines += write(root, "cron%s.zig" % n, read("zig", "cron.zig"))
+        lines += write(root, "test%s.zig" % n, read("zig", "cron_test.zig").replace("cron.zig", "cron%s.zig" % n))
+    write(root, "all.zig", "".join('test { _ = @import("test%s.zig"); }\n' % n for n in names))
+    return lines
+
+
 def goose(flags):
     return (gen_goose, "GOOSE_HOME=$PWD/.goose-home %s build cron_test.goose%s --include wsx_c.h -o out/cron_test"
             " && out/cron_test" % (GOOSE, flags), [".goose-home", "out"],
             "cron000.goose", "\nfn edited() -> i64 { return 1; }\n")
+
+
+def zig(mode):
+    return (gen_zig, "ZIG_GLOBAL_CACHE_DIR=$PWD/.zig/global ZIG_LOCAL_CACHE_DIR=$PWD/.zig/local"
+            " zig test all.zig -O %s" % mode, [".zig"], "cron000.zig", "\npub fn edited() u8 {\n    return 1;\n}\n")
 
 
 # language: (generator, build + checks command, build folders, file and text of the one-function edit)
@@ -118,6 +137,8 @@ LANGS = {
            "p000/c000_cron.go", "\nfunc Edited() int { return 1 }\n"),
     "goose": goose(""),
     "goose-debug": goose(" --debug"),
+    "zig": zig("Debug"),
+    "zig-safe": zig("ReleaseSafe"),
     "swift": (gen_swift, "swift build --disable-sandbox --cache-path $PWD/.build/cache -q"
               " && .build/debug/cron-test", [".build"],
               "Sources/cron-test/Cron000.swift", "\nfunc edited000() -> Int { 1 }\n"),
@@ -146,8 +167,30 @@ def folder_mb(root, folders):
     return round(kib / 1024, 1)
 
 
+def shared(lang, copies):
+    """The same tree at two paths on one Zig global cache: the second build, and what it added to the cache."""
+    generate, command, folders, _, _ = LANGS[lang]
+    cache = os.path.join(WORK, "zig-shared-cache")
+    command = command.replace("$PWD/.zig/global", cache)
+    trees = [os.path.join(WORK, "%s-%d-%s" % (lang, copies, name)) for name in ("a", "b")]
+    for tree in trees + [cache]:
+        shutil.rmtree(tree, ignore_errors=True)
+    result = {"lang": lang, "copies": copies, "shared": True, "lines": generate(trees[0], copies)}
+    generate(trees[1], copies)
+    result["first"] = timed("cd %s && %s" % (trees[0], command))
+    result["cache_mb_after_first"] = folder_mb(WORK, ["zig-shared-cache"])
+    result["second"] = timed("cd %s && %s" % (trees[1], command))
+    result["cache_mb_after_second"] = folder_mb(WORK, ["zig-shared-cache"])
+    result["second_tree_mb"] = folder_mb(trees[1], [".zig"])
+    for tree in trees + [cache]:
+        shutil.rmtree(tree)
+    print(json.dumps(result))
+
+
 def main():
     lang, copies = sys.argv[1], int(sys.argv[2])
+    if sys.argv[3:] == ["shared"]:
+        return shared(lang, copies)
     generate, command, folders, edit_file, edit_text = LANGS[lang]
     base = os.path.join(WORK, "%s-%d" % (lang, copies))
     trees = [base] + ["%s-p%d" % (base, i) for i in range(4)]
@@ -156,6 +199,10 @@ def main():
     result = {"lang": lang, "copies": copies, "lines": generate(base, copies)}
     result["clean"] = timed("cd %s && mkdir -p out && %s" % (base, command))
     result["folder_mb"] = folder_mb(base, folders)
+    if sys.argv[3:] == ["clean"]:
+        shutil.rmtree(base)
+        print(json.dumps(result))
+        return
     with open(os.path.join(base, edit_file), "a") as f:
         f.write(edit_text)
     result["edit"] = timed("cd %s && %s" % (base, command))

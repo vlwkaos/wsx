@@ -1,0 +1,85 @@
+01_race_table Debug : exit 134: panic: index out of bounds: index 787, len 16
+01_race_table Debug : exit 134: panic: index out of bounds: index 76, len 16
+01_race_table Debug : exit 134: panic: index out of bounds: index 514, len 16
+01_race_table ReleaseSafe : exit 134: panic: reached unreachable code
+01_race_table ReleaseSafe : exit 134: panic: index out of bounds: index 1196, len 16
+01_race_table ReleaseSafe : exit 134: panic: index out of bounds: index 2731, len 16
+01_race_table ReleaseFast : exit 139: 
+01_race_table ReleaseFast : exit 139: 
+01_race_table ReleaseFast : exit 139: 
+01b_race_counters Debug : exit 0: survived: table[3] = 1017721, expected 2000000
+01b_race_counters Debug : exit 0: survived: table[3] = 1012646, expected 2000000
+01b_race_counters Debug : exit 0: survived: table[3] = 1012886, expected 2000000
+01b_race_counters ReleaseSafe : exit 0: survived: table[3] = 1000000, expected 2000000
+01b_race_counters ReleaseSafe : exit 0: survived: table[3] = 1013400, expected 2000000
+01b_race_counters ReleaseSafe : exit 0: survived: table[3] = 1000000, expected 2000000
+01b_race_counters ReleaseFast : exit 0: survived: table[3] = 2000000, expected 2000000
+01b_race_counters ReleaseFast : exit 0: survived: table[3] = 2000000, expected 2000000
+01b_race_counters ReleaseFast : exit 0: survived: table[3] = 2000000, expected 2000000
+02_slice_after_shrink Debug : exit 134: Segmentation fault at address 0x100f20000
+02_slice_after_shrink Debug crowded : exit 0: survived: view[0] = 12297829382473034410, was 100
+02_slice_after_shrink ReleaseSafe : exit 134: Segmentation fault at address 0x105040000
+02_slice_after_shrink ReleaseSafe crowded : exit 0: survived: view[0] = 12297829382473034410, was 100
+02_slice_after_shrink ReleaseFast : exit 0: survived: view[0] = 0, was 100
+02_slice_after_shrink ReleaseFast crowded : exit 0: survived: view[0] = 0, was 100
+03_use_after_free Debug : exit 134: Segmentation fault at address 0x104260000
+03_use_after_free Debug crowded : exit 0: survived: id = 4242, was 4242
+03_use_after_free ReleaseSafe : exit 134: Segmentation fault at address 0x102b20000
+03_use_after_free ReleaseSafe crowded : exit 0: survived: id = 4242, was 4242
+03_use_after_free ReleaseFast : exit 0: survived: id = 0, was 4242
+03_use_after_free ReleaseFast crowded : exit 0: survived: id = 0, was 4242
+04_use_after_close Debug : exit 0: survived: stale fd 4 wrote 4 bytes; the new pipe (write end 4) now holds "late"
+04_use_after_close Debug crowded : exit 0: survived: stale fd 4 wrote 4 bytes; the new pipe (write end 4) now holds "late"
+04_use_after_close ReleaseSafe : exit 0: survived: stale fd 4 wrote 4 bytes; the new pipe (write end 4) now holds "late"
+04_use_after_close ReleaseSafe crowded : exit 0: survived: stale fd 4 wrote 4 bytes; the new pipe (write end 4) now holds "late"
+04_use_after_close ReleaseFast : exit 0: survived: stale fd 4 wrote 4 bytes; the new pipe (write end 4) now holds "late"
+04_use_after_close ReleaseFast crowded : exit 0: survived: stale fd 4 wrote 4 bytes; the new pipe (write end 4) now holds "late"
+05_double_free Debug : exit 134: Segmentation fault at address 0x105120000
+05_double_free Debug crowded : exit 134: error(gpa): Double free detected. Allocation: 
+05_double_free ReleaseSafe : exit 134: Segmentation fault at address 0x100c60020
+05_double_free ReleaseSafe crowded : exit 0: error(gpa): Double free detected. Allocation: 
+05_double_free ReleaseFast : exit 0: survived: freed twice
+05_double_free ReleaseFast crowded : exit 0: survived: freed twice
+06_index_out_of_range Debug : exit 134: panic: index out of bounds: index 5, len 4
+06_index_out_of_range Debug crowded : exit 134: panic: index out of bounds: index 6, len 4
+06_index_out_of_range ReleaseSafe : exit 134: panic: index out of bounds: index 5, len 4
+06_index_out_of_range ReleaseSafe crowded : exit 134: panic: index out of bounds: index 6, len 4
+06_index_out_of_range ReleaseFast : exit 0: survived: panes[5] = 00
+06_index_out_of_range ReleaseFast crowded : exit 0: survived: panes[6] = 21
+07_integer_overflow Debug : exit 134: panic: integer overflow
+07_integer_overflow Debug crowded : exit 134: panic: integer overflow
+07_integer_overflow ReleaseSafe : exit 134: panic: integer overflow
+07_integer_overflow ReleaseSafe crowded : exit 134: panic: integer overflow
+07_integer_overflow ReleaseFast : exit 0: survived: revision = 4294967295
+07_integer_overflow ReleaseFast crowded : exit 0: survived: revision = 4294967295
+08_narrowing_cast Debug : exit 134: panic: integer does not fit in destination type
+08_narrowing_cast Debug crowded : exit 134: panic: integer does not fit in destination type
+08_narrowing_cast ReleaseSafe : exit 134: panic: integer does not fit in destination type
+08_narrowing_cast ReleaseSafe crowded : exit 134: panic: integer does not fit in destination type
+08_narrowing_cast ReleaseFast : exit 133: 
+08_narrowing_cast ReleaseFast crowded : exit 133: 
+09_pointer_after_growth Debug : exit 134: Segmentation fault at address 0x102ec0000
+09_pointer_after_growth Debug crowded : exit 0: survived: list[0] = 7, written 99
+09_pointer_after_growth ReleaseSafe : exit 134: Segmentation fault at address 0x1047e0000
+09_pointer_after_growth ReleaseSafe crowded : exit 0: survived: list[0] = 7, written 99
+09_pointer_after_growth ReleaseFast : exit 0: survived: list[0] = 7, written 99
+09_pointer_after_growth ReleaseFast crowded : exit 0: survived: list[0] = 7, written 99
+10_stack_escape Debug : exit 0: survived: *p = 0, was 7
+10_stack_escape Debug crowded : exit 0: survived: *p = 0, was 7
+10_stack_escape ReleaseSafe : exit 0: survived: *p = 0, was 7
+10_stack_escape ReleaseSafe crowded : exit 0: survived: *p = 0, was 7
+10_stack_escape ReleaseFast : exit 0: survived: *p = 0, was 7
+10_stack_escape ReleaseFast crowded : exit 0: survived: *p = 0, was 7
+10a_stack_escape_direct Debug : exit 0: survived: 7
+10a_stack_escape_direct Debug crowded : exit 0: survived: 7
+10a_stack_escape_direct ReleaseSafe : exit 0: survived: 0
+10a_stack_escape_direct ReleaseSafe crowded : exit 0: survived: 0
+10a_stack_escape_direct ReleaseFast : exit 0: survived: 0
+10a_stack_escape_direct ReleaseFast crowded : exit 0: survived: 0
+01_race_table Debug -fsanitize-thread: exit 139: 
+01_race_table Debug -fsanitize-thread: exit 139: 
+01_race_table Debug -fsanitize-thread: exit 139: 
+01b_race_counters Debug -fsanitize-thread: exit 139: 
+01b_race_counters Debug -fsanitize-thread: exit 139: 
+01b_race_counters Debug -fsanitize-thread: exit 139: 
+tsan_check.c (clang, C): exit 139: 

@@ -1,0 +1,17 @@
+uptime: load averages: 2.00 1.87 2.20
+{"lang": "zig", "copies": 24, "lines": 5496, "clean": {"wall_s": 2.32, "cpu_s": 2.57, "peak_rss_mb": 369}, "folder_mb": 44.5, "edit": {"wall_s": 1.31, "cpu_s": 1.08, "peak_rss_mb": 271}, "four": {"wall_s": 3.71, "cpu_s": 11.01}}
+uptime: load averages: 3.12 2.12 2.28
+{"lang": "zig-safe", "copies": 24, "lines": 5496, "clean": {"wall_s": 7.5, "cpu_s": 7.73, "peak_rss_mb": 667}, "folder_mb": 43.3, "edit": {"wall_s": 6.58, "cpu_s": 6.35, "peak_rss_mb": 428}, "four": {"wall_s": 9.46, "cpu_s": 34.1}}
+uptime: load averages: 3.02 2.17 2.30
+{"lang": "zig", "copies": 240, "lines": 54960, "clean": {"wall_s": 4.52, "cpu_s": 4.89, "peak_rss_mb": 806}, "folder_mb": 63.9, "edit": {"wall_s": 3.51, "cpu_s": 3.6, "peak_rss_mb": 695}, "four": {"wall_s": 6.24, "cpu_s": 21.35}}
+uptime: load averages: 6.11 2.90 2.55
+{"lang": "zig-safe", "copies": 240, "lines": 54960, "clean": {"wall_s": 34.47, "cpu_s": 34.86, "peak_rss_mb": 1853}, "folder_mb": 63.4, "edit": {"wall_s": 33.11, "cpu_s": 32.88, "peak_rss_mb": 1756}, "four": {"wall_s": 39.24, "cpu_s": 153.65}}
+uptime: load averages: 4.74 3.28 2.74
+{"lang": "zig", "copies": 880, "lines": 201520, "clean": {"wall_s": 11.1, "cpu_s": 12.02, "peak_rss_mb": 2051}, "folder_mb": 121.2}
+uptime: load averages: 4.21 3.24 2.73
+{"lang": "zig-safe", "copies": 880, "lines": 201520, "clean": {"wall_s": 134.86, "cpu_s": 131.28, "peak_rss_mb": 5834}, "folder_mb": 122.7}
+uptime: load averages: 4.96 4.01 3.11
+{"lang": "zig", "copies": 880, "shared": true, "lines": 201520, "first": {"wall_s": 11.62, "cpu_s": 12.28, "peak_rss_mb": 2029}, "cache_mb_after_first": 38.4, "second": {"wall_s": 10.8, "cpu_s": 11.03, "peak_rss_mb": 1955}, "cache_mb_after_second": 38.4, "second_tree_mb": 82.8}
+uptime: load averages: 4.98 4.07 3.15
+{"lang": "zig-safe", "copies": 880, "shared": true, "lines": 201520, "first": {"wall_s": 129.42, "cpu_s": 126.75, "peak_rss_mb": 5803}, "cache_mb_after_first": 38.3, "second": {"wall_s": 121.27, "cpu_s": 120.24, "peak_rss_mb": 5758}, "cache_mb_after_second": 38.3, "second_tree_mb": 84.3}
+done
