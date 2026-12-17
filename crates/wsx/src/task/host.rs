@@ -184,6 +184,9 @@ fn result_refused(result: &WorkerResult, run_out: bool, copy: &Path) -> Option<S
     let pr = &result.pull_request;
     match (pr.url.trim().is_empty(), pr.base.trim().is_empty()) {
         (true, true) => None,
+        (false, false) if !pr.url.trim().starts_with("https://") => {
+            Some("pull_request.url is the pull request's https address".into())
+        }
         (false, false) => match copy::is_ancestor(copy, pr.base.trim(), "HEAD") {
             Ok(true) => None,
             _ => Some(format!(
@@ -5562,6 +5565,7 @@ mod pull_request_tests {
             with("https://github.com/o/r/pull/3", &"0".repeat(40)),
             with("https://github.com/o/r/pull/3", ""),
             with("", &base),
+            with("file:///etc/passwd", &base),
         ] {
             assert!(refused(&bad).is_some(), "{bad:?}");
         }
