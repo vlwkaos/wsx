@@ -352,7 +352,11 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         checks: settings.checks,
         steps,
         step: 0,
-        env: settings.env,
+        env: wsx_core::task::profile::task_env(
+            &working_copy.path,
+            &settings.profiles,
+            settings.env,
+        ),
         check_timeout_secs: settings.check_timeout_secs,
         agent_session: None,
         state: TaskState::Working,

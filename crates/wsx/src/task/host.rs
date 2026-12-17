@@ -27,6 +27,7 @@ use wsx_core::runtime;
 use wsx_core::skill::{SkillStore, Use};
 use wsx_core::task::chat_host::asks_owner;
 use wsx_core::task::phase::{self, AnswerTo, SettleTo};
+use wsx_core::task::profile;
 use wsx_core::task::replace::{Binary, HANDOFF_FILE};
 use wsx_core::task::schedule;
 use wsx_core::task::skills;
@@ -431,6 +432,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         host.record.working_copy.clone(),
     );
     let (task_id, project_name) = (host.record.id, host.record.project.clone());
+    let (base, project_path) = (host.record.base.clone(), host.record.project_path.clone());
     std::thread::spawn(move || {
         broker::serve(brokered, move |request| {
             // ^ A `wsx memory` or `wsx skill` command runs for the worker in its project's scope.
@@ -446,7 +448,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
                     Err(error) => broker::refused(format!("cannot find the wsx binary: {error}")),
                 };
             }
-            // ^ The worker's role grants `result`, `check-run` and `run`, nothing else.
+            // ^ The worker's role grants `result`, `check-run`, `scoped` and `run`, nothing else.
             if let Err(error) = broker::allowed(&request.argv, policy.get()) {
                 return broker::refused(format!("{error:#}"));
             }
@@ -457,6 +459,21 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
             // ^ A run request names this task as the asker, in this task's project only.
             if request.argv.get(1).is_some_and(|sub| sub == "run") {
                 return ask_run(&request.argv, &copy, &project_name, task_id);
+            }
+            // ^ The profile's tests of the touched parts: the worker's own tree, read here.
+            if request.argv.get(1).is_some_and(|sub| sub == "scoped") {
+                let profiles = load_task_config(&project_path).map(|settings| settings.profiles);
+                return match profiles
+                    .map_err(anyhow::Error::msg)
+                    .and_then(|profiles| profile::scoped_lines(&copy, &profiles, &base))
+                {
+                    Ok(stdout) => broker::Response {
+                        stdout,
+                        stderr: String::new(),
+                        code: 0,
+                    },
+                    Err(error) => broker::refused(format!("{error:#}")),
+                };
             }
             let (reply, answer) = channel();
             // ^ An adapter without structured output returns its result here (docs/tasks.md

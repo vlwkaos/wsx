@@ -24,6 +24,7 @@ Each user message is a small script of words:
   CHECKRUN_REPEAT <a>  run `wsx task check-run a` twice on the same tree and trace both answers
   CHECKRUN_AFTER  after WORK's commit run `wsx task check-run` and trace its answer
   CHECKRUN_WITH <a,b>  run `wsx task check-run a b`, then a bare `wsx task check-run`, and trace both
+  SCOPED       after WORK's commit run `wsx task scoped` and trace its answer
   CHECKRUN_LATE <a>  start `wsx task check-run a` in the background and finish before its answer
   CHECKRUN_LATER <a>  like CHECKRUN_LATE, but after WORK's commit: the run is on a clean tree
   ESCAPE       (worker) start a helper compiled into the working copy with a cleared environment, in a
@@ -721,6 +722,9 @@ def main():
             subprocess.run(['git', 'add', name], check=True)
             subprocess.run(['git', '-c', 'user.name=fake', '-c', 'user.email=fake@example.invalid',
                             'commit', '-q', '-m', 'add ' + name], check=True)
+            if 'SCOPED' in words:
+                ran = subprocess.run(['wsx', 'task', 'scoped'], capture_output=True, text=True)
+                trace({'scoped': [ran.returncode, ran.stdout + ran.stderr]})
             if 'CHECKRUN_AFTER' in words:
                 # ^ On the committed tree the result's checks then run on.
                 ran = subprocess.run(['wsx', 'task', 'check-run'], capture_output=True, text=True)

@@ -267,6 +267,7 @@ impl Launch {
             record,
             &settings.workflow,
             &skills_note(skills.as_deref(), project_skills.as_deref()),
+            &wsx_core::task::profile::note(&record.working_copy, &settings.profiles),
         );
         // ^ An adapter without structured output reports through the broker (host.rs
         // `reported`); the schema is the same. ref: docs/tasks.md "Agents"
@@ -345,7 +346,12 @@ pub(super) fn account_env(root: Option<PathBuf>) -> Option<(String, std::ffi::Os
 
 /// Claude records the system prompt of a conversation's first request and reuses it on
 /// every resume (`--system-prompt-snapshot`): what changes is said in the user messages.
-fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &str) -> String {
+fn worker_instructions(
+    record: &TaskRecord,
+    workflow: &TaskWorkflow,
+    skills: &str,
+    edit_loop: &str,
+) -> String {
     format!(
         "You are a task worker in a separate working copy on branch {}. \
          Nobody reads your terminal: work without asking questions. \
@@ -355,7 +361,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
          list its absolute path in `artifacts` of your last result, and make no commit for it; \
          a done result with artifacts and no change to the repository ends the task, so what \
          a person should look at goes in `look`. \
-         Build and test what you change. {skills}{build} \
+         Build and test what you change. {skills}{build} {edit_loop}\
          Every model call reads your whole context again, so use few calls: put the searches \
          and reads you already know you need in one message, not one after another, and read \
          line ranges, not whole files. Never poll:a background job tells you when it \
@@ -412,6 +418,7 @@ fn worker_instructions(record: &TaskRecord, workflow: &TaskWorkflow, skills: &st
         presentation = wsx_core::integration::PRESENTATION.trim_end(),
         build = workflow.build,
         checks = check_run_note(record),
+        edit_loop = edit_loop,
     )
 }
 
@@ -1110,7 +1117,7 @@ mod skill_tests {
                 "created_unix_ms": 1, "updated_unix_ms": 1,
             }))
             .unwrap();
-            let words = worker_instructions(&record, &TaskWorkflow::default(), "");
+            let words = worker_instructions(&record, &TaskWorkflow::default(), "", "");
             assert!(
                 words.contains("marker `![](<the picture's file name>)` on its own line right after its paragraph"),
                 "{adapter}"

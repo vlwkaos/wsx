@@ -181,6 +181,9 @@ pub enum TaskCmd {
     /// or scenario name).
     CheckRun { names: Vec<String> },
     #[command(hide = true)]
+    /// From a task's worker: the profile's test command over the parts its edits touched.
+    Scoped,
+    #[command(hide = true)]
     Host { project_id: String, task: String },
     /// Prints the lead's Seatbelt profile; scripts/test-manager-boundary.py starts a second
     /// sandbox with it.
@@ -651,7 +654,7 @@ impl Invocation {
                 | TaskCmd::Why { .. }
                 | TaskCmd::Review { .. } => &[Read],
                 TaskCmd::Post { .. } | TaskCmd::Digest { .. } => &[Notify],
-                TaskCmd::CheckRun { .. } => &[Result],
+                TaskCmd::CheckRun { .. } | TaskCmd::Scoped => &[Result],
                 TaskCmd::After { .. } | TaskCmd::Hold { .. } => &[Backlog],
                 TaskCmd::Add { .. } | TaskCmd::Stop { .. } | TaskCmd::Move { .. } => &[Direct],
                 TaskCmd::New(_) => &[CreateTask],

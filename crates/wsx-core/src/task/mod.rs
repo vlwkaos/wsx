@@ -56,6 +56,7 @@ pub mod pictures;
 pub mod policy;
 pub mod private_copy;
 pub mod procs;
+pub mod profile;
 pub mod replace;
 pub mod report;
 pub mod schedule;

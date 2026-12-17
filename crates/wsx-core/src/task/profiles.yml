@@ -1,0 +1,8 @@
+# The profiles wsx ships (docs/tasks.md "Profiles"). A project's `tasks.profiles` merges over
+# them by name and field; a profile with `detect: []` never applies. A new language is a new
+# entry here or in a project's config, never new code.
+rust:
+  detect: [Cargo.toml]
+  quick: cargo check --workspace --all-targets --locked
+  scoped: cargo nextest run --locked {units}
+  unit: { marker: Cargo.toml, name: name, arg: "-p {name}" }

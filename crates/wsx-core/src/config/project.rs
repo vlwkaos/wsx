@@ -157,6 +157,8 @@ struct TasksFile {
     contracts: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     env: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    profiles: BTreeMap<String, crate::task::profile::Profile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     land: Option<TaskLandFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -664,6 +666,7 @@ fn validate_tasks(file: Option<TasksFile>) -> Result<TaskConfig, String> {
     config.scenario_free = validate_globs(file.scenario_free, "tasks.scenarioFree")?;
     config.contracts = validate_globs(file.contracts, "tasks.contracts")?;
     config.env = validate_env(file.env)?;
+    config.profiles = validate_profiles(file.profiles)?;
     config.writable = match file.boundary {
         Some(boundary) => validate_writable(boundary.writable)?,
         None => Vec::new(),
@@ -1031,6 +1034,67 @@ fn validate_env(env: BTreeMap<String, String>) -> Result<BTreeMap<String, String
         }
     }
     Ok(env)
+}
+
+/// `tasks.profiles` over the shipped ones: names are short words, globs relative, commands one
+/// line, `scoped` names `{units}`, and `unit` a bare file name. ref: docs/tasks.md "Profiles"
+fn validate_profiles(
+    given: BTreeMap<String, crate::task::profile::Profile>,
+) -> Result<BTreeMap<String, crate::task::profile::Profile>, String> {
+    if given.len() > MAX_TASK_LIST_ITEMS {
+        return Err(format!(
+            "tasks.profiles has more than {MAX_TASK_LIST_ITEMS} entries"
+        ));
+    }
+    let mut profiles = crate::task::profile::builtin();
+    for (name, profile) in given {
+        let word = (1..=32).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !word {
+            return Err(format!(
+                "tasks.profiles: {name:?} must be 1 to 32 letters, digits, - or _"
+            ));
+        }
+        let field = format!("tasks.profiles.{name}");
+        let entry = profiles.entry(name).or_default();
+        entry.patch(profile);
+        let profile = &*entry;
+        validate_globs(
+            profile.detect.clone().unwrap_or_default(),
+            &format!("{field}.detect"),
+        )?;
+        validate_env(profile.env.clone())
+            .map_err(|e| e.replace("tasks.env", &format!("{field}.env")))?;
+        for (value, key) in [(&profile.quick, "quick"), (&profile.scoped, "scoped")] {
+            validate_optional_text(
+                Some(value.clone()),
+                &format!("{field}.{key}"),
+                MAX_DEFAULT_COMMAND_BYTES,
+            )?;
+        }
+        if !profile.scoped.is_empty() && !profile.scoped.contains("{units}") {
+            return Err(format!("{field}.scoped must hold {{units}}"));
+        }
+        if let Some(unit) = &profile.unit {
+            let marker =
+                !unit.marker.is_empty() && plain(&unit.marker) && !unit.marker.contains('/');
+            let arg = !unit.arg.is_empty()
+                && unit.arg.len() <= MAX_TASK_WORD_BYTES
+                && !unit.arg.chars().any(char::is_control);
+            if !marker
+                || !arg
+                || unit.name.len() > MAX_TASK_WORD_BYTES
+                || unit.name.chars().any(char::is_whitespace)
+            {
+                return Err(format!(
+                    "{field}.unit needs a marker file name (no /), an arg, and a name that is one word"
+                ));
+            }
+        }
+    }
+    Ok(profiles)
 }
 
 fn validate_list(
