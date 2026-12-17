@@ -50,7 +50,7 @@ pub struct Unit {
 
 impl Profile {
     /// `other`'s fields over this one's.
-    pub fn patch(&mut self, other: Profile) {
+    pub(crate) fn patch(&mut self, other: Profile) {
         if other.detect.is_some() {
             self.detect = other.detect;
         }
@@ -94,10 +94,7 @@ fn paths(repo: &Path, args: &[&str]) -> Result<Vec<String>> {
 }
 
 /// The profiles whose `detect` matches a tracked path of `repo`; none when git cannot list it.
-pub fn detect<'a>(
-    repo: &Path,
-    profiles: &'a BTreeMap<String, Profile>,
-) -> Vec<(&'a str, &'a Profile)> {
+fn detect<'a>(repo: &Path, profiles: &'a BTreeMap<String, Profile>) -> Vec<(&'a str, &'a Profile)> {
     let Ok(tree) = paths(repo, &["ls-files", "-z"]) else {
         return Vec::new();
     };
@@ -181,7 +178,7 @@ fn shell_safe(c: char) -> bool {
 
 /// The `unit.arg` of each part the changed `paths` fall in, sorted. A path under no marker, or
 /// whose marker has no name, belongs to no part.
-pub fn units(profile: &Profile, repo: &Path, paths: &[String]) -> Vec<String> {
+fn units(profile: &Profile, repo: &Path, paths: &[String]) -> Vec<String> {
     let Some(unit) = &profile.unit else {
         return Vec::new();
     };

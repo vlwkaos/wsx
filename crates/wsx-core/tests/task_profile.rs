@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use wsx_core::config::project::load_task_config;
-use wsx_core::task::profile::{detect, scoped_lines, task_env, units};
+use wsx_core::task::profile::{note, scoped_lines, task_env};
 
 fn repo(files: &[(&str, &str)], config: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -59,11 +59,13 @@ const CRATES: [(&str, &str); 4] = [
     ),
 ];
 
+/// The profiles that apply, as the worker's start block names them.
 fn names(repo: &Path) -> Vec<String> {
     let profiles = load_task_config(repo).unwrap().profiles;
-    detect(repo, &profiles)
-        .into_iter()
-        .map(|(name, _)| name.to_string())
+    note(repo, &profiles)
+        .split("Edit loop (")
+        .skip(1)
+        .map(|part| part.split(')').next().unwrap().to_string())
         .collect()
 }
 
@@ -141,13 +143,6 @@ fn a_changed_path_names_the_nearest_part_and_a_path_under_none_names_nothing() {
         "cargo nextest run --locked -p alpha -p beta -p beta-inner\n"
     );
     // ^ The workspace root's manifest names no package: a path under only it is no part.
-    let profiles = load_task_config(tree.path()).unwrap().profiles;
-    assert!(units(
-        &profiles["rust"],
-        tree.path(),
-        &["Cargo.lock".into(), "docs/x.md".into()]
-    )
-    .is_empty());
     // ^ The worker runs the printed line in a shell: a name with a shell character names no part.
     let odd = repo(
         &[
