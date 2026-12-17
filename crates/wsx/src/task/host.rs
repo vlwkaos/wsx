@@ -906,14 +906,14 @@ impl Host {
         super::claude::skill_files(&self.dir.path, &self.record.review_skills())
     }
 
-    /// The step that waits for the `after` task to land, for a task parked `--because files`
-    /// or `check` whose steps have a `plan`: the one after it. Every step before it runs at
-    /// once; `needs` and a `--plan` task wait whole. ref: docs/tasks.md "After another task"
     /// Whether a step of the workflow follows the one the worker is in.
     fn steps_remain(&self) -> bool {
         self.record.step as usize + 1 < self.record.steps.len()
     }
 
+    /// The step that waits for the `after` task to land, for a task parked `--because files`
+    /// or `check` whose steps have a `plan`: the one after it. Every step before it runs at
+    /// once; `needs` and a `--plan` task wait whole. ref: docs/tasks.md "After another task"
     fn build_step(&self) -> Option<usize> {
         let after = self.record.after.as_ref()?;
         if after.because == AfterKind::Needs || self.record.plan {
