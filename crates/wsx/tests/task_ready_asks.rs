@@ -59,7 +59,7 @@ fn a_pull_request_task_counts_its_own_commits_and_names_the_pull_request() {
     );
     let sentence = task["status"]["sentence"].as_str().unwrap_or_default();
     assert!(
-        sentence.ends_with("it lands 1 commit, 1 file in GitHub PR 33."),
+        sentence.ends_with("GitHub PR 33 has 1 commit, 1 file."),
         "{sentence}"
     );
 

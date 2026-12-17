@@ -133,9 +133,7 @@ impl TaskState {
 #[serde(rename_all = "snake_case")]
 pub enum WaitOn {
     /// An answer: the worker asked, was stopped, or its host restarted during a turn, or a wait
-    /// lost its mover (an orphan, `LogEvent::Orphan`). Also a `ready` task whose worker's result
-    /// ends with a question for the owner (`asks_owner` of its summary): `reason` is the
-    /// question, and the next move out of `ready` ends it. ref: docs/tasks.md "Chat host"
+    /// lost its mover (an orphan, `LogEvent::Orphan`). ref: docs/tasks.md "Chat host"
     // ^ The released 0.43.0 stored a ready task's question as `asks`.
     #[serde(alias = "asks")]
     Owner,
@@ -1424,11 +1422,14 @@ impl WorkerResult {
         }
     }
 
-    /// A done result that asks the owner is a blocked one: the host knows the question.
+    /// A done result that asks the owner is a blocked one: the host knows the question. The pull
+    /// request's address and base are trimmed once here: every reader compares them as they are.
     pub fn normalized(mut self) -> Self {
         if self.status == "done" && !self.question.trim().is_empty() {
             self.status = "blocked".into();
         }
+        self.pull_request.url = self.pull_request.url.trim().to_string();
+        self.pull_request.base = self.pull_request.base.trim().to_string();
         self
     }
 }

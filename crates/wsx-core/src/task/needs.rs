@@ -397,9 +397,10 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         (text, options) = (read, STOPPED_CHOICES.map(str::to_string).to_vec());
     }
     if let Some(ready) = &ready {
-        let lands = match ready.lands.as_str() {
-            "" => String::new(),
-            lands => format!("Lands {lands} {}.\n\n", status::target(record)),
+        let lands = match (ready.lands.as_str(), &record.pull_request) {
+            ("", _) => String::new(),
+            (lands, Some(pr)) => format!("{} has {lands}.\n\n", status::pull_request_name(pr)),
+            (lands, None) => format!("Lands {lands} {}.\n\n", status::target(record)),
         };
         text = format!("**{}**\n\n{lands}{text}", ready.head);
     }

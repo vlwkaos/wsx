@@ -72,29 +72,21 @@ fn each_ready_and_waiting_task_says_what_it_is_and_the_one_decision_it_needs() {
     assert!(
         status
             .sentence
-            .ends_with("it lands 1 commit, 4 files in GitHub PR 33."),
+            .ends_with("GitHub PR 33 has 1 commit, 4 files."),
         "{}",
         status.sentence
     );
     assert_eq!(status.label, "Ready: GitHub PR 33: merge it?");
 
-    // ^ ir #33: its question is the owner's wait, not a ready land: a blocked result, the
-    // question as the reason and the status sentence.
-    let (dir, record, file) = task("ir-33");
+    // ^ ir #33: its done result carried a question. The host settles it as a blocked one
+    // (`normalized`) and the question is what the owner is asked; the move into the owner's wait
+    // is the host's (tests/task_ready_asks.rs, OWNERQ).
+    let (_, record, file) = task("ir-33");
+    assert_eq!(record.state, wsx_core::task::TaskState::Ready);
     assert_eq!(file.result.status, "blocked");
     assert_eq!(
-        record.waiting.as_ref().map(|w| w.reason.as_str()),
-        Some("May I push wsx/t33, and will you push the workflow commit 95e16d9?")
-    );
-    let status = status::status(&dir, &record, &facts, record.updated_unix_ms + 60_000);
-    println!("ir #33 status: {}", status.sentence);
-    assert_eq!(status.kind, "owner");
-    assert!(
-        status
-            .sentence
-            .contains("May I push wsx/t33, and will you push the workflow commit 95e16d9?"),
-        "{}",
-        status.sentence
+        file.result.asked(),
+        "May I push wsx/t33, and will you push the workflow commit 95e16d9?"
     );
 
     // ^ wsx #556: one line of what it changed, then the decision, and the checks that proved it.
@@ -150,4 +142,18 @@ fn every_adapters_result_schema_has_the_question_and_the_pull_request() {
         schema["properties"]["pull_request"]["required"],
         serde_json::json!(["url", "base"])
     );
+}
+
+#[test]
+fn a_pull_requests_address_and_base_are_trimmed_once() {
+    let result = WorkerResult {
+        pull_request: wsx_core::task::PullRequest {
+            url: " https://github.com/o/r/pull/3\n".into(),
+            base: "360cc9a\n".into(),
+        },
+        ..WorkerResult::default()
+    }
+    .normalized();
+    assert_eq!(result.pull_request.url, "https://github.com/o/r/pull/3");
+    assert_eq!(result.pull_request.base, "360cc9a");
 }

@@ -686,8 +686,8 @@ pub fn dropped(dir: &TaskDir) -> Option<super::Dropped> {
 pub const CHAT_ANSWERS: usize = 2;
 
 /// Whether a task's new state starts a turn of the chat that owns it: it cannot go on by itself.
-/// Its worker stopped on a need (a `blocked` result, or a done one that ends with a question,
-/// a `ready` task that waits on the owner), wrote a plan, lost its mover (`LogEvent::Orphan`) or its turn was
+/// Its worker stopped on a need (a `blocked` result, which a done result with a `question` becomes),
+/// wrote a plan, lost its mover (`LogEvent::Orphan`) or its turn was
 /// interrupted, it failed, or it is ready with nothing to land where the project lands by itself.
 /// Every such stop, on a task a chat owns. The chat answers with `add`, closes it or asks the
 /// owner. A stop someone asked for, a wait for another task and a task of the owner's own wake
@@ -698,7 +698,7 @@ pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
         return false;
     }
     match (record.state, record.waiting.as_ref().map(|w| w.on)) {
-        (TaskState::Ready, Some(WaitOn::Owner)) | (TaskState::Failed, None) => true,
+        (TaskState::Failed, None) => true,
         (TaskState::Ready, None) => {
             record.nothing_to_land()
                 && record.hold.is_none()
@@ -770,14 +770,6 @@ fn waiting_on(
             Some(entered),
             &waiting.reason,
             "Land it again when that is fixed.",
-            now_ms,
-        ),
-        WaitOn::Owner if record.state == TaskState::Ready => words(
-            "owner",
-            "Waiting for your answer",
-            Some(entered),
-            &waiting.reason,
-            "The work is ready and checked. Answer the question, or land it as it is.",
             now_ms,
         ),
         WaitOn::Owner => {
@@ -1011,7 +1003,11 @@ fn ready(
     let ask = ready_ask(dir, record, &outcomes);
     let mut checks = clip(&checks, FACT_CHARS);
     if !ask.lands.is_empty() {
-        checks.push_str(&format!("; it lands {} {}", ask.lands, target(record)));
+        // ^ GitHub merges a pull request: wsx lands nothing there.
+        checks.push_str(&match &record.pull_request {
+            Some(pr) => format!("; {} has {}", pull_request_name(pr), ask.lands),
+            None => format!("; it lands {} {}", ask.lands, target(record)),
+        });
     }
     // ^ The label says what to do; the sentence says it after the time, so `rest` starts at
     // the checks.
@@ -1058,7 +1054,7 @@ pub struct ReadyAsk {
 const READY_WHAT_CHARS: usize = 60;
 
 /// "GitHub PR 33", or "its pull request" when the url has no number.
-fn pull_request_name(pr: &PullRequest) -> String {
+pub fn pull_request_name(pr: &PullRequest) -> String {
     pr.number()
         .map_or_else(|| "its pull request".into(), |n| format!("GitHub PR {n}"))
 }

@@ -9,7 +9,7 @@
     "model": "opus",
     "checks": [],
     "agent_session": "53c10052-01a0-4ef9-8a89-37e44d42d455",
-    "state": "waiting",
+    "state": "ready",
     "revision": 1,
     "paths": [
       ".gitignore",
@@ -48,11 +48,7 @@
     "project_id": "demo-0a1b2c3d",
     "project_path": "/p",
     "working_copy": "/p-t",
-    "pane_id": null,
-    "waiting": {
-      "on": "owner",
-      "reason": "May I push wsx/t33, and will you push the workflow commit 95e16d9?"
-    }
+    "pane_id": null
   },
   "result": {
     "revision": 1,
