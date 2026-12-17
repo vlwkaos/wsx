@@ -674,10 +674,7 @@ impl Chat {
         let name = relative.file_name().unwrap_or_default().to_string_lossy();
         let entry = media
             .ingest(file, &name, |mime| {
-                !only_shown
-                    || ["image/", "video/", "audio/"]
-                        .iter()
-                        .any(|shown| mime.starts_with(shown))
+                !only_shown || wsx_core::media_store::shows_inline(mime)
             })
             .ok();
         crate::locked(&self.produced).insert(key, entry.as_ref().map(|entry| entry.hash.clone()));

@@ -92,9 +92,6 @@ impl Entry {
     pub fn is_image(&self) -> bool {
         self.mime.starts_with("image/")
     }
-    pub fn is_audio(&self) -> bool {
-        self.mime.starts_with("audio/")
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -524,6 +521,14 @@ pub fn sniff(head: &[u8]) -> Option<(&'static str, &'static str)> {
     } else {
         None
     }
+}
+
+/// Whether a browser shows a file of this type in place: a picture, a video or a sound. Any other
+/// type is saved (served as an attachment); a grant for a message takes only these.
+pub fn shows_inline(mime: &str) -> bool {
+    ["image/", "video/", "audio/"]
+        .iter()
+        .any(|shown| mime.starts_with(shown))
 }
 
 /// An MP3 with no ID3 tag starts at a frame: 11 sync bits, then a layer other than "reserved".

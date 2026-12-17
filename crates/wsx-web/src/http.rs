@@ -38,7 +38,7 @@ use std::{
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
 use ts_rs::TS;
 use wsx_core::config::reminder::{owner_reminder_hours, set_owner_reminder};
-use wsx_core::media_store::MediaError;
+use wsx_core::media_store::{shows_inline, MediaError};
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
 use wsx_core::task::chat_host::{Quote, Thread};
 
@@ -2049,13 +2049,6 @@ async fn media_get(
         held.insert(header::ETAG, value);
     }
     Ok(response)
-}
-
-/// Only a picture, a video or a sound shows in the browser; any other type is saved.
-fn shows_inline(mime: &str) -> bool {
-    ["image/", "video/", "audio/"]
-        .iter()
-        .any(|shown| mime.starts_with(shown))
 }
 
 /// The `size` bytes of `source` as one response: all of them, or the one `Range` the request
