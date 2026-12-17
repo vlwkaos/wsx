@@ -665,7 +665,7 @@ parts?: Array<Part>,
 said?: Array<Said>, 
 /**
  * A thread's tasks (`TaskRecord::topic`), the owner's turn first, then working, then the
- * rest newest first (`thread::name_tasks`).
+ * rest newest first (`thread::topics`).
  */
 tasks?: Array<TaskChip>, 
 /**
