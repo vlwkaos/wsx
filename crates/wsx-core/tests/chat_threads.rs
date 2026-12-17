@@ -5,8 +5,7 @@
 use serde_json::json;
 use std::collections::HashSet;
 use wsx_core::task::chat::{
-    chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, OpenAsk, RowKind,
-    Window,
+    chat_rows, open_asks, page, paused_until, waiting_task, ChatRow, Names, Window,
 };
 use wsx_core::task::chat_host::{ChatEntry, ChatEvent, Quote, Thread};
 use wsx_core::task::compose::{compose_reply, named};
@@ -14,126 +13,9 @@ use wsx_core::task::feed;
 use wsx_core::task::needs::{Ask, AskKind, TaskThread, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{
-    arrange, bars, in_main, listed, mark_unread, open_count, open_now, preview, read_since,
-    reading, root_tasks, rows_of, set_life, to_queue, MessageState, ThreadLife, ThreadState,
+    arrange, bars, in_main, listed, mark_unread, open_count, preview, read_since, reading, rows_of,
+    set_life, to_queue, MessageState, ThreadLife, ThreadState,
 };
-
-#[test]
-fn a_reply_an_ask_and_a_task_place_rows_in_threads() {
-    let log: Vec<ChatEntry> = [
-        // ^ a: the owner writes in the thread of the lead's answer; the lead's reply follows it.
-        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
-        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which ones?", "quote": 2, "thread": "reply-2" }),
-        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "text": "#3 and #4.", "thread": "reply-2" }),
-        // ^ t: three event lines of #3 between them.
-        json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "#3 started", "short": [{ "task": 3, "text": "#3 started" }] }),
-        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "events", "text": "#3 ready", "short": [{ "task": 3, "text": "#3 ready" }] }),
-        // ^ c: the lead's question about #3 after its events is in #3's thread; the owner answers
-        // there, the lead asks again in it, and an unquoted message stays in the main chat.
-        json!({ "unix_ms": 160, "kind": "reply", "id": 7, "answers": [6], "asks": true, "text": "Land #3?", "thread": "task-3" }),
-        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "after the check", "quote": 7, "thread": "task-3" }),
-        json!({ "unix_ms": 180, "kind": "reply", "id": 9, "answers": [8], "asks": true, "text": "Which check?", "thread": "task-3" }),
-        json!({ "unix_ms": 185, "kind": "message", "id": 13, "from": "owner", "text": "and the docs?" }),
-        // ^ A quote of a main-chat reply written in the main chat stays there, as its answer does.
-        json!({ "unix_ms": 186, "kind": "message", "id": 16, "from": "owner", "text": "ok", "quote": 4, "thread": "reply-2" }),
-        json!({ "unix_ms": 187, "kind": "message", "id": 17, "from": "owner", "text": "again", "quote": 1 }),
-        json!({ "unix_ms": 188, "kind": "reply", "id": 18, "answers": [17], "text": "Same." }),
-        json!({ "unix_ms": 190, "kind": "message", "id": 10, "from": "events", "text": "#3 landed", "short": [{ "task": 3, "text": "#3 landed" }] }),
-        // ^ a To check item's reply is in the item's thread.
-        json!({ "unix_ms": 200, "kind": "message", "id": 11, "from": "owner", "text": "looks off", "quote": {"check": "c4"}, "thread": "task-4" }),
-        json!({ "unix_ms": 210, "kind": "message", "id": 12, "from": "events", "text": "#5 started", "short": [{ "task": 5, "text": "#5 started" }] }),
-        // ^ A check-in about one task, and the lead's reply to it, are in that task's thread.
-        json!({ "unix_ms": 220, "kind": "message", "id": 14, "from": "events", "text": "check-in: demo #5: look at the memory; add to #5 when free", "short": [{ "text": "check-in: demo #5: look at the memory" }] }),
-        json!({ "unix_ms": 230, "kind": "reply", "id": 15, "answers": [14], "text": "Still 10 GiB free.", "thread": "task-5" }),
-    ]
-    .iter()
-    .map(|line| serde_json::from_value(line.clone()).unwrap())
-    .collect();
-    let refs: Vec<&ChatEntry> = log.iter().collect();
-    let asks = [OpenAsk {
-        id: 9,
-        unix_ms: 180,
-        quote: "Which check?".into(),
-        thread: Some(Thread::Task(3)),
-        text: "Which check?".into(),
-    }];
-    let mut rows = chat_rows(&refs, &[], &asks, &[], &Names { own: "Atlas" });
-    root_tasks(&mut rows);
-    let thread = |key: &str| {
-        rows.iter()
-            .find(|row| row.key == key)
-            .unwrap()
-            .thread
-            .as_deref()
-    };
-    assert_eq!(thread("message-3"), Some("reply-2"), "{rows:#?}");
-    assert_eq!(thread("reply-4"), Some("reply-2"));
-    for key in ["reply-7", "message-8", "reply-9"] {
-        assert_eq!(thread(key), Some("task-3"), "{key}");
-    }
-    assert_eq!(thread("message-13"), None);
-    // ^ message-16 quotes a row of a thread, so it was written there.
-    assert_eq!(thread("message-16"), Some("reply-2"));
-    assert_eq!((thread("message-17"), thread("reply-18")), (None, None));
-    assert_eq!(thread("reply-15"), Some("task-5"));
-    assert_eq!(thread("message-11"), Some("task-4"));
-    // ^ wsx's own lines have no row: a task's card is made from its asks and threads.
-    assert!(rows
-        .iter()
-        .all(|row| row.kind != RowKind::Line || row.task.is_some()));
-    assert!(rows.iter().all(|row| !row.key.starts_with("message-14")));
-    // ^ The main chat: no reply of a thread, not even its open ask: the root's bar shows it. A
-    // task's root stays as its record, also one that needs nothing (task-5).
-    let shown: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
-    let main: Vec<&str> = rows
-        .iter()
-        .filter(|row| in_main(row, &shown))
-        .map(|row| row.key.as_str())
-        .collect();
-    assert_eq!(
-        main,
-        [
-            "message-1",
-            "reply-2",
-            "task-3",
-            "message-13",
-            "message-17",
-            "reply-18",
-            "task-4",
-            "task-5"
-        ]
-    );
-    // ^ The thread view: its root, then its replies; a row's key opens the thread it is in.
-    let opened: Vec<&str> = rows_of(&rows, "reply-9")
-        .iter()
-        .map(|row| row.key.as_str())
-        .collect();
-    assert_eq!(opened, ["task-3", "reply-7", "message-8", "reply-9"]);
-    let bars = bars(&rows);
-    assert_eq!(
-        (bars["reply-2"].replies, bars["reply-2"].newest.key.as_str()),
-        (3, "message-16")
-    );
-    assert_eq!(bars["task-4"].replies, 1);
-    // ^ The thread that asks is `Asks`, the one the lead answered last `Done`.
-    assert_eq!(bars["task-3"].state, Some(ThreadState::YourTurn));
-    assert_eq!(bars["task-5"].state, Some(ThreadState::Done));
-    assert_eq!(bars["reply-2"].state, Some(ThreadState::LeadWorking));
-    // ^ Outside the chat a reply in a thread is named with it.
-    let said = |id| {
-        preview(
-            &log,
-            log.iter().find(|entry| entry.id() == Some(id)).unwrap(),
-            120,
-        )
-    };
-    assert_eq!(
-        said(9),
-        ("in thread: #3 · Which check?".into(), Some("task-3".into()))
-    );
-    assert_eq!(said(18), ("Same.".into(), None));
-}
 
 fn entries(lines: &[serde_json::Value]) -> Vec<ChatEntry> {
     lines
@@ -217,51 +99,6 @@ fn the_owners_rows_hold_no_upkeep_and_the_pause_is_the_headers() {
     assert_eq!(
         waiting_task("wsx #7 waits on you for 4 h: a question"),
         Some(7)
-    );
-}
-
-#[test]
-fn a_task_root_mark_names_its_task_also_when_its_line_is_not_in_the_window() {
-    let ask = Ask {
-        chat: "demo".into(),
-        kind: AskKind::Land,
-        task: Some(7),
-        thread: "task-7".into(),
-        line: "#7: land it".into(),
-        since_unix_ms: 110,
-        text: "Land it?".into(),
-        ..Ask::default()
-    };
-    let task = |id, word| TaskThread {
-        id,
-        title: "Fix it".into(),
-        word,
-        since_unix_ms: 120,
-        ended: None,
-        ..TaskThread::default()
-    };
-    // ^ #7 asks and #8 only works; neither has a line in the window.
-    let mut rows = Vec::new();
-    arrange(
-        &mut rows,
-        &[ask],
-        &[],
-        &[task(7, Word::YourTurn), task(8, Word::InProgress)],
-        200,
-        3,
-    );
-    let (marks, _) = open_now(rows);
-    let roots: Vec<_> = marks
-        .iter()
-        .filter(|row| row.thread.is_none())
-        .map(|row| (row.key.as_str(), row.task, row.thread.as_deref(), row.kind))
-        .collect();
-    assert_eq!(
-        roots,
-        [
-            ("task-7", Some(7), None, RowKind::Need),
-            ("task-8", Some(8), None, RowKind::Line),
-        ]
     );
 }
 
@@ -407,18 +244,24 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
     let log = entries(&[
         json!({ "unix_ms": 100, "kind": "reply", "id": 1, "answers": [], "text": "#617 is landing. Which screens?" }),
         json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "owner", "text": "그리고 지금 문제" }),
-        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "지금도 오버뷰", "thread": "task-617" }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "지금도 오버뷰", "thread": "reply-1" }),
         json!({ "unix_ms": 130, "kind": "message", "id": 4, "from": "owner", "text": "also this" }),
-        json!({ "unix_ms": 200, "kind": "message", "id": 5, "from": "owner", "text": "해줘", "quote": 1, "thread": "task-617" }),
-        json!({ "unix_ms": 210, "kind": "message", "id": 6, "from": "owner", "text": "맥락이 끊긴거같은데", "quote": 1, "thread": "task-617" }),
+        json!({ "unix_ms": 200, "kind": "message", "id": 5, "from": "owner", "text": "해줘", "quote": 1, "thread": "reply-1" }),
+        json!({ "unix_ms": 210, "kind": "message", "id": 6, "from": "owner", "text": "맥락이 끊긴거같은데", "quote": 1, "thread": "reply-1" }),
         json!({ "unix_ms": 220, "kind": "message", "id": 7, "from": "owner", "text": "알림 Ux 검토해줘" }),
     ]);
     let mut next = 7;
     let mut write = |words: &str, to: &[u64]| {
-        let (written, notes) = compose_reply(words, to, &log, || {
-            next += 1;
-            next
-        });
+        let (written, notes) = compose_reply(
+            words,
+            to,
+            &log,
+            |_| None,
+            || {
+                next += 1;
+                next
+            },
+        );
         assert_eq!(notes, Vec::<String>::new());
         written
     };
@@ -441,7 +284,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
             })
             .collect()
     };
-    let task = Some(Thread::Task(617));
+    let task = Some(Thread::Reply(1));
 
     let first = write(
         "> message 2\nAll three are fixed.\n\n> message 3\nGone.\n\n> message 4\nDone.",
@@ -513,7 +356,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
             pointer.quoted_id
         ),
         (
-            Some("task-617"),
+            Some("reply-1"),
             "",
             Some("Answered in the main chat: Both done."),
             Some(17)
@@ -523,7 +366,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
     // ^ The turn text names the place and what is quoted.
     assert_eq!(
         named(&log[4], &log),
-        "message 5, in thread task-617, replying to reply 1 in the main chat: \"#617 is landing. Which screens?\""
+        "message 5, in thread reply-1, replying to reply 1 in the main chat: \"#617 is landing. Which screens?\""
     );
     let asked: ChatEntry = ChatEntry {
         unix_ms: 400,
@@ -542,7 +385,7 @@ fn a_reply_is_written_as_one_entry_in_each_place_it_answers() {
     };
     assert_eq!(
         named(&asked, &log),
-        "message 20, in thread task-617, answering #617: Pick A or B"
+        "message 20, in thread reply-1, answering #617: Pick A or B"
     );
 }
 
@@ -554,11 +397,14 @@ fn a_link_line_is_written_as_the_replys_thread() {
         json!({ "unix_ms": 100, "kind": "reply", "id": 1, "answers": [], "text": "Two tasks run." }),
         json!({ "unix_ms": 110, "kind": "message", "id": 2, "from": "owner", "text": "which?", "quote": 1, "thread": "reply-1" }),
         json!({ "unix_ms": 200, "kind": "message", "id": 3, "from": "owner", "text": "and #617?" }),
-        json!({ "unix_ms": 210, "kind": "message", "id": 4, "from": "owner", "text": "here too", "thread": "task-617" }),
+        json!({ "unix_ms": 150, "kind": "reply", "id": 5, "answers": [], "text": "#617 is landing." }),
+        json!({ "unix_ms": 210, "kind": "message", "id": 4, "from": "owner", "text": "here too", "thread": "reply-5" }),
     ]);
+    // ^ A task is in its topic: a link to it links the topic.
+    let topic_of = |task: u32| (task == 617).then_some(Thread::Reply(5));
     let write = |words: &str, to: u64| {
         let mut next = 10;
-        let (written, notes) = compose_reply(words, &[to], &log, || {
+        let (written, notes) = compose_reply(words, &[to], &log, topic_of, || {
             next += 1;
             next
         });
@@ -577,15 +423,15 @@ fn a_link_line_is_written_as_the_replys_thread() {
         (said, notes)
     };
     let one = |words: &str, to, about| {
-        let thread = (to == 4).then_some(Thread::Task(617));
+        let thread = (to == 4).then_some(Thread::Reply(5));
         assert_eq!(
             write(words, to),
             (vec![("Merged.".to_string(), thread, about)], Vec::new()),
             "{words}"
         );
     };
-    one("Merged.\n> link task 617", 3, Some(Thread::Task(617)));
-    one("Merged.\n> link message 4", 3, Some(Thread::Task(617)));
+    one("Merged.\n> link task 617", 3, Some(Thread::Reply(5)));
+    one("Merged.\n> link message 4", 3, Some(Thread::Reply(5)));
     one("Merged.\n> link message 2", 3, Some(Thread::Reply(1)));
     one("> link message 3\nMerged.", 3, Some(Thread::Message(3)));
     one("Merged.\n> link task 617", 4, None);
@@ -606,14 +452,6 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     ];
     let read = json!({ "unix_ms": 140, "kind": "thread_read", "key": "reply-2" });
     let again = json!({ "unix_ms": 10 * DAY, "kind": "reply", "id": 5, "answers": [], "text": "#4 landed.", "thread": "reply-2" });
-    let tasks = [TaskThread {
-        id: 9,
-        title: "a build".into(),
-        word: Word::InProgress,
-        since_unix_ms: 90,
-        ended: None,
-        ..TaskThread::default()
-    }];
     let life = |lines: &[&serde_json::Value], now: u64| {
         let log: Vec<ChatEntry> = lines
             .iter()
@@ -622,29 +460,21 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
         mark_unread(&mut rows, &log);
-        arrange(&mut rows, &[], &[], &tasks, now, 3);
+        arrange(&mut rows, &[], &[], &[], now, 3);
         listed(&rows)
             .iter()
             .map(|row| (row.key.clone(), row.life.unwrap()))
             .collect::<Vec<_>>()
     };
     let all: Vec<&serde_json::Value> = asked.iter().collect();
-    let task = ("task-9".to_string(), ThreadLife::Active);
     let thread = |life| ("reply-2".to_string(), life);
 
-    assert_eq!(
-        life(&all, 200),
-        [thread(ThreadLife::Active), task.clone()],
-        "unread"
-    );
+    assert_eq!(life(&all, 200), [thread(ThreadLife::Active)], "unread");
     let mut seen = all.clone();
     seen.push(&read);
-    // ^ Read and quiet, it keeps its place by its newest message (130), above the task (90).
-    assert_eq!(life(&seen, 200), [thread(ThreadLife::Quiet), task.clone()]);
-    assert_eq!(
-        life(&seen, 4 * DAY),
-        [task.clone(), thread(ThreadLife::Past)]
-    );
+    // ^ Read and quiet, it keeps its place by its newest message (130).
+    assert_eq!(life(&seen, 200), [thread(ThreadLife::Quiet)]);
+    assert_eq!(life(&seen, 4 * DAY), [thread(ThreadLife::Past)]);
     // ^ A past thread is out of the activity feed too; a main-chat reply that links to it brings
     // it up again, as a message in it does.
     let said = |lines: &[&serde_json::Value], now: u64| {
@@ -652,7 +482,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
         arrange(&mut rows, &[], &[], &[], now, 3);
-        feed::of_chat(&rows, &[])
+        feed::of_chat(&rows)
             .into_iter()
             .filter_map(|event| event.thread)
             .collect::<Vec<_>>()
@@ -691,7 +521,7 @@ fn a_thread_is_active_quiet_then_past_and_a_new_message_brings_it_back() {
     assert_eq!(up, [("reply-2".to_string(), Some(ThreadLife::Active))]);
 
     seen.push(&again);
-    assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active), task]);
+    assert_eq!(life(&seen, 10 * DAY), [thread(ThreadLife::Active)]);
 }
 
 /// The Threads list keeps a thread through each turn of it, and its line is the newest message:
@@ -750,7 +580,7 @@ fn the_feed_holds_the_newest_line_of_each_place() {
     let refs: Vec<&ChatEntry> = log.iter().collect();
     let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
     mark_unread(&mut rows, &log);
-    let said: Vec<_> = feed::of_chat(&rows, &[])
+    let said: Vec<_> = feed::of_chat(&rows)
         .into_iter()
         .map(|event| (event.thread, event.title, event.who, event.line))
         .collect();
@@ -831,10 +661,16 @@ fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unansw
     ]);
     let write = |words: &str, to: &[u64]| {
         let mut next = 10;
-        let (written, notes) = compose_reply(words, to, &log, || {
-            next += 1;
-            next
-        });
+        let (written, notes) = compose_reply(
+            words,
+            to,
+            &log,
+            |task| (task == 5).then_some(Thread::Reply(50)),
+            || {
+                next += 1;
+                next
+            },
+        );
         let said: Vec<_> = written
             .into_iter()
             .filter_map(|event| match event {
@@ -850,8 +686,8 @@ fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unansw
             .collect();
         (said, notes)
     };
-    let task = Some(Thread::Task(5));
-    // ^ Task words, then the main chat's: two entries, thread task-5 and main.
+    let task = Some(Thread::Reply(50));
+    // ^ Task words, then the main chat's: two entries, the task's topic and main.
     let (said, notes) = write("> task 5\n#5 landed.\n\n> main\nThe disk is fine.", &[1]);
     assert_eq!(
         said,
@@ -880,41 +716,118 @@ fn a_main_marker_ends_a_task_part_and_a_message_of_the_turn_is_never_left_unansw
     assert_eq!(said, [("Fine.".into(), None, vec![1], false)]);
 }
 
-/// A thread opens where the owner reads next, one value on its root that both clients follow: at
-/// its ask, at the top for a task that landed or closed (deployed or not), else at its end.
+/// A task is data of its topic: its card is a row of the topic's page, its looks and what the lead
+/// said of it are there too, and no row of the Threads list is the task's.
 #[test]
-fn a_thread_opens_at_its_ask_its_top_or_its_end() {
-    use wsx_core::task::thread::{arrange, Opens};
-    let task = |id, word, ended| TaskThread {
+fn a_task_is_a_card_in_its_topic_and_no_row_of_the_threads_list() {
+    let log: Vec<ChatEntry> = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which ones?", "quote": 2, "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "text": "#3 and #4.", "thread": "reply-2" }),
+        json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "events", "text": "#3 started", "short": [{ "task": 3, "text": "#3 started" }] }),
+        json!({ "unix_ms": 150, "kind": "message", "id": 6, "from": "events", "text": "#3 ready", "short": [{ "task": 3, "text": "#3 ready" }] }),
+        json!({ "unix_ms": 160, "kind": "reply", "id": 7, "answers": [6], "asks": true, "text": "Land #3?", "thread": "reply-2" }),
+        json!({ "unix_ms": 170, "kind": "message", "id": 8, "from": "owner", "text": "after the check", "quote": 7, "thread": "reply-2" }),
+        json!({ "unix_ms": 185, "kind": "message", "id": 13, "from": "owner", "text": "and the docs?" }),
+    ]
+    .iter()
+    .map(|line| serde_json::from_value(line.clone()).unwrap())
+    .collect();
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let task = |id, word, topic| TaskThread {
         id,
+        title: format!("Task {id}"),
         word,
-        ended,
-        ..Default::default()
+        since_unix_ms: 150,
+        ended: None,
+        topic,
     };
     let tasks = [
-        task(1, Word::Live, Some("Landed")),
-        task(2, Word::Closed, Some("Closed")),
-        task(3, Word::Stopped, None),
-        task(4, Word::InProgress, None),
-        task(5, Word::InProgress, Some("Landed")),
+        task(3, Word::YourTurn, Thread::Reply(2)),
+        task(4, Word::InProgress, Thread::Reply(2)),
     ];
-    let mut rows: Vec<ChatRow> = (1..=5)
-        .map(|id| ChatRow::line(format!("task-{id}"), 100, format!("#{id}")))
-        .chain([ChatRow::line("reply-9".into(), 100, "a reply".into())])
+    let asks = [Ask {
+        chat: "demo".into(),
+        kind: AskKind::Land,
+        task: Some(3),
+        thread: "reply-2".into(),
+        line: "#3: land it".into(),
+        since_unix_ms: 150,
+        text: "Land it?".into(),
+        ..Ask::default()
+    }];
+    let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    arrange(&mut rows, &asks, &[], &tasks, 200, 3);
+    // ^ Task 3 asks: its card is a row of its topic. Task 4 has no row: its chip says it.
+    let card = rows.iter().find(|row| row.key == "task-3").unwrap();
+    assert_eq!(card.thread.as_deref(), Some("reply-2"));
+    let page: Vec<&str> = rows_of(&rows, "task-3")
+        .iter()
+        .map(|row| row.key.as_str())
         .collect();
-    rows[5].thread_state = Some(ThreadState::Done);
+    assert_eq!(page.first(), Some(&"reply-2"), "{page:?}");
+    assert!(
+        page.contains(&"task-3") && page.contains(&"message-8"),
+        "{page:?}"
+    );
+    assert_eq!(rows_of(&rows, "message-8").len(), page.len());
+    // ^ The Threads list: the topic only, standing at its most urgent task; no task row.
+    let list: Vec<&str> = listed(&rows).iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(list, ["reply-2"]);
+    let root = rows.iter().find(|row| row.key == "reply-2").unwrap();
+    assert_eq!(root.thread_state, Some(ThreadState::YourTurn));
+    let chips: Vec<u32> = root.tasks.iter().map(|chip| chip.id).collect();
+    assert_eq!(chips, [3, 4]);
+    assert_eq!(open_count(&rows), 1);
+    // ^ Outside the chat a reply in the thread is named with it.
+    let said = preview(
+        &log,
+        log.iter().find(|entry| entry.id() == Some(7)).unwrap(),
+        120,
+    );
+    assert_eq!(
+        said,
+        (
+            "in thread: Two tasks run. · Land #3?".into(),
+            Some("reply-2".into())
+        )
+    );
+    // ^ The bars: the topic's replies, no bar of a task.
+    let bars = bars(&rows);
+    assert!(bars.contains_key("reply-2") && !bars.contains_key("task-3"));
+}
+
+/// A thread opens where the owner reads next, one value on its root that both clients follow: at
+/// its ask, else at its end.
+#[test]
+fn a_thread_opens_at_its_ask_or_its_end() {
+    use wsx_core::task::thread::{arrange, Opens};
+    let task = |id, word, topic| TaskThread {
+        id,
+        title: format!("Task {id}"),
+        word,
+        since_unix_ms: 100,
+        ended: None,
+        topic: Thread::Reply(topic),
+    };
+    let tasks = [
+        task(3, Word::Stopped, 1),
+        task(4, Word::InProgress, 2),
+        task(5, Word::Live, 3),
+    ];
+    let mut rows: Vec<ChatRow> = (1..=4)
+        .map(|id| ChatRow::line(format!("reply-{id}"), 100, "a reply".into()))
+        .collect();
+    for row in &mut rows {
+        row.thread_state = Some(ThreadState::Done);
+    }
     arrange(&mut rows, &[], &[], &tasks, 200, 3);
     let opens = |key: &str| rows.iter().find(|row| row.key == key).unwrap().opens;
-    assert_eq!(opens("task-1"), Some(Opens::Top));
-    assert_eq!(opens("task-2"), Some(Opens::Top));
-    assert_eq!(opens("task-3"), Some(Opens::Ask), "a stopped task asks");
-    assert_eq!(opens("task-4"), Some(Opens::End));
-    assert_eq!(
-        opens("task-5"),
-        Some(Opens::Top),
-        "landed, not deployed yet"
-    );
-    assert_eq!(opens("reply-9"), Some(Opens::End));
+    assert_eq!(opens("reply-1"), Some(Opens::Ask), "a stopped task asks");
+    assert_eq!(opens("reply-2"), Some(Opens::End));
+    assert_eq!(opens("reply-3"), Some(Opens::End));
+    assert_eq!(opens("reply-4"), Some(Opens::End));
 }
 
 /// A pointer to an answer in a thread names the thread by its root's first words, not "a thread".

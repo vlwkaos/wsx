@@ -178,7 +178,7 @@ fn one_stand_in_reply_answers_each_held_message_in_its_place() {
     };
     // ^ Marked, as the call asks: one entry per place, each answering its own messages.
     let marked = "> message 2\nNot known.\n> message 5\n> message 6\nA small local model.";
-    let (written, notes) = compose_reply(marked, &[2, 5, 6], &log, &mut next_id);
+    let (written, notes) = compose_reply(marked, &[2, 5, 6], &log, |_| None, &mut next_id);
     assert!(notes.is_empty(), "{notes:?}");
     let places: Vec<(Option<Thread>, Vec<u64>)> = written
         .iter()
@@ -194,7 +194,13 @@ fn one_stand_in_reply_answers_each_held_message_in_its_place() {
         [(Some(Thread::Reply(1)), vec![2]), (None, vec![5, 6])]
     );
     // ^ Unmarked, the one text is in one place and the other holds a pointer: never a copy.
-    let (written, _) = compose_reply("A small local model.", &[2, 5, 6], &log, &mut next_id);
+    let (written, _) = compose_reply(
+        "A small local model.",
+        &[2, 5, 6],
+        &log,
+        |_| None,
+        &mut next_id,
+    );
     let texts = written
         .iter()
         .filter(|entry| {

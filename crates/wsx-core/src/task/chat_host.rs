@@ -463,14 +463,14 @@ pub fn first_line(text: &str) -> String {
 }
 
 /// Where an entry is: the root of its thread, stored as the root row's key (`message-5`,
-/// `reply-7`, `task-617`). None is the main chat. This field is the one owner of thread
+/// `reply-7`). None is the main chat. A task is never a thread: it is data inside the thread of
+/// its topic (`TaskRecord::topic`). This field is the one owner of thread
 /// membership; a root's own entry is not in its thread. ref: docs/design/chat-places.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(into = "String", try_from = "String")]
 pub enum Thread {
     Message(u64),
     Reply(u64),
-    Task(u32),
 }
 
 impl std::fmt::Display for Thread {
@@ -478,7 +478,6 @@ impl std::fmt::Display for Thread {
         match self {
             Self::Message(id) => write!(out, "message-{id}"),
             Self::Reply(id) => write!(out, "reply-{id}"),
-            Self::Task(task) => write!(out, "task-{task}"),
         }
     }
 }
@@ -490,7 +489,6 @@ impl std::str::FromStr for Thread {
         let thread = match key.split_once('-') {
             Some(("message", id)) => id.parse().ok().map(Self::Message),
             Some(("reply", id)) => id.parse().ok().map(Self::Reply),
-            Some(("task", task)) => task.parse().ok().map(Self::Task),
             _ => None,
         };
         thread.ok_or_else(|| format!("{key} is no thread"))
@@ -1038,6 +1036,30 @@ pub fn owner_messages_of_turn(log: &[ChatEntry]) -> Vec<u64> {
     ids.sort_unstable();
     ids.dedup();
     ids
+}
+
+/// The tasks the events messages of the lead's running turn name, each once: the turn answers
+/// events of these tasks, and a task it makes with no owner message is filed in their topic when
+/// they are all one task (`view::default_topic`).
+pub fn event_tasks_of_turn(log: &[ChatEntry]) -> Vec<u32> {
+    let ids = turn_ids(log).unwrap_or_default();
+    let mut tasks: Vec<u32> = Vec::new();
+    for entry in log {
+        if let ChatEvent::Message {
+            id,
+            from: Author::Events,
+            short,
+            ..
+        } = &entry.event
+        {
+            for task in short.iter().filter_map(|line| line.task) {
+                if ids.contains(id) && !tasks.contains(&task) {
+                    tasks.push(task);
+                }
+            }
+        }
+    }
+    tasks
 }
 
 /// The reason of the `stopped` entry that `wsx project stop` logs: it drops the running turn.

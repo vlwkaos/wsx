@@ -1,8 +1,7 @@
 //! The rows `chat_rows` draws for a past window of a chat, as JSON, with each row's thread:
 //! what docs/design/task-threads/measure.py `--built` counts.
 //! `cargo run -q -p wsx-core --example chat_threads -- <chat folder> <since ms> <until ms>`
-//! A task's thread is rooted as the chat roots it (`thread::root_tasks`); the looks that still
-//! wait for the owner (`thread::waiting_looks`) go to stderr, one line each.
+//! The looks that still wait for the owner (`thread::waiting_looks`) go to stderr, one line each.
 
 use std::path::Path;
 use wsx_core::task::chat::{chat_rows, Names};
@@ -45,10 +44,9 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .filter(|entry| entry.unix_ms > since && entry.unix_ms <= until)
         .collect();
-    let mut rows = chat_rows(&window, &[], &[], &[], &Names { own: "lead" });
-    wsx_core::task::thread::root_tasks(&mut rows);
+    let rows = chat_rows(&window, &[], &[], &[], &Names { own: "lead" });
     let owned: Vec<ChatEntry> = window.iter().map(|entry| (*entry).clone()).collect();
-    for look in wsx_core::task::thread::waiting_looks(&owned) {
+    for look in wsx_core::task::thread::waiting_looks(&owned, |_| None) {
         eprintln!("look #{} at {}: {}", look.task, look.unix_ms, look.say);
     }
     println!("{}", serde_json::to_string(&rows)?);

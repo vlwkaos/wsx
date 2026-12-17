@@ -43,6 +43,14 @@ pub fn sweep(own: Option<&str>) -> Swept {
             let problem = format!("cannot rewrite chat {}: {error:#}", dir.chat);
             swept.problems.push(problem);
         }
+        // ^ Then every task gets its topic and a task's own thread moves into it.
+        if let Err(error) = super::chat_topics::migrate_topics(&dir) {
+            let problem = format!(
+                "cannot move the tasks of chat {} into topics: {error:#}",
+                dir.chat
+            );
+            swept.problems.push(problem);
+        }
     }
     swept
 }
@@ -356,9 +364,10 @@ impl Old {
         let thread = entry.thread();
         let stays = match entry.quote() {
             Some(Quote::Entry(of)) => *of != question.id,
-            Some(Quote::Task { task, .. }) => question.thread != Some(Thread::Task(*task)),
             Some(Quote::Check { .. }) => true,
-            None => thread != question.thread && thread != Some(Thread::Reply(question.id)),
+            None | Some(Quote::Task { .. }) => {
+                thread != question.thread && thread != Some(Thread::Reply(question.id))
+            }
         };
         stays.then_some(ChatEntry {
             unix_ms: entry.unix_ms,
@@ -614,12 +623,20 @@ impl Old {
         }
         let mut first = Some(id);
         let next_id = &mut self.next_id;
-        let mut events = assemble(segments, &to, &self.log, || {
-            first.take().unwrap_or_else(|| {
-                *next_id += 1;
-                *next_id
-            })
-        });
+        // ^ A task's thread no longer exists: an old log's `task-<n>` place reads as the main chat
+        // (`Self::thread`), and a reply to events of a task stays there too.
+        let mut events = assemble(
+            segments,
+            &to,
+            &self.log,
+            |_| None,
+            || {
+                first.take().unwrap_or_else(|| {
+                    *next_id += 1;
+                    *next_id
+                })
+            },
+        );
         let count = events.len();
         // ^ One question stays one: the last entry that ends with it, else the last with words.
         let question = events

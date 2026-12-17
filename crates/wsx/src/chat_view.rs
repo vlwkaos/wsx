@@ -414,7 +414,7 @@ impl ChatView {
     /// One key on the task beside the chat, as the table (`keys::TASK`) names it: `Esc` closes
     /// it, `h` gives the keys back to the chat, `j`/`k` scroll, and the detail's actions run
     /// (`detail_cmd`).
-    pub fn task_key(&mut self, action: &Action) {
+    pub fn item_key(&mut self, action: &Action) {
         match keys::lookup(Screen::Task, &self.ctx(), action) {
             Some(Cmd::Back) => {
                 self.detail = None;

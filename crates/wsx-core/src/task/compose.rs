@@ -125,6 +125,7 @@ fn segments(
     words: &str,
     answerable: impl Fn(u64) -> bool,
     thread_at: impl Fn(u64) -> Option<Thread>,
+    topic_of: impl Fn(u32) -> Option<Thread>,
 ) -> (Vec<Segment>, Vec<String>) {
     let mut found: Vec<Segment> = Vec::new();
     let mut notes = Vec::new();
@@ -141,7 +142,12 @@ fn segments(
         };
         if let Marker::Link(linked) = marker {
             match linked {
-                Linked::Task(task) => open.about = Some(Thread::Task(task)),
+                Linked::Task(task) => match topic_of(task) {
+                    Some(thread) => open.about = Some(thread),
+                    None => {
+                        notes.push(format!("task {task} is in no thread to link: line dropped"))
+                    }
+                },
                 Linked::Message(id) => match thread_at(id) {
                     Some(thread) => open.about = Some(thread),
                     None => notes.push(format!("no message {id} to link: line dropped")),
@@ -220,13 +226,15 @@ fn said(log: &[ChatEntry], id: u64) -> Option<Said<'_>> {
 
 /// The reply entries of `words`, the answer to the turn's messages `to`: one per segment, each
 /// in the place of the message it answers, then a pointer in every place that holds an owner or
-/// chat message no segment is in. `log` holds `to` and every message the markers name. The caller
-/// sets `usage` on the last entry and what else is the turn's. Returns the entries and what to
-/// note about dropped lines.
+/// chat message no segment is in. `log` holds `to` and every message the markers name. A `> task`
+/// part is in the task's topic (`topic_of`; a task not filed yet is in the main chat, where the
+/// reply roots its topic). The caller sets `usage` on the last entry and what else is the turn's.
+/// Returns the entries and what to note about dropped lines.
 pub fn compose_reply(
     words: &str,
     to: &[u64],
     log: &[ChatEntry],
+    topic_of: impl Fn(u32) -> Option<Thread>,
     next_id: impl FnMut() -> u64,
 ) -> (Vec<ChatEvent>, Vec<String>) {
     let answerable = |id| {
@@ -242,11 +250,11 @@ pub fn compose_reply(
         };
         Some(entry.thread().unwrap_or(root))
     };
-    let (segments, mut notes) = segments(words, answerable, thread_at);
+    let (segments, mut notes) = segments(words, answerable, thread_at, &topic_of);
     let swallowing = segments
         .iter()
         .any(|segment| segment.ids.is_empty() && segment.task.is_some());
-    let entries = assemble(segments, to, log, next_id);
+    let entries = assemble(segments, to, log, topic_of, next_id);
     // ^ A `> task` part with no message of its own filed the turn's words in the task: the
     // messages left with a pointer are answered by no words of theirs.
     for entry in entries.iter().filter(|_| swallowing) {
@@ -271,6 +279,7 @@ pub(super) fn assemble(
     segments: Vec<Segment>,
     to: &[u64],
     log: &[ChatEntry],
+    topic_of: impl Fn(u32) -> Option<Thread>,
     mut next_id: impl FnMut() -> u64,
 ) -> Vec<ChatEvent> {
     let owner = |id: &u64| said(log, *id).is_some_and(|said| *said.from == Author::Owner);
@@ -292,10 +301,10 @@ pub(super) fn assemble(
     for segment in &segments {
         let place = match (segment.ids.last(), segment.task, segment.main, newest) {
             (Some(id), ..) => said(log, *id).and_then(|said| said.thread),
-            (None, Some(task), ..) => Some(Thread::Task(task)),
+            (None, Some(task), ..) => topic_of(task),
             (None, None, true, _) => None,
             (None, None, false, Some(id)) => said(log, id).and_then(|said| said.thread),
-            (None, None, false, None) => events_task().map(Thread::Task),
+            (None, None, false, None) => events_task().and_then(&topic_of),
         };
         let mut here: Vec<u64> = Vec::new();
         for &id in &segment.ids {
@@ -332,9 +341,8 @@ pub(super) fn assemble(
             Some(said) if *said.from == Author::Events => said
                 .task
                 .and_then(|task| {
-                    places
-                        .iter()
-                        .position(|place| *place == Some(Thread::Task(task)))
+                    let topic = topic_of(task)?;
+                    places.iter().position(|place| *place == Some(topic))
                 })
                 .unwrap_or(0),
             _ => 0,

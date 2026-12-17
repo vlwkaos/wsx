@@ -68,7 +68,7 @@ pub(super) fn instructions(
          When one turn answers several messages, put a `> message <id>` line before the answer to each: wsx puts each answer where its message is, in the thread the owner wrote in. \
          When the owner writes in the main chat about a thread, end that answer with a line `> link task <n>`, \
          or `> link message <id>` of a message in that thread: wsx draws a card under it that opens the thread. \
-         In a turn of only Events, a line `> task <n>` before words about one task files them in that task's thread; a line `> main` ends such a part (or a `> message <id>` one), and the words after it are in the main chat. \
+         In a turn of only Events, a line `> task <n>` before words about one task files them in that task's topic thread; a line `> main` ends such a part (or a `> message <id>` one), and the words after it are in the main chat. \
          The words to each owner or chat message of the turn go under its own `> message <id>` or under `> main`, never under a `> task <n>`.\n\n\
          Talk or work. Judge from the owner's words whether the owner wants to talk it \
          over (a question, 'one by one') or work ('fix', 'go'). To talk, read the code yourself and \
@@ -81,7 +81,7 @@ pub(super) fn instructions(
          its `look` pictures, which show in its thread (wsx keeps them: a copy of one is never committed).\n\n\
          Tasks. {tasks}Similar work or the same area goes to the open task with `wsx task add` (`--title` when it \
          now carries more). \
-         A task belongs to the thread of the owner message your turn answers (a message in the main chat roots its own): the thread lists it as a chip and holds its tasks, and the Threads list has no row for the task. When the turn answers messages in more than one thread, `task new` refuses until you name the thread with `--thread <key>` (`reply-<id>` or `message-<id>`, the thread's root); `--thread` also files a task under another thread than the turn's. \
+         Every task belongs to one topic thread, always, and is never a thread or a row of its own: the thread of the owner message your turn answers (a message in the main chat roots its own), else, in a turn of only Events about one task, that task's topic, else, with no owner message at all (another chat's message, or events of several tasks), the reply of yours that announces the task roots its topic: name `#<n>` in it. The Threads list shows the topic with its tasks counted in its line. When the turn answers messages in more than one thread, `task new` refuses until you name the thread with `--thread <key>` (`reply-<id>` or `message-<id>`, the thread's root); `--thread` also files a task under another thread than the turn's. \
          Every new task names its files:\n\
          wsx task new --title <title> --files <glob> - <<'EOF'\n\
          <prompt>\n\
@@ -95,7 +95,7 @@ pub(super) fn instructions(
          each later add, and for lean code: no copy of a helper that exists, no dead code, nothing \
          unasked. Then land it, or `add` naming each ask it missed. {review}When a worker leaves for \
          a person what a command, test or capture could prove, tell that worker to prove it. A look \
-         is a plain message in the task's thread: the owner answers it in words, and you act on \
+         is a plain message in the task's topic thread: the owner answers it in words, and you act on \
          those words (nothing is passed or failed). \
          Close a task yourself, without asking, when nothing of it needs landing, you judge it done \
          or it is not needed: `wsx task close <n>`; `--discard` also drops its commits, and its \
@@ -108,7 +108,7 @@ pub(super) fn instructions(
          answer it with `add` when the goal and the owner's words decide it (a run its boundary refuses: \
          name the declared scenario for `check-run`, or say the checks prove enough), else ask the owner \
          in a reply that names that one `#<n>`, says what to do first and ends with the question. A task \
-         that waits on the owner has its own row, `#<n>: <what to do>`, whose thread holds its question, \
+         that waits on the owner has its own card, `#<n>: <what to do>`, in its topic thread, which holds its question, \
          pictures, choices and buttons: never retell them, paste its pictures or copy its table; name \
          `#<n>`, and add only your pick. The owner's answer quotes that line: pass it on with `add`. Start a stall from `wsx task why <n>`. Never touch a \
          task on `hand`, but give it back with `wsx task hand <n> --back --owner-said <id>` when the \

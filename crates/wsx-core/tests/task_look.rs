@@ -6,7 +6,7 @@
 use serde_json::{json, Value};
 use std::fs;
 use wsx_core::task::chat::{chat_rows, Names, RowKind};
-use wsx_core::task::chat_host::ChatEntry;
+use wsx_core::task::chat_host::{ChatEntry, Thread};
 use wsx_core::task::needs::{AskKind, Attention};
 use wsx_core::task::store::{TaskDir, RECORD_FILE};
 use wsx_core::task::thread::waiting_looks;
@@ -55,7 +55,8 @@ fn a_result_with_pictures_is_one_message_of_the_task_in_its_thread() {
     let row = &rows[0];
     assert_eq!(row.kind, RowKind::Message);
     assert_eq!(row.name.as_deref(), Some("#7"));
-    assert_eq!(row.thread.as_deref(), Some("task-7"));
+    // ^ It is in the task's topic once the chat is arranged (`thread::arrange`).
+    assert_eq!(row.task, Some(7));
     assert_eq!(
         row.text,
         "it's changed; it should look like this now, check it"
@@ -65,8 +66,14 @@ fn a_result_with_pictures_is_one_message_of_the_task_in_its_thread() {
 
 #[test]
 fn the_newest_look_waits_until_the_owner_writes_in_its_thread() {
+    // ^ Task 7 is in topic reply-40, task 8 in reply-41.
+    let topic_of = |task: u32| match task {
+        7 => Some(Thread::Reply(40)),
+        8 => Some(Thread::Reply(41)),
+        _ => None,
+    };
     let say = |entries: &[Value]| -> Vec<(u32, String)> {
-        waiting_looks(&log(entries))
+        waiting_looks(&log(entries), topic_of)
             .into_iter()
             .map(|look| (look.task, look.say))
             .collect()
@@ -78,13 +85,13 @@ fn the_newest_look_waits_until_the_owner_writes_in_its_thread() {
         say(&[look(1, 1, 7, "a"), look(2, 2, 7, "b")]),
         [(7, "b".into())]
     );
-    // ^ The owner writing in the thread ends it; writing in the main chat or another task's does not.
-    assert!(say(&[look(1, 1, 7, "a"), owner(2, 2, Some("task-7"))]).is_empty());
+    // ^ The owner writing in the topic ends it; writing in the main chat or another topic does not.
+    assert!(say(&[look(1, 1, 7, "a"), owner(2, 2, Some("reply-40"))]).is_empty());
     assert_eq!(
         say(&[
             look(1, 1, 7, "a"),
             owner(2, 2, None),
-            owner(3, 3, Some("task-8"))
+            owner(3, 3, Some("reply-41"))
         ]),
         [(7, "a".into())]
     );
@@ -92,7 +99,7 @@ fn the_newest_look_waits_until_the_owner_writes_in_its_thread() {
     assert_eq!(
         say(&[
             look(1, 1, 7, "a"),
-            owner(2, 2, Some("task-7")),
+            owner(2, 2, Some("reply-40")),
             look(3, 3, 7, "c")
         ]),
         [(7, "c".into())]
@@ -106,6 +113,7 @@ fn record(id: u32, state: &str) -> Value {
         "working_copy": "/p-t", "pane_id": null, "adapter": "claude", "model": "m",
         "checks": [], "agent_session": null, "state": state, "revision": 0,
         "created_by": "owner", "created_unix_ms": 1, "updated_unix_ms": 2,
+        "topic": "message-7",
     })
 }
 
@@ -161,8 +169,7 @@ fn a_look_asks_while_its_task_is_open_and_no_file_of_old_checks_is_read() {
         )],
         "the landed task asks nothing"
     );
-    let thread = format!("task-{}", open.id);
-    home.append(serde_json::from_value(owner(3, 12, Some(&thread))).unwrap())
+    home.append(serde_json::from_value(owner(3, 12, Some("message-7"))).unwrap())
         .unwrap();
     assert!(read(&home).is_empty(), "the owner's words end the wait");
 

@@ -1,14 +1,14 @@
-//! Every task the lead made gets the thread of the owner message its turn answered as its topic,
-//! and the threads of ended tasks move into their topics (`chat::migrate_task_threads`): one stored
-//! `Moved` per topic, the log is not rewritten. Verified by a dump of where every entry is before
-//! and after: only the entries of an ended task with a topic changed place, none is lost or
-//! moved twice, and a second run changes nothing. ref: docs/design/thread-model-refactor.md
+//! Every task of a chat gets a topic, and what was written in a task's own thread (`task-<n>`) moves
+//! into it (`chat_topics::migrate_topics`): a dump of where every entry is before and after shows
+//! that only the entries of a task thread changed place, none is lost or moved twice, no log line
+//! names a task's thread any more, and a second run changes nothing.
+//! ref: docs/tasks.md "Chat host"
 
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs;
-use wsx_core::task::chat::migrate_task_threads;
-use wsx_core::task::chat_host::ChatEntry;
+use wsx_core::task::chat_host::{ChatEntry, Thread};
+use wsx_core::task::chat_topics::migrate_topics;
 use wsx_core::task::chats;
 use wsx_core::task::store::{ChatDir, TaskDir, RECORD_FILE};
 
@@ -45,10 +45,10 @@ fn dump(dir: &ChatDir) -> BTreeMap<u64, String> {
 }
 
 #[test]
-fn every_task_thread_ends_up_under_its_topic_and_a_second_run_changes_nothing() {
+fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_changes_nothing() {
     let state = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.work")
-        .join(format!("task-threads-{}", std::process::id()));
+        .join(format!("task-topics-{}", std::process::id()));
     let _ = fs::remove_dir_all(&state);
     fs::create_dir_all(&state).unwrap();
     let state = state.canonicalize().unwrap();
@@ -60,7 +60,9 @@ fn every_task_thread_ends_up_under_its_topic_and_a_second_run_changes_nothing() 
     // 1 landed and 3 working, made while the lead answered a message in thread reply-2, which
     // 2 (landed) answered in the main chat; 4 is the owner's own; 5 was made in a turn that
     // answered messages in two places; 6 has its topic from `--thread`; 7 landed, made by the
-    // lead in a turn of only events.
+    // lead in a turn of only events about it; 8 was made in a turn of only events of 7, which
+    // has its topic by then; 9 in a turn of no owner message and no event, under the reply that
+    // names it.
     let tasks = [
         ("landed", "chat:demo", 130, None),
         ("landed", "chat:demo", 250, None),
@@ -69,6 +71,8 @@ fn every_task_thread_ends_up_under_its_topic_and_a_second_run_changes_nothing() 
         ("landed", "chat:demo", 450, None),
         ("landed", "chat:demo", 100, Some("reply-2")),
         ("landed", "chat:demo", 550, None),
+        ("landed", "chat:demo", 650, None),
+        ("working", "chat:demo", 750, None),
     ];
     for (state, by, created, topic) in tasks {
         let task = TaskDir::allocate(PROJECT).unwrap();
@@ -94,14 +98,20 @@ fn every_task_thread_ends_up_under_its_topic_and_a_second_run_changes_nothing() 
         json!({ "unix_ms": 435, "kind": "delivered", "ids": [11, 12] }),
         json!({ "unix_ms": 460, "kind": "reply", "id": 13, "answers": [11, 12], "text": "Both.", "thread": "task-5" }),
         json!({ "unix_ms": 470, "kind": "reply", "id": 14, "answers": [], "text": "Old.", "thread": "task-6" }),
-        json!({ "unix_ms": 540, "kind": "message", "id": 15, "from": "events", "text": "#7 changed" }),
+        json!({ "unix_ms": 540, "kind": "message", "id": 15, "from": "events", "text": "#7 changed", "short": [{ "text": "#7 changed", "task": 7 }] }),
         json!({ "unix_ms": 545, "kind": "delivered", "ids": [15] }),
         json!({ "unix_ms": 560, "kind": "reply", "id": 16, "answers": [15], "text": "Seven.", "thread": "task-7" }),
+        json!({ "unix_ms": 640, "kind": "message", "id": 17, "from": "events", "text": "#7 live", "short": [{ "text": "#7 live", "task": 7 }] }),
+        json!({ "unix_ms": 645, "kind": "delivered", "ids": [17] }),
+        json!({ "unix_ms": 660, "kind": "reply", "id": 18, "answers": [17], "text": "Live.", "thread": "task-7" }),
+        json!({ "unix_ms": 740, "kind": "message", "id": 19, "from": "chat:ir", "text": "from another chat" }),
+        json!({ "unix_ms": 745, "kind": "delivered", "ids": [19] }),
+        json!({ "unix_ms": 760, "kind": "reply", "id": 20, "answers": [19], "text": "Started #9 for it." }),
     ];
     let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
     fs::write(dir.path.join("log.jsonl"), text).unwrap();
-    let topics = || -> Vec<Option<String>> {
-        (1..=7)
+    let topics = || -> Vec<Option<Thread>> {
+        (1..=9)
             .map(|id| {
                 TaskDir::open(PROJECT, id)
                     .unwrap()
@@ -112,48 +122,43 @@ fn every_task_thread_ends_up_under_its_topic_and_a_second_run_changes_nothing() 
             .collect()
     };
 
-    let before = dump(&dir);
-    let moved = migrate_task_threads(&dir).unwrap();
+    assert!(migrate_topics(&dir).unwrap());
     let after = dump(&dir);
-    // ^ Each task made in a turn that answered one place has that place for its topic, an open
-    // one too; the owner's, the two-place turn's and the events-only turn's have none.
-    let text = |topic: &str| Some(topic.to_string());
+    // ^ Each task has the topic its creating turn names: the owner's messages' thread (the
+    // newest when they are in two), else the one task its events are about, else the reply that
+    // announces it, which roots it.
+    let at = |key: &str| Some(key.parse::<Thread>().unwrap());
     assert_eq!(
         topics(),
         [
-            text("reply-2"),
-            text("message-6"),
-            text("reply-2"),
-            None,
-            None,
-            text("reply-2"),
-            None
+            at("reply-2"),
+            at("message-6"),
+            at("reply-2"),
+            at("reply-2"),
+            at("reply-2"),
+            at("reply-2"),
+            at("reply-16"),
+            at("reply-16"),
+            at("reply-20"),
         ]
     );
-    // ^ The dump diff: the entries of the ended tasks with a topic (1, 2, 6) changed place, the
-    // others did not, and the same ids are there, each once.
-    let changed: Vec<u64> = before
-        .keys()
-        .copied()
-        .filter(|id| before[id] != after[id])
-        .collect();
-    assert_eq!(changed, [4, 5, 7, 14]);
-    assert_eq!(
-        before.keys().collect::<Vec<_>>(),
-        after.keys().collect::<Vec<_>>()
-    );
-    assert_eq!(
-        [&after[&4], &after[&5], &after[&7], &after[&14]],
-        ["reply-2", "reply-2", "message-6", "reply-2"]
-    );
-    // ^ Kept: an open task's entries, the owner's, the two-place turn's and the events-only turn's.
-    assert_eq!(
-        [&after[&9], &after[&10], &after[&13], &after[&16]],
-        ["task-3", "task-4", "task-5", "task-7"]
-    );
-    assert_eq!(moved.iter().map(|(_, ids)| ids.len()).sum::<usize>(), 4);
+    // ^ What each task's own thread held is in its topic; the reply that roots a topic is in no
+    // thread, and no entry is in a thread of a task.
+    assert_eq!(after[&4], "reply-2");
+    assert_eq!(after[&5], "reply-2");
+    assert_eq!(after[&7], "message-6");
+    assert_eq!(after[&9], "reply-2");
+    assert_eq!(after[&10], "reply-2");
+    assert_eq!(after[&13], "reply-2");
+    assert_eq!(after[&14], "reply-2");
+    assert_eq!(after[&16], "main");
+    assert_eq!(after[&18], "reply-16");
+    assert_eq!(after[&20], "main");
+    assert!(after.values().all(|place| !place.starts_with("task-")));
+    let log = fs::read_to_string(dir.path.join("log.jsonl")).unwrap();
+    assert!(!log.contains("\":\"task-"), "{log}");
+    assert!(dir.path.join("log.jsonl.pre-topics").exists());
     // ^ A second run writes nothing.
-    assert!(migrate_task_threads(&dir).unwrap().is_empty());
+    assert!(!migrate_topics(&dir).unwrap());
     assert_eq!(dump(&dir), after);
-    assert_eq!(topics().iter().flatten().count(), 4);
 }

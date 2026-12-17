@@ -6,6 +6,7 @@ use serde_json::json;
 use wsx_core::task::chat::{self, page, Names, Window};
 use wsx_core::task::chat_host::ChatEvent;
 use wsx_core::task::chats;
+use wsx_core::task::store::{TaskDir, RECORD_FILE};
 use wsx_core::task::thread::rows_of;
 
 const PROJECT: &str = "move-0a1b2c3d";
@@ -31,8 +32,8 @@ fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
     let dir = chats::create(PROJECT, "demo", None, None, false).unwrap();
     dir.append_all(vec![
         event(json!({ "kind": "reply", "id": 1, "answers": [], "text": "Hello" })),
-        event(json!({ "kind": "message", "id": 2, "from": "owner", "text": "disk?", "thread": "task-5" })),
-        event(json!({ "kind": "reply", "id": 3, "answers": [2], "text": "It is fine.", "thread": "task-5", "quote": 2 })),
+        event(json!({ "kind": "message", "id": 2, "from": "owner", "text": "disk?", "thread": "reply-1" })),
+        event(json!({ "kind": "reply", "id": 3, "answers": [2], "text": "It is fine.", "thread": "reply-1", "quote": 2 })),
         event(json!({ "kind": "message", "id": 4, "from": "owner", "text": "thanks" })),
     ])
     .unwrap();
@@ -49,14 +50,14 @@ fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
             .collect()
     };
     let before = rows(&dir);
-    assert_eq!(keys(&before, "task-5"), [2, 3]);
+    assert_eq!(keys(&before, "reply-1"), [1, 2, 3]);
 
     let said = Some(4);
-    // ^ Message 2 is in task-5's thread: it is no thread's root.
+    // ^ Message 2 is in reply 1's thread: it is no thread's root.
     assert!(chat::move_entries(&dir, &[4], "message-2", said).is_err());
     let place = chat::move_entries(&dir, &[2, 3], "main", said).unwrap();
     assert_eq!(place, "in the main chat");
-    // ^ Refused: already there, no such entry, a root that is not there, an unknown task.
+    // ^ Refused: already there, no such entry, a root that is not there, a task, which is no thread.
     for (ids, to) in [
         (vec![2], "main"),
         (vec![99], "main"),
@@ -73,7 +74,7 @@ fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
     // ^ A reload from disk: the entries are in the main chat, with their ids, quote and order.
     let reread = dir; // ^ Every read goes to the file.
     let after = rows(&reread);
-    assert_eq!(keys(&after, "task-5"), Vec::<u64>::new());
+    assert_eq!(keys(&after, "reply-1"), [1]);
     let ids: Vec<Option<u64>> = after
         .iter()
         .filter(|row| row.thread.is_none())
@@ -98,35 +99,48 @@ fn a_moved_entry_is_listed_in_its_new_place_and_not_in_its_old_one() {
         .any(|row| row.id == Some(4) && row.thread.is_none()));
 }
 
-/// The owner's message in a task's thread hands the stop back to the lead; moved out of it, it
+/// The owner's message in a task's topic hands the stop back to the lead; moved out of it, it
 /// does not, and the lead's reply and question there count again.
 #[test]
-fn an_owner_message_moved_out_of_a_task_thread_no_longer_answers_the_stop() {
+fn an_owner_message_moved_out_of_a_tasks_topic_no_longer_answers_the_stop() {
     state();
-    let dir = chats::create("move-1b2c3d4e", "stop", None, None, false).unwrap();
+    let project = "move-1b2c3d4e";
+    let dir = chats::create(project, "stop", None, None, false).unwrap();
+    let task = TaskDir::allocate(project).unwrap();
+    let body = json!({
+        "id": task.id, "project": "stop", "project_id": project, "project_path": "/p",
+        "default_branch": "main", "base": "abc", "branch": "wsx/t1", "working_copy": "/p-t",
+        "pane_id": null, "adapter": "claude", "model": "m", "checks": [], "agent_session": null,
+        "state": "waiting", "revision": 0, "created_by": "chat:stop", "created_unix_ms": 1,
+        "updated_unix_ms": 2, "topic": "message-1",
+    });
+    std::fs::write(task.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
+    // ^ The owner's message roots the topic of the task; the lead asks in it, and the owner writes
+    // in it too.
     dir.append_all(vec![
+        event(json!({ "kind": "message", "id": 1, "from": "owner", "text": "the install" })),
         event(
-            json!({ "kind": "message", "id": 1, "from": "events", "text": "#5 failed",
-            "short": [{ "text": "#5 failed", "task": 5 }] }),
+            json!({ "kind": "message", "id": 2, "from": "events", "text": "#1 failed",
+            "short": [{ "text": "#1 failed", "task": 1 }] }),
         ),
         event(
-            json!({ "kind": "reply", "id": 2, "answers": [1], "text": "Retry with B?",
-            "asks": true, "thread": "task-5" }),
+            json!({ "kind": "reply", "id": 3, "answers": [2], "text": "Retry with B?",
+            "asks": true, "thread": "message-1" }),
         ),
         event(
-            json!({ "kind": "message", "id": 3, "from": "owner", "text": "disk?",
-            "thread": "task-5" }),
+            json!({ "kind": "message", "id": 4, "from": "owner", "text": "disk?",
+            "thread": "message-1" }),
         ),
     ])
     .unwrap();
-    assert_eq!(chat::lead_replied(&dir, 5, 0).unwrap(), None);
-    chat::move_entries(&dir, &[3], "main", Some(3)).unwrap();
+    assert_eq!(chat::lead_replied(&dir, 1, 0).unwrap(), None);
+    chat::move_entries(&dir, &[4], "main", Some(4)).unwrap();
     assert_eq!(
-        chat::lead_replied(&dir, 5, 0).unwrap().as_deref(),
+        chat::lead_replied(&dir, 1, 0).unwrap().as_deref(),
         Some("Retry with B?")
     );
     assert_eq!(
-        chat::lead_asked(&dir, 5, 0).unwrap().map(|ask| ask.id),
-        Some(2)
+        chat::lead_asked(&dir, 1, 0).unwrap().map(|ask| ask.id),
+        Some(3)
     );
 }

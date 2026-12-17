@@ -33,6 +33,7 @@ fn record(id: u32, state: &str, by: &str, extra: Value) -> Value {
         "working_copy": "/p-t", "pane_id": null, "adapter": "claude", "model": "m",
         "checks": [], "agent_session": null, "state": state, "revision": 0,
         "created_by": by, "created_unix_ms": 1, "updated_unix_ms": 2,
+        "topic": format!("message-{}", 100 + id),
     });
     record
         .as_object_mut()
@@ -314,7 +315,7 @@ fn a_stop_is_never_nobodys_move() {
         );
         said(
             json!({ "kind": "reply", "id": next, "answers": [next - 1], "text": words, "asks": asks,
-            "thread": format!("task-{}", dir.id) }),
+            "thread": format!("message-{}", 100 + dir.id) }),
         );
         next
     };

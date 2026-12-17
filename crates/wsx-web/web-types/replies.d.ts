@@ -683,11 +683,6 @@ said?: Array<Said>,
  */
 tasks?: Array<TaskChip>, 
 /**
- * A task's root whose thread (`TaskRecord::topic`) is among the rows: the Threads list shows it
- * as a chip of that thread, not as a row.
- */
-in_topic?: boolean, 
-/**
  * A reply that asks the owner, with no owner message after it.
  */
 asks?: boolean, 

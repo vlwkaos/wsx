@@ -1057,7 +1057,7 @@ impl ChatScreen {
         self.goto = Some(key);
     }
 
-    /// The task of the open thread (`task-<n>`).
+    /// The task the open page is of, when it was opened at a task's card (`task-<n>`, `thread::card_key`).
     pub fn thread_task(&self) -> Option<u32> {
         self.thread.as_deref()?.strip_prefix("task-")?.parse().ok()
     }
@@ -1536,7 +1536,7 @@ fn read(
     thread::arrange(&mut rows, &owed, &asked, &tasks, now, past_days);
     // ^ A task's thread is one item; its approval has its own key.
     let turns = needs::rows(&owed);
-    let in_task = |turn: &Ask| turn.thread.starts_with("task-");
+    let in_task = |turn: &Ask| turn.task.is_some();
     let mut items: Vec<Item> = turns
         .iter()
         .filter(|turn| in_task(turn) && turn.kind != AskKind::Approval)
@@ -2164,7 +2164,7 @@ impl ChatScreen {
                 self.threads_of = None;
                 self.focus = Focus::Chat;
                 if let Some(task) = task {
-                    self.open_thread(Some(wsx_core::task::thread::task_key(task)));
+                    self.open_thread(Some(wsx_core::task::thread::card_key(task)));
                 }
             }
             _ => {}
@@ -2701,8 +2701,8 @@ mod tests {
             title: format!("Task {id}"),
             word,
             since_unix_ms: 130,
-            topic: Some("reply-2".into()),
-            ..TaskThread::default()
+            ended: None,
+            topic: Thread::Reply(2),
         };
         let tasks = [task(5, Word::InProgress), task(6, Word::Stopped)];
         thread::arrange(&mut rows, &[], &[], &tasks, 200, 3);
@@ -3254,12 +3254,12 @@ mod tests {
     #[test]
     fn a_replys_thread_card_opens_that_thread() {
         let log: ChatEntry = serde_json::from_value(serde_json::json!(
-            { "unix_ms": 100, "kind": "reply", "id": 5, "answers": [], "text": "Merged.", "about": "task-9" }
+            { "unix_ms": 100, "kind": "reply", "id": 5, "answers": [], "text": "Merged.", "about": "reply-9" }
         ))
         .unwrap();
         let rows = chat_rows(&[&log], &[], &[], &[], &Names { own: "Atlas" });
         let found = links(&rows, &HashMap::new(), &HashSet::new());
-        assert_eq!(found, [(100, 0, Target::Thread("task-9".into()))]);
+        assert_eq!(found, [(100, 0, Target::Thread("reply-9".into()))]);
     }
 
     /// The log ends with the lead's working line while its turn holds a message of the place
@@ -3433,15 +3433,14 @@ mod tests {
         );
     }
 
-    /// A page opened at a task of a topic (`task-<n>`, or a row of the task's own thread) is the
-    /// topic's page: what is written there goes in the topic, so a task the lead makes in answer
-    /// has a topic (`view::topic_of_turn` ignores messages written in a task's thread).
+    /// A page opened at a task's card (`task-<n>`) is the topic's page: what is written there goes
+    /// in the topic, so a task the lead makes in answer has a topic.
     #[test]
     fn a_message_written_at_a_task_of_a_topic_goes_in_the_topic() {
         let log: Vec<ChatEntry> = [
             serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
             serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "One task runs." }),
-            serde_json::json!({ "unix_ms": 120, "kind": "reply", "id": 5, "answers": [], "text": "Done.", "thread": "task-7" }),
+            serde_json::json!({ "unix_ms": 120, "kind": "reply", "id": 5, "answers": [], "text": "Done.", "thread": "reply-2" }),
         ]
         .into_iter()
         .map(|line| serde_json::from_value(line).unwrap())
@@ -3449,8 +3448,10 @@ mod tests {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
         chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-        chat.all
-            .push(ChatRow::line("task-7".into(), 115, "#7".into()));
+        // ^ A task's card is a row of its topic.
+        let mut card = ChatRow::line("task-7".into(), 115, "#7".into());
+        card.thread = Some("reply-2".into());
+        chat.all.push(card);
         let root = chat
             .all
             .iter_mut()
@@ -3465,11 +3466,6 @@ mod tests {
             chat.thread = Some(key.into());
             assert_eq!(chat.written_in(), Some(Thread::Reply(2)), "{key}");
         }
-        // ^ A task of no topic is a thread of its own.
-        chat.all
-            .push(ChatRow::line("task-9".into(), 116, "#9".into()));
-        chat.thread = Some("task-9".into());
-        assert_eq!(chat.written_in(), Some(Thread::Task(9)));
     }
 
     /// `r` on a question opens its thread with the message line focused, and the next message
@@ -3478,7 +3474,7 @@ mod tests {
     fn r_makes_the_message_quote_the_one_thing_picked() {
         // ^ The second entry of one turn asks: Reply quotes it, not the first.
         let log: Vec<ChatEntry> = [
-            serde_json::json!({ "unix_ms": 100, "kind": "reply", "id": 5, "answers": [3], "text": "Done.", "thread": "task-7" }),
+            serde_json::json!({ "unix_ms": 100, "kind": "reply", "id": 5, "answers": [3], "text": "Done." }),
             serde_json::json!({ "unix_ms": 100, "kind": "reply", "id": 6, "answers": [4], "asks": true, "text": "One list.\nShould I go with B?" }),
             serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 7, "from": "owner", "text": "yes", "quote": 6, "thread": "reply-6" }),
         ]

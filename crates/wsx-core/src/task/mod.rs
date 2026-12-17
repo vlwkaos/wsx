@@ -42,6 +42,7 @@ pub const AGENT_ENV: &[&str] = &[
 pub mod chat_host;
 pub mod chat_migrate;
 mod chat_older;
+pub mod chat_topics;
 pub mod failure;
 pub mod feed;
 pub mod history;
@@ -361,11 +362,11 @@ pub struct TaskRecord {
     /// as it was: `status` and `schedule` read it as owner or chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_to: Option<String>,
-    /// `task new --thread`: the thread (`reply-<id>` or `message-<id>`) this task belongs to, which
-    /// lists it as a chip and in its own task list. None: the task is a thread of its own.
-    /// ref: docs/tasks.md "Chat host"
+    /// The topic thread (`reply-<id>` or `message-<id>`) this task belongs to: it is listed in that
+    /// thread and is never a thread of its own. None until the lead's reply that announces it is
+    /// written (`chat::file_tasks`), and for a task no chat owns. ref: docs/tasks.md "Chat host"
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub topic: Option<String>,
+    pub topic: Option<chat_host::Thread>,
     /// Why the owner tries this task before it lands. A held task never lands by itself.
     /// ref: docs/tasks.md "Hold"
     #[serde(default, skip_serializing_if = "Option::is_none")]

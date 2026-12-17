@@ -207,28 +207,6 @@ for (const [opens, expected] of [["top", 0], ["end", 21 * ROW - BOX]]) {
   });
 }
 
-// ^ A route that names a row opens at that row, also when the task's detail says `top` after the aim
-// (the detail is read late for a task older than the rows read), and after the route names the root.
-test("a thread opened at a row stays at it when the task's detail says top later", () => {
-  place.hash = "#/c/wsx/thread/reply-25";
-  const { dialog, log, rows: nodes } = dialogLog(KEYS);
-  dialog.shown = true;
-  let item = "reply-25";
-  const page = mount(() => ThreadPage({ project: 1, item, rows: rows.slice(1), draw: () => null, onClose() {}, onReply() {} }));
-  const first = walk(page.render());
-  const ref = first.find((node) => String(node.props?.class).includes("thread-log")).ref;
-  if (typeof ref === "function") ref(log);
-  else ref.current = log;
-  page.flush();
-  const at = nodes[KEYS.indexOf("reply-25")].offsetTop - BOX / 2;
-  assert.equal(log.scrollTop, at, "at the row the route names");
-  first.find((node) => node.props?.onOpens).props.onOpens("top");
-  item = "task-4";
-  page.render();
-  page.flush();
-  assert.equal(log.scrollTop, at, "the late detail does not take the log to the top");
-});
-
 // ^ The sheet keeps one `ThreadPage` from thread to thread (a Chain row or a `#n` chip opens another
 // task in it): after a row route, the next thread opens by its own `opens`.
 test("the next thread opens by its own opens after a thread opened at a row", () => {

@@ -200,7 +200,7 @@ impl App {
                     return Ok(());
                 }
                 Region::Task => {
-                    view.task_key(&action);
+                    view.item_key(&action);
                     return Ok(());
                 }
                 Region::Chat => {}

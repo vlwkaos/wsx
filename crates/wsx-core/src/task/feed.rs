@@ -2,10 +2,8 @@
 //! one thread). Read from the stored chat rows alone, so nothing keeps a second copy of them; Home
 //! reads every chat's, a chat its own. ref: docs/web-client-tasks.md "Activity"
 use super::chat::{ChatRow, RowKind, Speaker, Window};
-use super::needs::TaskThread;
 use super::store::ChatDir;
-use super::thread::{first_words, task_key, ThreadLife};
-use super::view::clip;
+use super::thread::{first_words, ThreadLife};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -43,7 +41,7 @@ pub(super) fn title_of(root: &ChatRow) -> String {
 /// The feed of a chat from its arranged rows (`thread::arrange`), the newest first: replies, posts
 /// and asks; not the owner's own messages, quiet lines or pointers to an answer elsewhere, and
 /// nothing of a past thread (`ThreadLife`).
-pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
+pub fn of_chat(rows: &[ChatRow]) -> Vec<Event> {
     let mut newest: HashMap<Option<&str>, (&ChatRow, &str)> = HashMap::new();
     for row in rows {
         let said = match &row.turn {
@@ -72,11 +70,9 @@ pub fn of_chat(rows: &[ChatRow], tasks: &[TaskThread]) -> Vec<Event> {
         .into_iter()
         .map(|(place, (row, said))| {
             let root = root_of(place);
-            let task = place.and_then(|key| tasks.iter().find(|task| task_key(task.id) == key));
-            let title = match (place, task) {
-                (None, _) => "main".into(),
-                (Some(_), Some(task)) => clip(&task.name(), TITLE_CHARS),
-                (Some(key), None) => root
+            let title = match place {
+                None => "main".into(),
+                Some(key) => root
                     .map(title_of)
                     .filter(|title| !title.is_empty())
                     .unwrap_or_else(|| key.to_string()),
@@ -108,5 +104,5 @@ pub fn read(
     let (now, past) = (super::now_unix_ms(), settings.chats_thread_past_days);
     let rows = &mut read.page.rows;
     super::thread::arrange(rows, &read.asks, &asked, &read.tasks, now, past);
-    Ok(of_chat(rows, &read.tasks))
+    Ok(of_chat(rows))
 }

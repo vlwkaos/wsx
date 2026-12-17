@@ -276,9 +276,10 @@ fn the_server_sends_what_is_open_placed_and_counted() {
     let fixture = Fixture::new();
     let synced = fixture.wsx(&["status", "--json"]);
     assert!(synced.status.success(), "{synced:?}");
-    let asks = json!({ "waiting": { "on": "owner", "reason": "Pick one\n\n- Wide\n- Narrow" } });
+    // ^ Each task is in a topic: #1 in message-1, #2 in message-2, which the log does not hold.
+    let asks = json!({ "topic": "message-1", "waiting": { "on": "owner", "reason": "Pick one\n\n- Wide\n- Narrow" } });
     staged(&fixture, 1, "waiting", asks);
-    staged(&fixture, 2, "working", json!({}));
+    staged(&fixture, 2, "working", json!({ "topic": "message-2" }));
     let (_server, site) = serve(&fixture);
     let base = format!("/api/tasks/{}", site.project_id("demo"));
     let get = |url: &str| -> Value {
@@ -299,7 +300,7 @@ fn the_server_sends_what_is_open_placed_and_counted() {
             )
         })
         .collect();
-    assert_eq!(rows, [("question", "task-1")], "{overview}");
+    assert_eq!(rows, [("question", "message-1")], "{overview}");
     assert_eq!(overview["counts"]["turns"], 1, "{overview}");
     let words: Vec<(u64, &str)> = overview["tasks"]
         .as_array()
@@ -328,20 +329,26 @@ fn the_server_sends_what_is_open_placed_and_counted() {
             )
         })
         .collect();
-    // ^ #2 asks nothing and has no line in the chat: it is a thread all the same, for the list.
+    // ^ #1 asks in its topic: the topic's root says it is the owner's turn, #1's card is a row of
+    // it and carries the question, the ask's own row is in it too. #2 asks nothing and has no line
+    // in the chat: it is no row at all, never a thread of its own.
     assert_eq!(
         placed,
         [
-            ("task-2", None, ""),
-            ("task-1", None, "question"),
-            ("ask-task-1-0", Some("task-1"), "question")
+            ("task-1", Some("message-1"), "question"),
+            ("message-1", None, ""),
+            ("ask-message-1-0", Some("message-1"), "question")
         ],
         "{chat}"
     );
-    assert_eq!(chat["threads"][0]["key"], "task-1", "{chat}");
+    let listed: Vec<&str> = chat["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["key"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(listed, ["message-1"], "{chat}");
     assert_eq!(chat["threads"][0]["thread_state"], "your_turn", "{chat}");
-    assert_eq!(chat["threads"][1]["key"], "task-2", "{chat}");
-    assert_eq!(chat["threads"][1]["listed_only"], true, "{chat}");
 }
 
 /// A message said in a thread is in the Threads list on the next read, with where it stands and,

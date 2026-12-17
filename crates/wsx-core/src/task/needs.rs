@@ -411,7 +411,10 @@ fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
         chat: String::new(),
         kind,
         task: Some(record.id),
-        thread: thread::task_key(record.id),
+        thread: record
+            .topic
+            .map(|topic| topic.to_string())
+            .unwrap_or_default(),
         line: format!(
             "#{}: {}",
             record.id,
@@ -458,9 +461,11 @@ fn approval_ask(dir: &ChatDir, line: &ApprovalLine, log: &[ChatEntry]) -> Option
     let label = owner::approval_label(line);
     let why = run.as_ref().map_or("", |run| run.why.as_str());
     let thread = match (task, chat::asked_by(log, *unix_ms)) {
-        (Some(task), _) => thread::task_key(*task),
-        (None, Some(reply)) => thread::of_reply(log, reply),
-        (None, None) => format!("approval-{id}"),
+        (Some(task), _) if chat::task_topic(dir, *task).is_some() => {
+            chat::task_topic(dir, *task).map_or_else(String::new, |topic| topic.to_string())
+        }
+        (_, Some(reply)) => thread::of_reply(log, reply),
+        (_, None) => format!("approval-{id}"),
     };
     Some(Ask {
         chat: dir.chat.clone(),
@@ -554,8 +559,9 @@ impl Home {
     }
 }
 
-/// A task as its thread: what the Threads list needs of one with no row in the chat's window.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// A task as data of its topic thread: what the Threads list needs of one with no row in the
+/// chat's window.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskThread {
     pub id: u32,
     pub title: String,
@@ -564,8 +570,8 @@ pub struct TaskThread {
     pub since_unix_ms: u64,
     /// "Landed" or "Closed": the line its thread keeps where Land or Close was.
     pub ended: Option<&'static str>,
-    /// The thread it belongs to (`TaskRecord::topic`).
-    pub topic: Option<String>,
+    /// The thread it belongs to (`TaskRecord::topic`): a task not filed in one is no thread data.
+    pub topic: Thread,
 }
 
 impl TaskThread {
@@ -608,7 +614,7 @@ impl Attention {
             let own = own_ask(&dir, &record, land_auto);
             tasks.push((record.clone(), own));
             // ^ The word is set once every ask is known.
-            if let Some(owner) = owner {
+            if let (Some(owner), Some(topic)) = (owner, record.topic) {
                 let thread = TaskThread {
                     id: record.id,
                     title: view::readable_title(&dir, &record).unwrap_or_default(),
@@ -619,7 +625,7 @@ impl Attention {
                         TaskState::Closed => Some("Closed"),
                         _ => None,
                     },
-                    topic: record.topic.clone(),
+                    topic,
                 };
                 let own = attention.tasks.entry(owner.to_string()).or_default();
                 own.push(thread);
@@ -634,7 +640,8 @@ impl Attention {
             counts.open += 1;
             counts.running += usize::from(own.is_none());
             let Some(kind) = own else { continue };
-            let Some(owner) = owner else {
+            // ^ A task no chat owns, or not filed in a topic yet, is counted but asks nowhere.
+            let (Some(owner), Some(_)) = (owner, record.topic) else {
                 counts.needs += usize::from(!approving.contains(&record.id));
                 continue;
             };
@@ -674,10 +681,6 @@ impl Attention {
                 let thread = ask.thread.unwrap_or(Thread::Reply(ask.id));
                 attention.asks.push(Ask {
                     chat: dir.chat.clone(),
-                    task: match thread {
-                        Thread::Task(task) => Some(task),
-                        _ => None,
-                    },
                     thread: thread.to_string(),
                     text: ask.text.trim().to_string(),
                     line: ask.quote,
@@ -687,18 +690,27 @@ impl Attention {
                 });
             }
             // ^ A look waits while its task is open: a task that ended asks nothing.
-            for look in thread::waiting_looks(log()) {
+            let topic_of = |task: u32| {
+                tasks
+                    .iter()
+                    .find(|(record, _)| record.id == task)
+                    .and_then(|(record, _)| record.topic)
+            };
+            for look in thread::waiting_looks(log(), topic_of) {
                 if !tasks
                     .iter()
                     .any(|(record, _)| record.id == look.task && record.state.is_open())
                 {
                     continue;
                 }
+                let Some(topic) = topic_of(look.task) else {
+                    continue;
+                };
                 attention.asks.push(Ask {
                     chat: dir.chat.clone(),
                     kind: AskKind::Look,
                     task: Some(look.task),
-                    thread: thread::task_key(look.task),
+                    thread: topic.to_string(),
                     title: title_of(project_id, look.task),
                     line: format!(
                         "#{}: {}",
@@ -731,7 +743,7 @@ impl Attention {
         attention.unowned.running += waiting;
         attention.unowned.open += waiting;
         for ask in &mut attention.asks {
-            let in_task = ask.thread.starts_with("task-");
+            let in_task = ask.task.is_some();
             ask.buttons = ask.kind.buttons((ask.close, ask.merge), in_task);
         }
         let settings = tasks

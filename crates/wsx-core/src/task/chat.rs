@@ -390,12 +390,10 @@ fn walk_asks(
             } => {
                 let at = match quote {
                     Some(Quote::Entry(of)) => open.iter().rposition(|ask| ask.id == *of),
-                    Some(Quote::Task { task, .. }) => open
-                        .iter()
-                        .rposition(|ask| ask.thread == Some(Thread::Task(*task))),
                     Some(Quote::Check { .. }) => None,
-                    // ^ Its own place, or the thread the question itself roots.
-                    None => open.iter().rposition(|ask| {
+                    // ^ Its own place, or the thread the question itself roots. A task's row is in
+                    // its topic, where the owner answers it.
+                    None | Some(Quote::Task { .. }) => open.iter().rposition(|ask| {
                         ask.thread == *thread || *thread == Some(Thread::Reply(ask.id))
                     }),
                 };
@@ -473,6 +471,7 @@ fn asking_since(dir: &ChatDir, since: u64) -> Result<Vec<OpenAsk>> {
 
 /// The lead's replies (id and words) to an event of task `task` since `since`, oldest first.
 fn replies_to_events(dir: &ChatDir, task: u32, since: u64) -> Result<Vec<(u64, String)>> {
+    let topic = task_topic(dir, task);
     let keep = |line: &[u8]| {
         let head = &line[..line.len().min(128)];
         contains_bytes(head, b"\"reply\"")
@@ -502,7 +501,7 @@ fn replies_to_events(dir: &ChatDir, task: u32, since: u64) -> Result<Vec<(u64, S
                 quote,
                 thread,
                 ..
-            } if *thread == Some(Thread::Task(task))
+            } if (topic.is_some() && *thread == topic)
                 || matches!(quote, Some(Quote::Task { task: of, .. }) if *of == task) =>
             {
                 replies.clear();
@@ -513,6 +512,130 @@ fn replies_to_events(dir: &ChatDir, task: u32, since: u64) -> Result<Vec<(u64, S
     Ok(replies)
 }
 
+/// The topic thread of task `task` of `dir`'s project; none while the task is not filed in one.
+pub fn task_topic(dir: &ChatDir, task: u32) -> Option<Thread> {
+    store::TaskDir::open(&dir.project_id, task)
+        .ok()?
+        .read_record()
+        .ok()?
+        .topic
+}
+
+/// The tasks `dir`'s chat owns in the projects it works in: made by it or moved to it, and those
+/// made by a chat that is gone or by the owner, when it is the project's main chat.
+pub(super) fn owned_tasks(dir: &ChatDir) -> Vec<(store::TaskDir, super::TaskRecord)> {
+    let mut owned = Vec::new();
+    for project in super::chats::repos(dir) {
+        let main = store::main_chat(&project);
+        for number in store::task_numbers(&project).unwrap_or_default() {
+            let Ok(task) = store::TaskDir::open(&project, number) else {
+                continue;
+            };
+            let Ok(record) = task.read_record() else {
+                continue;
+            };
+            let made_by = record
+                .owner_chat()
+                .filter(|chat| ChatDir::existing(chat).ok().flatten().is_some());
+            let ours = match made_by {
+                Some(chat) => chat == dir.chat,
+                None => main.as_deref() == Some(dir.chat.as_str()),
+            };
+            if ours {
+                owned.push((task, record));
+            }
+        }
+    }
+    owned
+}
+
+/// Whether `text` names task `task` as `#<n>`.
+fn mentions(text: &str, task: u32) -> bool {
+    let tag = format!("#{task}");
+    text.match_indices(&tag).any(|(at, _)| {
+        !text[at + tag.len()..]
+            .chars()
+            .next()
+            .is_some_and(|next| next.is_ascii_digit())
+    })
+}
+
+/// The topic of task `task`: the thread of the lead's reply that announces it, which roots it. Of
+/// `replies` (oldest first, written after the task was made), the first that names it as `#<n>`,
+/// else the first that answers an event of it (`event_of`), else, when `any`, the first that says
+/// something. A reply inside a thread announces in that thread.
+pub fn announcing(
+    task: u32,
+    replies: &[&ChatEvent],
+    event_of: impl Fn(u64) -> bool,
+    any: bool,
+) -> Option<Thread> {
+    let said = |event: &&&ChatEvent| matches!(event, ChatEvent::Reply { quiet: false, post: false, see: None, text, .. } if !says_nothing(text));
+    let said: Vec<&&ChatEvent> = replies.iter().filter(said).collect();
+    let chosen = said
+        .iter()
+        .find(|event| matches!(event, ChatEvent::Reply { text, .. } if mentions(text, task)))
+        .or_else(|| {
+            said.iter().find(|event| {
+                matches!(event, ChatEvent::Reply { answers, .. } if answers.iter().any(|id| event_of(*id)))
+            })
+        })
+        .or_else(|| said.first().filter(|_| any));
+    match ***chosen? {
+        ChatEvent::Reply { id, thread, .. } => Some(thread.unwrap_or(Thread::Reply(id))),
+        _ => None,
+    }
+}
+
+/// The lead's `written` replies of a turn that answered the messages in `log` file the tasks of
+/// its chat that are in no topic yet: each in the thread of the reply that announces it
+/// (`announcing`). A task made in this turn goes under the first reply when none names it. Returns
+/// the tasks filed. ref: docs/tasks.md "Chat host"
+pub fn file_tasks(dir: &ChatDir, log: &[ChatEntry], written: &[ChatEvent]) -> Vec<(u32, Thread)> {
+    let replies: Vec<&ChatEvent> = written.iter().collect();
+    let since = log
+        .iter()
+        .map(|entry| entry.unix_ms)
+        .min()
+        .unwrap_or(u64::MAX);
+    let mut filed = Vec::new();
+    for (task, record) in owned_tasks(dir)
+        .into_iter()
+        .filter(|(_, record)| record.topic.is_none())
+    {
+        let event_of = |id: u64| {
+            log.iter().any(|entry| match &entry.event {
+                ChatEvent::Message {
+                    id: of,
+                    from: Author::Events,
+                    short,
+                    ..
+                } if *of == id => short.iter().any(|line| line.task == Some(record.id)),
+                _ => false,
+            })
+        };
+        let Some(topic) = announcing(
+            record.id,
+            &replies,
+            event_of,
+            record.created_unix_ms >= since,
+        ) else {
+            continue;
+        };
+        // ^ Only `topic` is set, on a fresh read: a host that wrote the record since keeps its
+        // state, revision and wait.
+        if let Ok(mut fresh) = task.read_record() {
+            if fresh.topic.is_none() {
+                fresh.topic = Some(topic);
+                if task.write_record(&fresh).is_ok() {
+                    filed.push((record.id, topic));
+                }
+            }
+        }
+    }
+    filed
+}
+
 /// The lead's last reply to an event of task `task` since `since`; none while it gave none.
 pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<String>> {
     Ok(replies_to_events(dir, task, since)?
@@ -521,12 +644,13 @@ pub fn lead_replied(dir: &ChatDir, task: u32, since: u64) -> Result<Option<Strin
 }
 
 /// The open question of the lead that answers an event of task `task` and is in that task's
-/// thread, the newest. A lead's answer to the owner there is not the task's ask.
+/// topic (or roots it), the newest. A lead's answer to the owner there is not the task's ask.
 pub fn lead_asked(dir: &ChatDir, task: u32, since: u64) -> Result<Option<OpenAsk>> {
     let answers = replies_to_events(dir, task, since)?;
+    let topic = task_topic(dir, task);
     Ok(asking_since(dir, since)?.into_iter().rfind(|ask| {
         ask.unix_ms >= since
-            && ask.thread == Some(Thread::Task(task))
+            && (ask.thread == topic || topic == Some(Thread::Reply(ask.id)))
             && answers.iter().any(|(id, _)| *id == ask.id)
     }))
 }
@@ -581,22 +705,16 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
             bail!("{id} cannot be moved into its own thread");
         }
     }
-    match place {
-        Some(Thread::Message(root) | Thread::Reply(root)) => {
-            // ^ A thread's key is its root's: a root inside a thread holds none, and what moved
-            // under it would show in no view.
-            match log.iter().find(|entry| entry.id() == Some(root)) {
-                None => bail!("no message or reply {root} to be the thread's root"),
-                Some(entry) if entry.thread().is_some() => {
-                    bail!("{root} is in a thread, so it is no thread's root")
-                }
-                Some(_) => {}
+    if let Some(Thread::Message(root) | Thread::Reply(root)) = place {
+        // ^ A thread's key is its root's: a root inside a thread holds none, and what moved
+        // under it would show in no view.
+        match log.iter().find(|entry| entry.id() == Some(root)) {
+            None => bail!("no message or reply {root} to be the thread's root"),
+            Some(entry) if entry.thread().is_some() => {
+                bail!("{root} is in a thread, so it is no thread's root")
             }
+            Some(_) => {}
         }
-        Some(Thread::Task(task)) if !store::task_numbers(&dir.project_id)?.contains(&task) => {
-            bail!("the project has no task {task}")
-        }
-        _ => {}
     }
     dir.append(ChatEvent::Moved {
         ids: ids.to_vec(),
@@ -604,89 +722,6 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
         said,
     })?;
     Ok(compose::place_words(place))
-}
-
-/// `topic` when its root is a message or reply of `log` that is in no thread.
-fn rooted(log: &[ChatEntry], topic: Thread) -> Option<Thread> {
-    let (Thread::Message(root) | Thread::Reply(root)) = topic else {
-        return None;
-    };
-    let root = log.iter().find(|entry| entry.id() == Some(root))?;
-    root.thread().is_none().then_some(topic)
-}
-
-/// Every task this chat's lead made belongs to a thread: one with no `topic` gets the thread of
-/// the owner message the lead's turn answered when the task was made (`view::topic_of_turn` over
-/// the log up to the record's `created_unix_ms`), written to its record. Then what an ended task
-/// wrote and was written in its own thread (`task-<n>`) moves into its topic: one stored `Moved`
-/// per topic, the log is not rewritten, so a second run finds nothing. A task that is still open
-/// keeps its entries in `task-<n>`: the readers of an open task's ask, wait and events
-/// (`lead_asked`, `replies_to_events`, `needs::waiting`) find them there; they move when it ends.
-/// A task of the owner, one made in a turn with no owner message or with messages in several
-/// threads, or whose topic root is not in the log, stays a thread of its own. Returns each topic
-/// with the ids moved into it.
-pub fn migrate_task_threads(dir: &ChatDir) -> Result<Vec<(Thread, Vec<u64>)>> {
-    let log = dir.read_log()?;
-    let mut ended: HashMap<u32, Thread> = HashMap::new();
-    for number in store::task_numbers(&dir.project_id)? {
-        let Ok(task) = store::TaskDir::open(&dir.project_id, number) else {
-            continue;
-        };
-        let Ok(mut record) = task.read_record() else {
-            continue;
-        };
-        if record.topic.is_none() && record.created_by.chat() == Some(dir.chat.as_str()) {
-            let upto = log
-                .iter()
-                .position(|entry| entry.unix_ms > record.created_unix_ms)
-                .unwrap_or(log.len());
-            let topic = super::view::topic_of_turn(&log[..upto])
-                .ok()
-                .flatten()
-                .and_then(|key| key.parse().ok())
-                .and_then(|topic| rooted(&log, topic));
-            if let Some(topic) = topic {
-                // ^ Only `topic` is set, on a fresh read: a host that wrote the record since keeps
-                // its state, revision and wait.
-                if let Ok(mut fresh) = task.read_record() {
-                    if fresh.topic.is_none() {
-                        fresh.topic = Some(topic.to_string());
-                        task.write_record(&fresh)?;
-                    }
-                    record = fresh;
-                }
-            }
-        }
-        let topic = record
-            .topic
-            .as_deref()
-            .and_then(|key| key.parse().ok())
-            .and_then(|topic| rooted(&log, topic));
-        if let (false, Some(topic)) = (record.state.is_open(), topic) {
-            ended.insert(number, topic);
-        }
-    }
-    let mut moves: Vec<(Thread, Vec<u64>)> = Vec::new();
-    for entry in &log {
-        let (Some(id), Some(Thread::Task(task))) = (entry.id(), entry.thread()) else {
-            continue;
-        };
-        let Some(topic) = ended.get(&task).copied() else {
-            continue;
-        };
-        match moves.iter_mut().find(|(to, _)| *to == topic) {
-            Some((_, ids)) => ids.push(id),
-            None => moves.push((topic, vec![id])),
-        }
-    }
-    for (to, ids) in &moves {
-        dir.append(ChatEvent::Moved {
-            ids: ids.clone(),
-            to: Some(*to),
-            said: None,
-        })?;
-    }
-    Ok(moves)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -877,10 +912,6 @@ pub struct ChatRow {
     /// rest newest first (`thread::topics`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<TaskChip>,
-    /// A task's root whose thread (`TaskRecord::topic`) is among the rows: the Threads list shows it
-    /// as a chip of that thread, not as a row.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub in_topic: bool,
     /// A reply that asks the owner, with no owner message after it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
@@ -955,7 +986,7 @@ impl ChatRow {
         Self::blank(kind, key, entry.id(), entry.unix_ms, text)
     }
 
-    /// A muted line of wsx that no log entry says: a task's root row (`thread::root_tasks`).
+    /// A muted line of wsx that no log entry says: a task's card (`thread::task_cards`).
     pub fn line(key: String, unix_ms: u64, text: String) -> Self {
         Self::blank(RowKind::Line, key, None, unix_ms, text)
     }
@@ -981,7 +1012,6 @@ impl ChatRow {
             task: None,
             said: Vec::new(),
             tasks: Vec::new(),
-            in_topic: false,
             asks: false,
             post: false,
             level: None,
@@ -1066,11 +1096,8 @@ pub fn read_for(
     // ^ The Threads list holds a thread that a task belongs to, whatever its age.
     let roots: Vec<u64> = tasks
         .iter()
-        .filter_map(|task| match task.topic.as_deref()?.parse() {
-            Ok(super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id)) => {
-                Some(id)
-            }
-            _ => None,
+        .map(|task| match task.topic {
+            super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id) => id,
         })
         .collect();
     let window = match window {
@@ -1163,24 +1190,20 @@ pub fn page(
     let waiting = waiting_ids(&log);
     // ^ From the whole log: the window's entries hold no delivery.
     let states = super::thread::message_states(&log);
-    let mut classify = |entries: Vec<&ChatEntry>, roots: bool| {
+    let mut classify = |entries: Vec<&ChatEntry>| {
         let mut entries: Vec<ChatEntry> = entries.into_iter().cloned().collect();
         entries.iter_mut().for_each(&mut edit);
         let refs: Vec<&ChatEntry> = entries.iter().collect();
         let mut rows = chat_rows(&refs, &approvals, &asks, &waiting, names);
         super::thread::set_message_states(&mut rows, &states);
-        if roots {
-            super::thread::root_tasks(&mut rows);
-        }
         (entries, rows)
     };
-    // ^ A read after an id answers what is new alone, so no root is made for it: an unchanged
-    // chat answers no rows.
+    // ^ A read after an id answers what is new alone: an unchanged chat answers no rows.
     let after = matches!(window, Window::After(_));
-    let (entries, mut rows) = classify(entries, !after);
+    let (entries, mut rows) = classify(entries);
     if after && !rows.is_empty() {
         let tail = chat_window(&log, &Window::Tail, names).0;
-        rows = placed(rows, classify(tail, true).1);
+        rows = placed(rows, classify(tail).1);
     }
     // ^ What a row quotes may be older than the window: read back to it.
     fill_quotes(&mut rows, log.iter().chain(&older));
@@ -1507,13 +1530,12 @@ fn stand_ins(rows: &mut [ChatRow], entries: &[&ChatEntry]) {
     }
 }
 
-/// A look as the task's message in its thread: spoken by `#<n>`, with its pictures inline.
+/// A look as the task's message: spoken by `#<n>`, with its pictures inline. It is in the task's
+/// topic once the chat is arranged (`thread::arrange`).
 fn look_row(entry: &ChatEntry, short: &[Short]) -> Option<ChatRow> {
     let look = short.iter().find(|short| !short.pictures.is_empty())?;
     let task = look.task?;
-    let key = super::thread::task_key(task);
     Some(ChatRow {
-        thread: Some(key),
         task: Some(task),
         pictures: look.pictures.clone(),
         parts: look.parts.clone(),
@@ -1561,7 +1583,6 @@ fn fill_quotes<'a>(rows: &mut [ChatRow], log: impl Iterator<Item = &'a ChatEntry
         if row.pointer {
             let place = match thread {
                 None => "in the main chat".to_string(),
-                Some(Thread::Task(task)) => format!("in #{task}"),
                 // ^ A thread is named by what it is about: its root's first words.
                 Some(Thread::Message(root) | Thread::Reply(root)) => log
                     .clone()

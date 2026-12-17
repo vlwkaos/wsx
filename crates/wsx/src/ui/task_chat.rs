@@ -1024,10 +1024,7 @@ pub fn row_lines(
             );
         }
         if let Some(about) = &row.about {
-            let place = match about.thread.strip_prefix("task-") {
-                Some(task) => format!("#{task}"),
-                None => "Thread".into(),
-            };
+            let place = "Thread";
             let words = about.words.as_deref().unwrap_or("Open thread");
             let card = format!("▎ {place} · {words}");
             let card = truncate_to_width(&card, width.saturating_sub(2).max(1));

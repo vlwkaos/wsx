@@ -114,7 +114,8 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         )
     };
     let null = Value::Null;
-    let task = json!("task-617");
+    // ^ A task's own thread no longer exists: the places of an old log that named one are the main chat.
+    let task = Value::Null;
     assert_eq!(
         placed(3),
         (
@@ -159,14 +160,11 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
 
     // ^ The muted line becomes a bubble, and its thread does not turn unread for it.
     assert!(of(16)["quiet"].is_null(), "{}", of(16));
-    assert!(written
-        .iter()
-        .any(|line| line["kind"] == "thread_read" && line["key"] == "task-3"));
     assert_eq!(
         (&of(17)["quiet"], &of(19)["quiet"]),
         (&json!(true), &json!(true))
     );
-    assert_eq!(placed(16).0, json!("task-3"));
+    assert_eq!(placed(16).0, null);
     assert_eq!(placed(20), (null.clone(), null.clone(), null.clone()));
     assert_eq!(of(20)["text"], "> a line of their own\n\nsee above");
     assert_eq!(dir.read_state().unwrap().next_id, 24);
@@ -181,7 +179,7 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
         &Names { own: "Atlas" },
     );
     let row = |key: &str| rows.iter().find(|row| row.key == key).unwrap();
-    assert_eq!(row("reply-21").thread.as_deref(), Some("task-617"));
+    assert_eq!(row("reply-21").thread.as_deref(), None);
     assert_eq!(row("reply-21").quoted.as_deref(), Some("지금도 오버뷰"));
     assert_eq!(row("message-6").quoted.as_deref(), Some("Done."));
     assert!(chat::open_asks(&log, &[], "demo", 2_000).is_empty());
@@ -217,7 +215,7 @@ fn an_old_log_is_rewritten_to_the_places_it_showed() {
     let both = of(32).unwrap();
     assert_eq!(
         (&both["text"], &both["quote"], &both["thread"]),
-        (&json!("Both."), &json!(30), &json!("task-3"))
+        (&json!("Both."), &json!(30), &Value::Null)
     );
 
     // ^ An old Reply on a To check item wrote the item and its verdict into the owner's words:

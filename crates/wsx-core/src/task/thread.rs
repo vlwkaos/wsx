@@ -241,15 +241,12 @@ pub fn replying(rows: &[ChatRow]) -> Option<Replying> {
     }
     // ^ The main chat (`None`) sorts first.
     let key = (*places.first()?)?;
-    let title = match key.strip_prefix("task-") {
-        Some(task) => format!("#{task}"),
-        None => rows
-            .iter()
-            .find(|row| row.key == key)
-            .map(title_of)
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| key.to_string()),
-    };
+    let title = rows
+        .iter()
+        .find(|row| row.key == key)
+        .map(title_of)
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| key.to_string());
     Some(Replying {
         thread: key.to_string(),
         title,
@@ -261,8 +258,9 @@ pub fn replying(rows: &[ChatRow]) -> Option<Replying> {
 /// How much of a thread root's first line names the thread outside its chat.
 const THREAD_WORDS: usize = 32;
 
-/// The thread key of a task's thread: the task's row is its root.
-pub fn task_key(task: u32) -> String {
+/// The key of a task's card row: the row of its topic's thread that stands for the task. A row
+/// key, never a thread's.
+pub fn card_key(task: u32) -> String {
     format!("task-{task}")
 }
 
@@ -277,8 +275,7 @@ pub(super) fn place(rows: &mut Vec<ChatRow>) {
 }
 
 /// A thread whose root is older than the rows read still has its way in: a line in the root's
-/// place, which a page fills with the root's words (`quoted_id`). Task threads get theirs from
-/// `root_tasks`.
+/// place, which a page fills with the root's words (`quoted_id`).
 fn add_roots(rows: &mut Vec<ChatRow>) {
     let keys: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
     let mut missing: Vec<ChatRow> = Vec::new();
@@ -344,14 +341,12 @@ pub fn preview(log: &[ChatEntry], entry: &ChatEntry, chars: usize) -> (String, O
 /// The thread `entry` is in, as its key and the first words of its root; none in the main chat.
 pub fn within(log: &[ChatEntry], entry: &ChatEntry) -> Option<(String, String)> {
     let thread = entry.thread()?;
-    let root = match thread {
-        Thread::Task(task) => format!("#{task}"),
-        Thread::Message(id) | Thread::Reply(id) => log
-            .iter()
-            .find(|entry| entry.id() == Some(id))
-            .and_then(ChatEntry::text)
-            .map_or_else(String::new, |text| first_words(text, THREAD_WORDS)),
-    };
+    let (Thread::Message(id) | Thread::Reply(id)) = thread;
+    let root = log
+        .iter()
+        .find(|entry| entry.id() == Some(id))
+        .and_then(ChatEntry::text)
+        .map_or_else(String::new, |text| first_words(text, THREAD_WORDS));
     Some((thread.to_string(), root))
 }
 
@@ -541,9 +536,8 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
         let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
         row.last = last.remove(&row.key);
-        // ^ `task_roots` marked an ended task's root `Top`.
         let asks = row.thread_state == Some(ThreadState::YourTurn);
-        row.opens = Some(Opens::pick(asks, row.opens == Some(Opens::Top)));
+        row.opens = Some(Opens::pick(asks, false));
         row.life = Some(if is_open(row) || row.unread {
             ThreadLife::Active
         } else if now.saturating_sub(at) < past {
@@ -567,10 +561,7 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
             .map_or(0, |last| last.unix_ms)
             .max(row.unix_ms)
     };
-    let mut list: Vec<&ChatRow> = rows
-        .iter()
-        .filter(|row| row.life.is_some() && !row.in_topic)
-        .collect();
+    let mut list: Vec<&ChatRow> = rows.iter().filter(|row| row.life.is_some()).collect();
     list.sort_by_key(|row| {
         (
             row.life == Some(ThreadLife::Past),
@@ -583,9 +574,7 @@ pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
 
 /// The open threads of `rows`: the owner's turn or the lead's. The Threads pill counts them.
 pub fn open_count(rows: &[ChatRow]) -> usize {
-    rows.iter()
-        .filter(|row| is_open(row) && !row.in_topic)
-        .count()
+    rows.iter().filter(|row| is_open(row)).count()
 }
 
 fn is_open(row: &ChatRow) -> bool {
@@ -595,45 +584,8 @@ fn is_open(row: &ChatRow) -> bool {
     )
 }
 
-/// A task's thread has the task's row as its root (key `task-<n>`), so the main chat shows the
-/// task once and no answer or look as a row of its own. The task's event line is the root (its key
-/// becomes `task-<n>`, so it stays one thread as the line changes); a task with no line in the
-/// window gets one. Nothing is stored.
-pub fn root_tasks(rows: &mut Vec<ChatRow>) {
-    let mut tasks: HashMap<u32, u64> = HashMap::new();
-    for row in rows.iter() {
-        if let Some(Ok(Thread::Task(task))) = row.thread.as_deref().map(str::parse) {
-            tasks.entry(task).or_insert(row.unix_ms);
-        }
-    }
-    for (task, first) in tasks {
-        match rows
-            .iter()
-            .position(|row| row.kind == RowKind::Line && row.task == Some(task))
-        {
-            Some(at) => {
-                rows[at].key = task_key(task);
-                rows[at].thread_state = None;
-            }
-            None => {
-                let at = rows.partition_point(|row| row.unix_ms <= first);
-                let mut root = ChatRow::line(task_key(task), first, format!("#{task}"));
-                root.task = Some(task);
-                root.unnamed = Some(String::new());
-                rows.insert(at, root);
-            }
-        }
-        let at = rows
-            .iter()
-            .position(|row| row.key == task_key(task))
-            .unwrap_or_default();
-        rows[at].thread = None;
-    }
-    set_states_but_asking(rows);
-}
-
 /// A look that still waits for the owner: the newest look of a task (`Short::look`) with no owner message
-/// in the task's thread, and no owner quote of the task, after it. Nothing is stored; a task
+/// in the task's topic, and no owner quote of the task, after it. Nothing is stored; a task
 /// that ended asks nothing (the caller reads open tasks only).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Look {
@@ -644,8 +596,8 @@ pub struct Look {
 }
 
 /// The looks of `log` that wait, one at most for each task (the newest), oldest first. The owner
-/// answers by writing in the task's thread, or by quoting the task.
-pub fn waiting_looks(log: &[ChatEntry]) -> Vec<Look> {
+/// answers by writing in the task's topic (`topic_of`), or by quoting the task.
+pub fn waiting_looks(log: &[ChatEntry], topic_of: impl Fn(u32) -> Option<Thread>) -> Vec<Look> {
     let mut waiting: Vec<Look> = Vec::new();
     for entry in log {
         let ChatEvent::Message { from, short, .. } = &entry.event else {
@@ -664,12 +616,15 @@ pub fn waiting_looks(log: &[ChatEntry]) -> Vec<Look> {
                 }
             }
             Author::Owner => {
-                let task = match (entry.thread(), entry.quote()) {
-                    (Some(Thread::Task(task)), _) => Some(task),
-                    (_, Some(Quote::Task { task, .. })) => Some(*task),
+                let quoted = match entry.quote() {
+                    Some(Quote::Task { task, .. }) => Some(*task),
                     _ => None,
                 };
-                waiting.retain(|waits| Some(waits.task) != task);
+                let thread = entry.thread();
+                waiting.retain(|waits| {
+                    Some(waits.task) != quoted
+                        && (thread.is_none() || topic_of(waits.task) != thread)
+                });
             }
             _ => {}
         }
@@ -681,35 +636,51 @@ pub fn waiting_looks(log: &[ChatEntry]) -> Vec<Look> {
 /// one row saying what to do; another thread's is the message that asked. `rows`: the chat's
 /// newest window; `asks`: the chat's (`needs::Attention::of`).
 pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
+    // ^ A task asks in its topic: its card row (`task_cards`) says what it needs, and the topic's
+    // root says it is the owner's turn.
+    for ask in asks.iter().filter(|ask| ask.task.is_some()) {
+        let Some(task) = ask.task else { continue };
+        if matches!(ask.kind.card(), Card::Look) {
+            continue;
+        }
+        let at = rows
+            .iter()
+            .rposition(|row| row.task == Some(task) && (row.kind == RowKind::Line || row.post))
+            .unwrap_or_else(|| {
+                let at = rows.partition_point(|row| row.unix_ms <= ask.since_unix_ms);
+                rows.insert(
+                    at,
+                    ChatRow::line(card_key(task), ask.since_unix_ms, ask.line.clone()),
+                );
+                at
+            });
+        let card = &mut rows[at];
+        card.kind = RowKind::Line;
+        card.key = card_key(task);
+        card.thread = Some(ask.thread.clone());
+        card.task = Some(task);
+        card.text = ask.line.clone();
+        card.note = Some(ask.check.clone()).filter(|check| !check.is_empty());
+        card.need = Some(match ask.lands.as_str() {
+            "" => ask.title.clone(),
+            lands => format!("{lands} · {}", ask.title),
+        });
+        card.turn = Some(Box::new(ask.clone()));
+    }
     for turn in needs::rows(asks) {
         let key = turn.thread.clone();
-        let task = key.strip_prefix("task-").and_then(|task| task.parse().ok());
-        let about = |row: &ChatRow| {
-            row.key == key
-                || (task.is_some() && row.task == task && (row.kind == RowKind::Line || row.post))
-        };
-        let at = rows.iter().rposition(about).unwrap_or_else(|| {
-            let at = rows.partition_point(|row| row.unix_ms <= turn.since_unix_ms);
-            let root = ChatRow::line(key.clone(), turn.since_unix_ms, turn.line.clone());
-            rows.insert(at, root);
-            at
-        });
+        let at = rows
+            .iter()
+            .rposition(|row| row.key == key)
+            .unwrap_or_else(|| {
+                let at = rows.partition_point(|row| row.unix_ms <= turn.since_unix_ms);
+                let root = ChatRow::line(key.clone(), turn.since_unix_ms, turn.line.clone());
+                rows.insert(at, root);
+                at
+            });
         let root = &mut rows[at];
         root.thread = None;
         root.thread_state = Some(ThreadState::YourTurn);
-        // ^ A message that asked stays as written.
-        if task.is_some() {
-            root.kind = RowKind::Line;
-            root.key = key.clone();
-            root.task = task;
-            root.text = turn.line.clone();
-            root.note = Some(turn.check.clone()).filter(|check| !check.is_empty());
-            root.need = Some(match turn.lands.as_str() {
-                "" => turn.title.clone(),
-                lands => format!("{lands} · {}", turn.title),
-            });
-            root.turn = Some(Box::new(turn.clone()));
-        }
         // ^ The row of this thread that carries `ask`'s buttons, by the kind's card.
         let in_thread = |row: &ChatRow| row.key == key || row.thread.as_deref() == Some(&key);
         let mut nth = 0;
@@ -736,8 +707,8 @@ pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
                         |row: &ChatRow| ask.ask.is_some() && row.id == ask.ask && in_thread(row);
                     if let Some(reply) = rows.iter_mut().find(|row| said(row)) {
                         // ^ Also the root of a question of no task: its thread draws the buttons.
-                        // A task's root says its need instead.
-                        if reply.thread.is_some() || task.is_none() {
+                        // A task's card says its need instead.
+                        if reply.thread.is_some() || ask.task.is_none() {
                             reply.turn = Some(Box::new(ask.clone()));
                         }
                         continue;
@@ -802,10 +773,10 @@ pub(super) fn dismissed_rows(rows: &mut Vec<ChatRow>, log: &[ChatEntry]) {
     }
 }
 
-/// A landed or closed task's thread says so, where its button was.
+/// A landed or closed task's card says so in its topic, where its button was.
 fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
     for task in tasks {
-        let key = task_key(task.id);
+        let key = card_key(task.id);
         let Some(ended) = task.ended else { continue };
         if rows.iter().all(|row| row.key != key) {
             continue;
@@ -815,22 +786,26 @@ fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
             task.since_unix_ms,
             format!("{ended} #{}", task.id),
         );
-        row.thread = Some(key);
+        row.thread = Some(task.topic.to_string());
         let at = rows.partition_point(|other| other.unix_ms <= task.since_unix_ms);
         rows.insert(at, row);
     }
 }
 
 /// A task's decided approval stays in its thread, where its ask was.
-fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
+fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked], tasks: &[TaskThread]) {
     for asked in approvals.iter().filter(|asked| asked.done.is_some()) {
-        let Some(key) = asked.task.map(task_key) else {
+        let Some(key) = asked
+            .task
+            .and_then(|task| tasks.iter().find(|of| of.id == task))
+            .map(|task| task.topic.to_string())
+        else {
             continue;
         };
         let there = rows.iter().any(|row| {
             row.thread.as_ref() == Some(&key) && row.approvals.contains(&asked.approval)
         });
-        // ^ A task with no thread here is old: its approval is too.
+        // ^ A task whose topic is not among the rows is old: its approval is too.
         if there || rows.iter().all(|row| row.key != key) {
             continue;
         }
@@ -846,48 +821,36 @@ fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked]) {
     }
 }
 
-/// Give each of the chat's tasks its thread: its root says the task's word, and an open task
-/// with no row in the window gets one that only the list shows. ref: docs/design/approve-feedback
-fn task_roots(rows: &mut Vec<ChatRow>, tasks: &[TaskThread]) {
+/// Give each of the chat's tasks its card: the task's newest line (or post) is the row that stands
+/// for it in its topic's thread, saying the task's word, and its looks are rows of that thread.
+/// A task with no line in the window has no card here: its topic's chip says it.
+fn task_cards(rows: &mut [ChatRow], tasks: &[TaskThread]) {
     for task in tasks {
-        let key = task_key(task.id);
-        let open = matches!(task.word, Word::YourTurn | Word::InProgress | Word::Stopped);
-        // ^ A root that is there already stays the root, also with a newer post of the task.
-        let found = rows.iter().position(|row| row.key == key).or_else(|| {
-            rows.iter().rposition(|row| {
-                row.task == Some(task.id) && (row.kind == RowKind::Line || row.post)
-            })
-        });
-        // ^ A live task with no row here is old: search and the story have it.
-        let at = match found {
-            Some(at) => at,
-            None if open => {
-                let at = rows.partition_point(|row| row.unix_ms <= task.since_unix_ms);
-                let mut root = ChatRow::line(key.clone(), task.since_unix_ms, task.name());
-                root.listed_only = true;
-                rows.insert(at, root);
-                at
-            }
-            None => continue,
-        };
-        let root = &mut rows[at];
-        root.key = key;
-        root.task = Some(task.id);
-        root.thread = None;
-        root.word = Some(task.word);
-        root.opens = Some(Opens::pick(false, task.ended.is_some()));
-        if root.thread_state != Some(ThreadState::YourTurn) {
-            root.thread_state = Some(match task.word {
-                Word::YourTurn | Word::Stopped => ThreadState::YourTurn,
-                Word::InProgress => ThreadState::LeadWorking,
-                Word::Live | Word::Closed => ThreadState::Done,
-            });
+        let topic = task.topic.to_string();
+        for row in rows.iter_mut().filter(|row| {
+            row.task == Some(task.id)
+                && row.thread.is_none()
+                && row.kind == RowKind::Message
+                && !row.post
+        }) {
+            row.thread = Some(topic.clone());
         }
+        let Some(at) = rows
+            .iter()
+            .rposition(|row| row.task == Some(task.id) && (row.kind == RowKind::Line || row.post))
+        else {
+            continue;
+        };
+        let card = &mut rows[at];
+        card.key = card_key(task.id);
+        card.thread = Some(topic);
+        card.word = Some(task.word);
+        card.opens = Some(Opens::pick(false, task.ended.is_some()));
     }
 }
 
 /// The rows as the chats list them: each ask marked on its thread (`mark_asks`), each task a
-/// thread (`task_roots`) and each thread's life (`set_life`). The web and the TUI draw this.
+/// card in its topic (`task_cards`) and each thread's life (`set_life`). The web and the TUI draw this.
 pub fn arrange(
     rows: &mut Vec<ChatRow>,
     asks: &[Ask],
@@ -897,8 +860,8 @@ pub fn arrange(
     past_days: u32,
 ) {
     mark_asks(rows, asks);
-    task_roots(rows, tasks);
-    decided_rows(rows, approvals);
+    task_cards(rows, tasks);
+    decided_rows(rows, approvals, tasks);
     ended_rows(rows, tasks);
     for row in rows.iter_mut().filter(|row| !row.approvals.is_empty()) {
         let own = approvals
@@ -910,24 +873,22 @@ pub fn arrange(
     name_tasks(rows, tasks);
 }
 
-/// Each task's thread in the Threads list is two lines: what it is about (`#<n> <title>`, as the
-/// root's `quote`, which the lists and the feed draw before its `text`) and where it stands. A
-/// task that waits for the owner stands at its ask's words, without the `#<n>: ` the name line
-/// has; any other, at its newest message (`last`). A root that is a message keeps its `quote`: a
-/// reply to it quotes that.
+/// A task's card says what it is about (`#<n> <title>`, as its `quote`, which the lists and the
+/// feed draw before its `text`); one that waits for the owner stands at its ask's words, without
+/// the `#<n>: ` the name line has (`last`).
 fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
     for task in tasks {
-        let key = task_key(task.id);
-        let Some(root) = rows.iter_mut().find(|row| row.key == key) else {
+        let key = card_key(task.id);
+        let Some(card) = rows.iter_mut().find(|row| row.key == key) else {
             continue;
         };
-        if root.kind == RowKind::Line {
-            root.quote = Some(task.name());
+        if card.kind == RowKind::Line {
+            card.quote = Some(task.name());
         }
-        if let Some(turn) = &root.turn {
+        if let Some(turn) = &card.turn {
             let own = format!("#{}: ", task.id);
             let line = turn.line.strip_prefix(&own).unwrap_or(&turn.line);
-            root.last = Some(Last {
+            card.last = Some(Last {
                 who: None,
                 line: line.to_string(),
                 unix_ms: turn.since_unix_ms,
@@ -937,17 +898,17 @@ fn name_tasks(rows: &mut [ChatRow], tasks: &[TaskThread]) {
     topics(rows, tasks);
 }
 
-/// A task that belongs to a thread (`TaskThread::topic`) is a chip on that thread's row, not a row
-/// of the Threads list: the thread's `tasks` hold them, the owner's turn first (a task that asks
-/// or stopped), then working, then the rest newest first, and the thread stands at the most
-/// urgent one (`YourTurn`, active while any task is open). A topic that is not among the rows
-/// leaves its tasks as rows of their own.
+/// A task is a chip on its topic's row of the Threads list: the thread's `tasks` hold them, the
+/// owner's turn first (a task that asks or stopped), then working, then the rest newest first, and
+/// the thread stands at the most urgent one (`YourTurn`, active while any task is open). A topic
+/// that is not among the rows has no chips here (`chat::read_for` reads every topic's root).
 fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
-    let mut by_topic: HashMap<&str, Vec<&TaskThread>> = HashMap::new();
+    let mut by_topic: HashMap<String, Vec<&TaskThread>> = HashMap::new();
     for task in tasks.iter().filter(|task| task.word != Word::Closed) {
-        if let Some(topic) = task.topic.as_deref() {
-            by_topic.entry(topic).or_default().push(task);
-        }
+        by_topic
+            .entry(task.topic.to_string())
+            .or_default()
+            .push(task);
     }
     for (topic, mut group) in by_topic {
         let Some(root) = rows.iter().position(|row| row.key == topic) else {
@@ -959,12 +920,6 @@ fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
             _ => 2,
         };
         group.sort_by_key(|task| (rank(task), std::cmp::Reverse(task.since_unix_ms)));
-        for task in &group {
-            let key = task_key(task.id);
-            if let Some(own) = rows.iter_mut().find(|row| row.key == key) {
-                own.in_topic = true;
-            }
-        }
         let row = &mut rows[root];
         let open = group.iter().any(|task| rank(task) < 2);
         if rank(group[0]) == 0 {
@@ -974,7 +929,10 @@ fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
         }
         // ^ A thread with tasks and no replies is listed too.
         row.thread_state.get_or_insert(ThreadState::Done);
-        row.opens.get_or_insert(Opens::End);
+        row.opens = Some(Opens::pick(
+            row.thread_state == Some(ThreadState::YourTurn),
+            false,
+        ));
         if open {
             row.life = Some(ThreadLife::Active);
         } else {
@@ -995,7 +953,7 @@ fn topics(rows: &mut [ChatRow], tasks: &[TaskThread]) {
 /// replaces this with each read: the rows to lay over its own (a task's thread, an ask in its
 /// thread, a thread that asks) and the Threads list. `rows`: the chat's
 /// newest window, arranged (`arrange`). A mark has the
-/// `kind` it is drawn as (`Need`, `Ask`). A task's root carries its `task` and no
+/// `kind` it is drawn as (`Need`, `Ask`). A task's card carries its `task` and its topic as
 /// `thread`: the view puts it in place of the task's one line, whatever read holds it.
 pub fn open_now(rows: Vec<ChatRow>) -> (Vec<ChatRow>, Vec<ChatRow>) {
     let threads = listed(&rows).into_iter().cloned().collect();
@@ -1008,12 +966,12 @@ pub fn open_now(rows: Vec<ChatRow>) -> (Vec<ChatRow>, Vec<ChatRow>) {
                 || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
         })
         // ^ The list's line: on a placed row it would only draw the row again at each read. What
-        // asks draws as a card (a task's root) or in its thread (an ask).
+        // asks draws as a card (a task's card) or in its thread (an ask).
         .map(|row| ChatRow {
             last: None,
             kind: match (&row.turn, &row.thread, row.task) {
+                (Some(_), _, Some(_)) if row.kind == RowKind::Line => RowKind::Need,
                 (Some(_), Some(_), _) => RowKind::Ask,
-                (Some(_), None, Some(_)) => RowKind::Need,
                 _ => row.kind,
             },
             ..row
@@ -1029,11 +987,7 @@ pub fn open_now(rows: Vec<ChatRow>) -> (Vec<ChatRow>, Vec<ChatRow>) {
 /// says its title.
 pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>, tasks: &[TaskThread]) {
     for row in rows.iter_mut() {
-        let task = row
-            .key
-            .strip_prefix("task-")
-            .and_then(|task| task.parse().ok());
-        let task = task.or_else(|| row.task.filter(|_| row.kind == RowKind::Line));
+        let task = row.task.filter(|_| row.kind == RowKind::Line);
         if row.thread_state == Some(ThreadState::Done)
             && task.is_some_and(|task| words.get(&task) == Some(&Word::InProgress))
         {
@@ -1043,25 +997,6 @@ pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>, tasks: &[T
         if let (Some(task), Some(unnamed), None) = (named, &row.unnamed, &row.turn) {
             row.text = format!("{}{unnamed}", task.name());
         }
-    }
-    for about in rows.iter_mut().filter_map(|row| row.about.as_mut()) {
-        let task = tasks.iter().find(|task| task_key(task.id) == about.thread);
-        if let Some(task) = task {
-            about.words = Some(task.title.clone());
-        }
-    }
-}
-
-/// `set_states` for the threads that have replies, keeping `Asks` on a task's root that has open items.
-fn set_states_but_asking(rows: &mut [ChatRow]) {
-    let asking: HashSet<String> = rows
-        .iter()
-        .filter(|row| row.thread_state == Some(ThreadState::YourTurn))
-        .map(|row| row.key.clone())
-        .collect();
-    set_states(rows);
-    for row in rows.iter_mut().filter(|row| asking.contains(&row.key)) {
-        row.thread_state = Some(ThreadState::YourTurn);
     }
 }
 
@@ -1095,9 +1030,9 @@ pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
             .is_none_or(|root| !shown.contains(root))
 }
 
-/// The root of the thread that `key` names: the key of a root, of a row in it, of a task of it
-/// (a chip of the root, `ChatRow::tasks`), or of a row in a task's own thread, which is in the
-/// task's thread. Where a message written in that thread goes, and what its page shows.
+/// The root of the thread that `key` names: the key of a root, or of a row in it (a task's card
+/// too, which is a row of its topic). Where a message written in that thread goes, and what its
+/// page shows.
 pub fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
     match rows
         .iter()
@@ -1105,32 +1040,17 @@ pub fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
         .and_then(|row| row.thread.as_deref())
     {
         Some(above) => root_key(rows, above),
-        None => rows
-            .iter()
-            .find(|row| row.tasks.iter().any(|task| task_key(task.id) == key))
-            .map_or(key, |root| root.key.as_str()),
+        None => key,
     }
 }
 
-/// The rows of the thread that `key` names: its root's key, the key of a row in it, or of a task
-/// of it. The root first, then its replies in time order; a task of the thread is in it, its root
-/// row `task-<n>` and what is written in its own thread (the web's `thread-rows.js`).
+/// The rows of the thread that `key` names: its root's key, or the key of a row in it. The root
+/// first, then its rows in time order, a task's card among them.
 pub fn rows_of<'a>(rows: &'a [ChatRow], key: &str) -> Vec<&'a ChatRow> {
     let root = root_key(rows, key);
-    let tasks: Vec<String> = rows
-        .iter()
-        .find(|row| row.key == root)
-        .map(|row| row.tasks.iter().map(|task| task_key(task.id)).collect())
-        .unwrap_or_default();
-    let in_tasks = |key: &str| tasks.iter().any(|task| task == key);
     let mut shown: Vec<&ChatRow> = rows
         .iter()
-        .filter(|row| {
-            row.key == root
-                || row.thread.as_deref() == Some(root)
-                || in_tasks(&row.key)
-                || row.thread.as_deref().is_some_and(in_tasks)
-        })
+        .filter(|row| row.key == root || row.thread.as_deref() == Some(root))
         .collect();
     shown.sort_by_key(|row| (row.key != root, row.unix_ms));
     shown

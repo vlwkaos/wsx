@@ -1,0 +1,207 @@
+//! The one-time move of every task into a topic thread, and of what was written in a task's own
+//! thread (`task-<n>`) into that topic. A task is data inside one thread of its chat, never a
+//! thread of its own (docs/tasks.md "Chat host"). It holds the only copy of the `task-<n>` key's
+//! reading, frozen; nothing else parses one. Once no log of any chat holds `task-<n>` as a place and
+//! no task record lacks the topic its chat could give it, delete this module.
+
+use super::chat::{announcing, owned_tasks};
+use super::chat_host::{ChatEntry, ChatEvent, Thread};
+use super::store::{self, contains_bytes, ChatDir};
+use anyhow::{Context, Result};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// The original of a rewritten log keeps this suffix; nothing reads it.
+const BACKUP: &str = ".pre-topics";
+/// The fields of a log line that held a thread's key: where an entry is, what a reply is about,
+/// where a move goes and which thread a read mark is of.
+const PLACES: [&str; 4] = ["thread", "about", "to", "key"];
+
+/// `line` with each place that names a task's thread (`"thread":"task-12"`) read as that task's
+/// topic from `topics`, or dropped (the main chat) when it has none. Returns the new line and the
+/// task of its `thread` place. Written as serde wrote the line, so nothing else of it moves.
+fn replaced(line: &str, topics: &HashMap<u32, Thread>) -> (String, Option<u32>) {
+    let mut out = line.to_string();
+    let mut thread_of = None;
+    for field in PLACES {
+        // ^ Only a move's `to` is a thread: a message to another chat has one too.
+        if field == "to" && !line.contains("\"kind\":\"moved\"") {
+            continue;
+        }
+        let head = format!("\"{field}\":\"task-");
+        while let Some(at) = out.find(&head) {
+            let digits = &out[at + head.len()..];
+            let end = digits.find('"').unwrap_or(0);
+            let Ok(task) = digits[..end].parse::<u32>() else {
+                break;
+            };
+            let place = at..at + head.len() + end + 1;
+            if field == "thread" {
+                thread_of = Some(task);
+            }
+            let new = match topics.get(&task) {
+                Some(topic) => format!("\"{field}\":\"{topic}\""),
+                None => String::new(),
+            };
+            // ^ A dropped place takes its comma: every place follows another field.
+            let from = if new.is_empty() && out[..place.start].ends_with(',') {
+                place.start - 1
+            } else {
+                place.start
+            };
+            out.replace_range(from..place.end, &new);
+        }
+    }
+    (out, thread_of)
+}
+
+fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let mut files = Vec::new();
+    for path in dir.all_log_files() {
+        match std::fs::read(&path) {
+            Ok(bytes) => files.push((path, bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", path.display()))
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// Put every task of `dir`'s chat in a topic and move what its `task-<n>` thread held into it.
+/// A task with no topic gets the one its creating turn names (`view::topic_of_turn`: the
+/// owner's messages, else the one task its events are about); a turn that answered messages in
+/// several threads takes the newest; a turn with none is filed under the lead's reply that
+/// announces it (`chat::announcing`), and a task no reply announces stays unfiled until the
+/// chat's next reply (`chat::file_tasks`). Then each log line that names a task's thread names its
+/// topic. Returns whether it changed anything; a second run finds nothing to do.
+pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
+    let _lock = dir.lock_log()?;
+    let owned = owned_tasks(dir);
+    let unfiled = owned.iter().any(|(_, record)| record.topic.is_none());
+    let files = files_of(dir)?;
+    let legacy = files
+        .iter()
+        .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"));
+    if !legacy && !unfiled {
+        return Ok(false);
+    }
+    // ^ Every topic the projects' tasks have; the entries of a task's thread are in its topic.
+    let mut topics: HashMap<u32, Thread> = HashMap::new();
+    for project in super::chats::repos(dir) {
+        for number in store::task_numbers(&project)? {
+            let topic = store::TaskDir::open(&project, number)
+                .ok()
+                .and_then(|task| task.read_record().ok())
+                .and_then(|record| record.topic);
+            topics.extend(topic.map(|topic| (number, topic)));
+        }
+    }
+    let mut log: Vec<ChatEntry> = Vec::new();
+    let mut thread_of: HashMap<u64, u32> = HashMap::new();
+    for (_, bytes) in &files {
+        for line in String::from_utf8_lossy(bytes).lines() {
+            let (line, task) = replaced(line, &topics);
+            let Some(entry) = ChatEntry::read(line.as_bytes()) else {
+                continue;
+            };
+            if let (Some(id), Some(task)) = (entry.id(), task) {
+                thread_of.insert(id, task);
+            }
+            log.push(entry);
+        }
+    }
+    let mut changed = false;
+    // ^ The replies that root a topic they announce: they stay where they are, in no thread.
+    let mut roots: Vec<u64> = Vec::new();
+    let mut order: Vec<_> = owned
+        .iter()
+        .filter(|(_, record)| record.topic.is_none())
+        .collect();
+    order.sort_by_key(|(_, record)| record.id);
+    for (task, record) in order {
+        let upto = log
+            .iter()
+            .position(|entry| entry.unix_ms > record.created_unix_ms)
+            .unwrap_or(log.len());
+        let places = super::view::turn_places(&log[..upto]);
+        let from_events = || match super::chat_host::event_tasks_of_turn(&log[..upto]).as_slice() {
+            [other] => topics.get(other).copied(),
+            _ => None,
+        };
+        let topic = places.last().copied().or_else(from_events).or_else(|| {
+            let replies: Vec<&ChatEvent> = log[upto..]
+                .iter()
+                .map(|entry| &entry.event)
+                .filter(|event| matches!(event, ChatEvent::Reply { .. }))
+                .collect();
+            let event_of = |id: u64| {
+                log.iter().any(|entry| match &entry.event {
+                    ChatEvent::Message {
+                        id: of,
+                        from: super::chat_host::Author::Events,
+                        short,
+                        ..
+                    } => *of == id && short.iter().any(|line| line.task == Some(record.id)),
+                    _ => false,
+                })
+            };
+            announcing(record.id, &replies, event_of, true)
+        });
+        let Some(topic) = topic else { continue };
+        let (Thread::Reply(root) | Thread::Message(root)) = topic;
+        if thread_of.get(&root) == Some(&record.id) {
+            roots.push(root);
+        }
+        // ^ Only `topic` is set, on a fresh read: a host that wrote the record since keeps its
+        // state, revision and wait.
+        let mut fresh = task.read_record()?;
+        if fresh.topic.is_none() {
+            fresh.topic = Some(topic);
+            task.write_record(&fresh)?;
+            changed = true;
+        }
+        topics.insert(record.id, topic);
+        for entry in &mut log {
+            let moved = entry
+                .id()
+                .is_some_and(|id| thread_of.get(&id) == Some(&record.id) && !roots.contains(&id));
+            if let (true, ChatEvent::Message { thread, .. } | ChatEvent::Reply { thread, .. }) =
+                (moved, &mut entry.event)
+            {
+                *thread = Some(topic);
+            }
+        }
+    }
+    let mut rewritten = Vec::new();
+    let nowhere = HashMap::new();
+    for (path, bytes) in &files {
+        if !contains_bytes(bytes, b"\":\"task-") {
+            continue;
+        }
+        let text = String::from_utf8_lossy(bytes);
+        let mut out = String::with_capacity(text.len());
+        for line in text.lines() {
+            let root = roots
+                .iter()
+                .any(|id| line.contains(&format!("\"id\":{id},")));
+            out.push_str(&replaced(line, if root { &nowhere } else { &topics }).0);
+            out.push('\n');
+        }
+        rewritten.push((path, bytes, out));
+    }
+    for (path, bytes, _) in &rewritten {
+        let mut backup = path.as_os_str().to_owned();
+        backup.push(BACKUP);
+        let backup = PathBuf::from(backup);
+        if !backup.exists() {
+            store::write_atomic(&backup, bytes)?;
+        }
+    }
+    for (path, _, out) in &rewritten {
+        store::write_atomic(path, out.as_bytes())?;
+        changed = true;
+    }
+    Ok(changed)
+}

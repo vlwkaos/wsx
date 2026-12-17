@@ -47,11 +47,11 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let body = record(
         waits.id,
         "waiting",
-        json!({ "waiting": { "on": "owner", "reason": "**Pick a layout** for the list\n\n- Wide rows\n- Two columns" } }),
+        json!({ "topic": "message-70", "waiting": { "on": "owner", "reason": "**Pick a layout** for the list\n\n- Wide rows\n- Two columns" } }),
     );
     fs::write(waits.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
     let looking = TaskDir::allocate(PROJECT).unwrap();
-    let body = record(looking.id, "working", json!({}));
+    let body = record(looking.id, "working", json!({ "topic": "message-71" }));
     fs::write(
         looking.file(RECORD_FILE),
         serde_json::to_vec(&body).unwrap(),
@@ -85,7 +85,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         "{you:?}"
     );
 
-    // ^ One row per thread that asks: the deploy request is in the thread of the reply that asked.
+    // ^ One row per thread that asks (a task asks in its topic): the deploy request is in the thread of the reply that asked.
     let turns = needs::rows(&you);
     let lines: Vec<&str> = turns.iter().map(|turn| turn.line.as_str()).collect();
     assert_eq!(
@@ -103,14 +103,13 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     // ^ The answer quotes the task's ask row, and is in the task's thread, under its one row.
     let answer: ChatEvent = serde_json::from_value(json!({
         "kind": "message", "id": 2, "from": "owner", "text": "Wide rows",
-        "quote": { "task": 1, "line": asked.line }, "thread": "task-1",
+        "quote": { "task": 1, "line": asked.line }, "thread": "message-70",
     }))
     .unwrap();
     home.append(answer).unwrap();
     let log = home.read_log().unwrap();
     let names = chat::Names { own: "Atlas" };
     let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
-    thread::root_tasks(&mut rows);
     thread::mark_asks(&mut rows, &you);
     // ^ The count, the For you rows and the threads that say they ask are one number.
     let asking = rows
@@ -121,11 +120,14 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         (attention.counts[home.name()].turns, turns.len(), asking),
         (3, 3, 3)
     );
-    let shown: Vec<&str> = thread::rows_of(&rows, "task-1")
+    let shown: Vec<&str> = thread::rows_of(&rows, "message-70")
         .iter()
         .map(|row| row.text.as_str())
         .collect();
-    assert_eq!(shown.first(), Some(&"#1: Pick a layout for the list"));
+    assert!(
+        shown.contains(&"#1: Pick a layout for the list"),
+        "{shown:?}"
+    );
     assert!(shown.contains(&"Wide rows"), "{shown:?}");
     assert!(
         shown.iter().any(|text| text.ends_with("2) Two columns")),
@@ -142,10 +144,13 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     main.sort_unstable();
     assert_eq!(
         main,
+        // ^ The topic roots that ask (message-70's is older than the log), the question, and the
+        // look, which only `arrange` puts in its topic.
         [
-            "#1: Pick a layout for the list",
             "#2: it looks like this",
+            "An earlier message",
             "Which one?",
+            "it looks like this",
         ]
     );
 
@@ -169,7 +174,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         .filter(|ask| ask.task == Some(waits.id))
         .map(|ask| (ask.kind.name(), ask.thread.as_str()))
         .collect();
-    assert_eq!(of_task, [("approval", "task-1")], "{both:?}");
+    assert_eq!(of_task, [("approval", "message-70")], "{both:?}");
     // ^ Its buttons come with it, from the one table of kinds.
     let buttons: Vec<&[needs::Press]> = both
         .iter()
@@ -180,7 +185,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let log = home.read_log().unwrap();
     let mut rows = chat::chat_rows(&log.iter().collect::<Vec<_>>(), &[], &[], &[], &names);
     thread::mark_asks(&mut rows, &both);
-    let in_thread = thread::rows_of(&rows, "task-1");
+    let in_thread = thread::rows_of(&rows, "message-70");
     assert!(
         in_thread.iter().any(|row| row.text.contains("land #1")),
         "{in_thread:?}"
@@ -193,7 +198,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     let body = record(
         orphan.id,
         "waiting",
-        json!({ "moved_to": home.name(), "waiting": { "on": "owner", "reason": reason },
+        json!({ "moved_to": home.name(), "topic": "message-90", "waiting": { "on": "owner", "reason": reason },
             "state_unix_ms": wsx_core::task::now_unix_ms() }),
     );
     fs::write(orphan.file(RECORD_FILE), serde_json::to_vec(&body).unwrap()).unwrap();
@@ -227,7 +232,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     );
     said(
         json!({ "kind": "reply", "id": 31, "answers": [30], "text": question, "asks": true,
-        "thread": format!("task-{task}") }),
+        "thread": "message-90" }),
     );
     assert_eq!(of_owner(), (status::Holder::Owner, true, true));
     // ^ The task's row is the one ask: the lead's question is no second one.
@@ -242,7 +247,7 @@ fn the_list_and_the_counts_of_a_chat_agree() {
     // ^ An answer to the row answers the question: the lead's turn again.
     said(
         json!({ "kind": "message", "id": 32, "from": "owner", "text": "later",
-        "quote": { "task": task, "line": need.line }, "thread": format!("task-{task}") }),
+        "quote": { "task": task, "line": need.line }, "thread": "message-90" }),
     );
     // ^ The task's row and the count go in the same read; the lead's earlier try is not a try at
     // this answer. (The first question still names the task in the chat, as a chat question.)
@@ -265,32 +270,6 @@ fn the_list_and_the_counts_of_a_chat_agree() {
         .map(|row| (row.key.as_str(), row.thread.as_deref()))
         .collect();
     assert_eq!(placed, [("reply-5", None), ("message-6", Some("reply-5"))]);
-
-    // ^ A task's thread follows its task: the lead wrote last, and the task still runs.
-    let running = TaskDir::allocate(PROJECT).unwrap();
-    let body = record(running.id, "working", json!({ "title": "Sweep the logs" }));
-    fs::write(
-        running.file(RECORD_FILE),
-        serde_json::to_vec(&body).unwrap(),
-    )
-    .unwrap();
-    let key = thread::task_key(running.id);
-    said(
-        json!({ "kind": "message", "id": 7, "from": "owner", "text": "how is it?", "thread": key }),
-    );
-    said(json!({ "kind": "reply", "id": 8, "answers": [7], "text": "Fine.", "thread": key }));
-    let read = chat::read_for(
-        Some(&home),
-        ("demo", PROJECT),
-        &Default::default(),
-        &chat::Window::Tail,
-        |_| {},
-    )
-    .unwrap();
-    let root = read.page.rows.iter().find(|row| row.key == key).unwrap();
-    assert_eq!(root.thread_state, Some(thread::ThreadState::LeadWorking));
-    // ^ The web draws an older page's rows as read, with no `arrange`: no root is a bare number.
-    assert_eq!(root.text, format!("#{} Sweep the logs", running.id));
 
     // ^ A project with no open chat (its tasks come from the CLI): no chat row and no For you
     // item, but its marks still count a failed task, a task at work and a pending approval.

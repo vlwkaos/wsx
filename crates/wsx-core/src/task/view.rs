@@ -174,69 +174,80 @@ pub fn checked_hold(reason: &str) -> Result<String> {
 }
 
 /// The thread a task belongs to (`task new --thread`): a topic's key, `reply-<id>` or `message-<id>`.
-/// A task is not a topic of another.
-pub fn checked_topic(key: &str) -> Result<String> {
-    topic_id(key)?;
-    Ok(key.to_string())
+pub fn checked_topic(key: &str) -> Result<super::chat_host::Thread> {
+    key.parse::<super::chat_host::Thread>()
+        .map_err(|_| anyhow::anyhow!("a thread is `reply-<id>` or `message-<id>`, not {key}"))
 }
 
-fn topic_id(key: &str) -> Result<u64> {
-    match key.parse::<super::chat_host::Thread>() {
-        Ok(super::chat_host::Thread::Reply(id) | super::chat_host::Thread::Message(id)) => Ok(id),
-        _ => anyhow::bail!("a thread is `reply-<id>` or `message-<id>`, not {key}"),
-    }
-}
-
-/// The key of the thread whose root is, or holds, the message or reply `key` names in `dir`'s log:
-/// the lead names the reply it is at, which may be one inside a thread, and the task belongs to
-/// that thread. A message in a task's thread has no topic of its own.
-pub fn topic_root(dir: &store::ChatDir, key: &str) -> Result<String> {
-    let id = topic_id(key)?;
+/// The thread whose root is, or holds, the message or reply `key` names in `dir`'s log: the lead
+/// names the reply it is at, which may be one inside a thread, and the task belongs to that thread.
+pub fn topic_root(dir: &store::ChatDir, key: &str) -> Result<super::chat_host::Thread> {
+    let (super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id)) =
+        checked_topic(key)?;
     topic_in(&dir.read_holding(store::FIRST_READ_BYTES, &[id])?, key)
 }
 
-fn topic_in(log: &[super::chat_host::ChatEntry], key: &str) -> Result<String> {
-    let id = topic_id(key)?;
+fn topic_in(log: &[super::chat_host::ChatEntry], key: &str) -> Result<super::chat_host::Thread> {
+    let root = checked_topic(key)?;
+    let (super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id)) = root;
     let Some(entry) = log.iter().find(|entry| entry.id() == Some(id)) else {
         anyhow::bail!("{key} is not in this chat");
     };
-    match entry.thread() {
-        Some(super::chat_host::Thread::Task(task)) => {
-            anyhow::bail!("{key} is in the thread of task #{task}, which is no topic")
-        }
-        Some(root) => Ok(root.to_string()),
-        None => Ok(key.to_string()),
-    }
+    Ok(entry.thread().unwrap_or(root))
 }
 
-/// The thread a task made now belongs to without `--thread`: where the owner wrote the messages
-/// of the lead's running turn. Every message of one thread (the main chat's messages are each a
-/// thread's root) names that thread; messages in several threads are refused, since only the
-/// lead knows which one the task is for. None when the turn has no owner message, or only ones
-/// written in a task's thread, which is no topic. ref: docs/tasks.md "Chat host"
-pub fn default_topic(dir: &store::ChatDir) -> Result<Option<String>> {
-    topic_of_turn(&dir.read_log()?)
+/// The thread a task made now belongs to without `--thread`, by the lead's running turn:
+/// - the owner's messages name it, when all are in one thread (the main chat's messages are each a
+///   thread's root); messages in several threads are refused, since only the lead knows which one
+///   the task is for;
+/// - else the one task the turn's events are all about names it: that task's topic;
+/// - else none: the lead's reply that announces the task roots its topic, and files it there when
+///   it is written (`chat::file_tasks`).
+///
+/// ref: docs/tasks.md "Chat host"
+pub fn default_topic(dir: &store::ChatDir) -> Result<Option<super::chat_host::Thread>> {
+    let project = &dir.project_id;
+    topic_of_turn(&dir.read_log()?, |task| {
+        store::TaskDir::open(project, task)
+            .ok()?
+            .read_record()
+            .ok()?
+            .topic
+    })
 }
 
-/// The topic of the turn that runs at the end of `log` (`default_topic`; `chat::migrate_task_threads`
-/// reads the log up to a task's creation).
-pub fn topic_of_turn(log: &[super::chat_host::ChatEntry]) -> Result<Option<String>> {
-    let mut places: Vec<String> = Vec::new();
-    for id in super::chat_host::owner_messages_of_turn(log) {
-        if let Ok(place) = topic_in(log, &format!("message-{id}")) {
-            if !places.contains(&place) {
-                places.push(place);
-            }
+/// The topic of the turn that runs at the end of `log` (`default_topic`; the migration reads the
+/// log up to a task's creation). `topic_of`: the topic of a task by its number.
+pub fn topic_of_turn(
+    log: &[super::chat_host::ChatEntry],
+    topic_of: impl Fn(u32) -> Option<super::chat_host::Thread>,
+) -> Result<Option<super::chat_host::Thread>> {
+    let mut places: Vec<super::chat_host::Thread> = Vec::new();
+    for place in turn_places(log) {
+        if !places.contains(&place) {
+            places.push(place);
         }
     }
     match places.as_slice() {
-        [] => Ok(None),
-        [place] => Ok(Some(place.clone())),
+        [] => Ok(match super::chat_host::event_tasks_of_turn(log).as_slice() {
+            [task] => topic_of(*task),
+            _ => None,
+        }),
+        [place] => Ok(Some(*place)),
         _ => anyhow::bail!(
             "this turn answers messages in {}: name the thread the task is for with `--thread <reply-id|message-id>`; no task was created",
-            places.join(", ")
+            places.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
         ),
     }
+}
+
+/// The thread each owner message of the turn that runs at the end of `log` is in, oldest message
+/// first. The last is where the owner wrote newest (the migration's choice among several).
+pub fn turn_places(log: &[super::chat_host::ChatEntry]) -> Vec<super::chat_host::Thread> {
+    super::chat_host::owner_messages_of_turn(log)
+        .into_iter()
+        .filter_map(|id| topic_in(log, &format!("message-{id}")).ok())
+        .collect()
 }
 
 /// At most this many expected path globs per task, each at most this many bytes.

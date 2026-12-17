@@ -1150,7 +1150,7 @@ fn threads_and_feed(
     task::thread::follow_tasks(&mut page.rows, &you.words, tasks);
     let asked = task::owner::asked(approvals);
     task::thread::arrange(&mut page.rows, asks, &asked, tasks, now, past_days);
-    let feed = task::feed::of_chat(&page.rows, tasks);
+    let feed = task::feed::of_chat(&page.rows);
     (task::thread::open_count(&page.rows), feed)
 }
 

@@ -5918,7 +5918,7 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         { "kind": "delivered", "ids": [10] },
         { "kind": "message", "id": 11, "from": "events", "text": "#3 landed r2: Chat rows",
           "short": [{ "text": "#3 done", "task": 3, "state": "landed", "checks": [4, 4] }] },
-        { "kind": "reply", "id": 12, "answers": [11], "text": "#3 is on main.", "thread": "task-3" },
+        { "kind": "reply", "id": 12, "answers": [11], "text": "#3 is on main.", "thread": "message-10" },
         { "kind": "message", "id": 13, "from": "recap", "text": "RECAP REQUEST" },
         { "kind": "reply", "id": 14, "answers": [13], "text": "Quiet day: one landing." },
         { "kind": "message", "id": 15, "from": "manager:elsewhere", "text": "Hello from elsewhere." },
@@ -5985,8 +5985,8 @@ fn a_chat_draws_each_kind_of_row_and_its_open_question_takes_keys() {
         !text.contains("RECAP REQUEST") && !text.contains("Hello from elsewhere"),
         "{text}"
     );
-    // ^ wsx's upkeep is not in the owner's chat; the lead's work note on a task is in the task's
-    // thread, whose root stays as the task's record with its bar.
+    // ^ wsx's upkeep is not in the owner's chat; the lead's work note on a task is in its topic
+    // thread, whose root shows its bar.
     for gone in ["#3 landed", "4 of 4 checks", "New conversation"] {
         assert!(!text.contains(gone), "{gone}: {text}");
     }

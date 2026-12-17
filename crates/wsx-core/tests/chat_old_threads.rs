@@ -6,6 +6,7 @@ use std::io::Write;
 
 use serde_json::{json, Value};
 use wsx_core::task::chat::{page, ChatRow, Names, Window};
+use wsx_core::task::chat_host::Thread;
 use wsx_core::task::needs::{TaskThread, Word};
 use wsx_core::task::store::ChatDir;
 use wsx_core::task::thread::{arrange, listed, ThreadLife};
@@ -92,19 +93,19 @@ fn a_task_of_an_old_thread_is_its_chip() {
         title: "Nine".into(),
         word: Word::InProgress,
         since_unix_ms: 9 * DAY,
-        topic: Some("reply-5".into()),
-        ..TaskThread::default()
+        ended: None,
+        topic: Thread::Reply(5),
     };
     // ^ Reply 5 has no reply in its thread: it is a row only when the read names it.
     let without = rows(&dir, &Window::Threads(&[]), std::slice::from_ref(&task));
-    assert!(keys(&without).contains(&"task-9") && without.iter().all(|row| row.tasks.is_empty()));
+    assert!(without.iter().all(|row| row.tasks.is_empty()));
     let with = rows(&dir, &Window::Threads(&[5]), std::slice::from_ref(&task));
     let root = with.iter().find(|row| row.key == "reply-5").unwrap();
     assert_eq!(
         root.tasks.iter().map(|chip| chip.id).collect::<Vec<_>>(),
         [9]
     );
-    assert!(!keys(&with).contains(&"task-9"));
+    assert!(keys(&with).iter().all(|key| !key.starts_with("task-")));
     assert!(keys(&with).contains(&"reply-5"));
 }
 

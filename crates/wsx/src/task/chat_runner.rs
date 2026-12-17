@@ -266,14 +266,11 @@ pub fn run(chat: &str) -> Result<()> {
     let settings = load_task_config(&main).map_err(|error| anyhow::anyhow!(error))?;
     let listener = hosting::bind(&dir.socket_path())?;
     let brokered = hosting::bind(&dir.broker_path())?;
-    // ^ Before anything reads the log: a log of before stored places is rewritten once. Goes with
-    // `chat_migrate` once no log line holds `"to":[` (docs/design/chat-places.md).
+    // ^ Before anything reads the log: a log of before stored places is rewritten once (goes with
+    // `chat_migrate` once no log line holds `"to":[`, docs/design/chat-places.md), and each task
+    // gets its topic and its own thread's entries move into it (`chat_topics`).
     for problem in wsx_core::task::chat_migrate::sweep(Some(&dir.chat)).problems {
         eprintln!("{problem}");
-    }
-    // ^ The threads of tasks that ended move into their topics (`chat::migrate_task_threads`).
-    if let Err(error) = wsx_core::task::chat::migrate_task_threads(&dir) {
-        eprintln!("cannot move the threads of ended tasks: {error:#}");
     }
     let state = dir.read_state()?;
     let chats::Runs {
@@ -2301,7 +2298,9 @@ impl ChatRunner {
                 root.or(*thread)
             }
             (None, Some(Quote::Entry(id))) => entry(*id).and_then(ChatEntry::thread),
-            (None, Some(Quote::Task { task, .. })) => Some(Thread::Task(*task)),
+            (None, Some(Quote::Task { task, .. })) => {
+                wsx_core::task::chat::task_topic(&self.dir, *task)
+            }
             (None, _) => None,
         };
     }
@@ -2322,7 +2321,14 @@ impl ChatRunner {
             .dir
             .read_holding(QUOTE_READ_BYTES, &wanted)
             .unwrap_or_default();
-        let (mut entries, notes) = compose::compose_reply(words, &to, &log, || self.next_id());
+        let dir = self.dir.clone();
+        let (mut entries, notes) = compose::compose_reply(
+            words,
+            &to,
+            &log,
+            |task| wsx_core::task::chat::task_topic(&dir, task),
+            || self.next_id(),
+        );
         for note in notes {
             self.say(&note);
         }
@@ -2351,8 +2357,13 @@ impl ChatRunner {
         if provisional.is_none() && !written.is_empty() {
             self.state.last_replies.clone_from(&written);
         }
-        if let Err(error) = self.dir.append_all(entries) {
-            self.say(&format!("cannot append to the chat log: {error:#}"));
+        match self.dir.append_all(entries.clone()) {
+            // ^ The reply that announces a task roots its topic: the tasks made in this turn, or
+            // that its events were about, are filed there.
+            Ok(()) => {
+                wsx_core::task::chat::file_tasks(&self.dir, &log, &entries);
+            }
+            Err(error) => self.say(&format!("cannot append to the chat log: {error:#}")),
         }
         written
     }

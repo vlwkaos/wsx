@@ -196,7 +196,7 @@ pub(crate) struct NewTask {
     pub(crate) model: Option<String>,
     pub(crate) hold: Option<String>,
     /// The thread it belongs to (`new --thread`).
-    pub(crate) topic: Option<String>,
+    pub(crate) topic: Option<wsx_core::task::chat_host::Thread>,
     pub(crate) files: Vec<String>,
     pub(crate) plan: bool,
     pub(crate) steps: Steps,
@@ -276,7 +276,7 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
         Some(key) => {
             let chat =
                 chat()?.ok_or_else(|| anyhow::anyhow!("--thread: no chat to read {key} in"))?;
-            Some(wsx_core::task::view::topic_root(&chat, &key)?)
+            Some(wsx_core::task::view::topic_root(&chat, &key.to_string())?)
         }
         None if crate::task::agent_command() => chat()?
             .map(|chat| wsx_core::task::view::default_topic(&chat))

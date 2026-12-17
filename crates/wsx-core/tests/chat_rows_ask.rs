@@ -207,12 +207,13 @@ fn a_decided_approval_stays_where_it_was_asked() {
         title: "install".into(),
         word: Word::InProgress,
         since_unix_ms: 90,
-        ..TaskThread::default()
+        ended: None,
+        topic: wsx_core::task::chat_host::Thread::Reply(2),
     }];
     arrange(&mut rows, &[], &decided, &tasks, 600, 3);
     let left: Vec<_> = rows
         .iter()
-        .filter(|row| row.thread.as_deref() == Some("task-7"))
+        .filter(|row| row.thread.as_deref() == Some("reply-2"))
         .map(|row| row.approvals.clone())
         .collect();
     assert_eq!(left, [vec!["a6".to_string()]], "{rows:?}");
