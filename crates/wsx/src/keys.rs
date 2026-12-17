@@ -6,6 +6,7 @@
 //! Two modes: Normal, where letters act, and Write (a text field), where every key types. The
 //! Write table lists the editing keys for the footer and the sheet; the field handles them itself.
 use crate::action::{Action, Edit};
+use wsx_core::task::needs::Press;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -171,6 +172,8 @@ pub struct Ctx {
     pub beside: bool,
     /// The open thread's task waits to land (or to close).
     pub need: Need,
+    /// The task the press is for: the open thread's need, or the one beside the chat.
+    pub task: Option<u32>,
     pub choices: usize,
     /// The task beside the chat: its owner actions, and a land or a hand being asked.
     pub land: bool,
@@ -206,6 +209,9 @@ pub struct Key {
     pub help: &'static str,
     /// The keys as the sheet writes them, where `keys` cannot say it (a chord, a range).
     pub label: &'static str,
+    /// The owner's button this key presses: `{press}` in `hint` and `help` is its words, from
+    /// wsx-core (`Press::label`, `label_for` when the footer knows the task).
+    pub press: Option<Press>,
 }
 
 const fn key(
@@ -222,6 +228,7 @@ const fn key(
         hint,
         help,
         label: "",
+        press: None,
     }
 }
 
@@ -264,9 +271,9 @@ pub const CHAT: &[Key] = &[
     key(Cmd::Dismiss, &[C('d')], |c| c.item == Card::Ask, "(d)ismiss", "Dismiss the selected question"),
     key(Cmd::Apply, &[C('a')], |c| c.item == Card::Copy, "(a)pply", "Apply a private chat's changes (y confirms)"),
     key(Cmd::Drop, &[C('D')], |c| c.item == Card::Copy, "(D)rop", "Drop a private chat's changes (y confirms)"),
-    key(Cmd::Land, &[C('L')], |c| c.need == Need::Land, "(L) put into main", "Put the task of this thread into main (y confirms)"),
-    key(Cmd::Land, &[C('L')], |c| c.need == Need::Merged, "(L) I merged it", "The pull request of this thread is merged: end the task (y confirms)"),
-    key(Cmd::Close, &[C('c'), C('L')], |c| c.need == Need::Close, "(c)lose", "Close the task of this thread (y confirms)"),
+    Key { press: Some(Press::Land), ..key(Cmd::Land, &[C('L')], |c| c.need == Need::Land, "(L) {press}", "{press}: the task of this thread (y confirms)") },
+    Key { press: Some(Press::Merged), ..key(Cmd::Land, &[C('L')], |c| c.need == Need::Merged, "(L) {press}", "{press}: the task of this thread (y confirms)") },
+    Key { press: Some(Press::Close), ..key(Cmd::Close, &[C('c'), C('L')], |c| c.need == Need::Close, "(c) {press}", "{press}: the task of this thread (y confirms)") },
     Key { label: "1-6", ..key(Cmd::Choose, DIGITS, |c| c.choices > 0, "(1-{n})choose", "Send that choice of the thread's question") },
     key(Cmd::Open, &[Enter, C('l')], |c| c.openable, "(enter)open", "Open what is selected: a task, a question, changes, a link, a #n, a thread"),
     key(Cmd::Write, &[C('w'), C('i'), Enter], always, "(w)rite", "Write a message (Esc leaves it, the draft stays)"),
@@ -292,9 +299,9 @@ pub const CHAT: &[Key] = &[
 pub const TASK: &[Key] = &[
     key(Cmd::Yes, &[C('y'), Enter], |c| c.confirm, "(y)es", "Do it"),
     key(Cmd::No, &[C('n'), Esc], |c| c.confirm, "(n)o", "Cancel"),
-    key(Cmd::Land, &[C('L')], |c| !c.confirm && c.land, "(L) put into main", "Put the task into main (y confirms)"),
-    key(Cmd::Land, &[C('L')], |c| !c.confirm && c.merged, "(L) I merged it", "Its pull request is merged: end the task (y confirms)"),
-    key(Cmd::Close, &[C('c'), C('L')], |c| !c.confirm && c.close, "(c)lose", "Close the task (y confirms)"),
+    Key { press: Some(Press::Land), ..key(Cmd::Land, &[C('L')], |c| !c.confirm && c.land, "(L) {press}", "{press} (y confirms)") },
+    Key { press: Some(Press::Merged), ..key(Cmd::Land, &[C('L')], |c| !c.confirm && c.merged, "(L) {press}", "{press} (y confirms)") },
+    Key { press: Some(Press::Close), ..key(Cmd::Close, &[C('c'), C('L')], |c| !c.confirm && c.close, "(c) {press}", "{press} (y confirms)") },
     key(Cmd::Reply, &[C('r')], |c| !c.confirm && c.answer, "(r)eply", "Answer in the chat's message line, the task's number in it"),
     key(Cmd::Hand, &[C('H')], |c| !c.confirm && c.handback, "(H)and back", "Hand the task back to its worker (y confirms)"),
     key(Cmd::Hand, &[C('H')], |c| !c.confirm && c.hand && !c.handback, "(H)and", "Hand the task to a worker (y confirms)"),
@@ -412,7 +419,15 @@ pub fn foot(screen: Screen, ctx: &Ctx) -> Vec<String> {
     table(screen)
         .iter()
         .filter(|row| !row.hint.is_empty() && (row.when)(ctx))
-        .map(|row| row.hint.replace("{n}", &ctx.choices.to_string()))
+        .map(|row| {
+            let press = row.press.map(|press| match ctx.task {
+                Some(task) => press.label_for(task),
+                None => press.label().to_string(),
+            });
+            row.hint
+                .replace("{n}", &ctx.choices.to_string())
+                .replace("{press}", &press.unwrap_or_default())
+        })
         .collect()
 }
 
@@ -430,7 +445,10 @@ pub fn help(screen: Screen) -> Vec<String> {
                     .join(" "),
                 false => row.label.to_string(),
             };
-            format!("  {keys:<15}{}", row.help)
+            let help = row
+                .help
+                .replace("{press}", row.press.map_or("", Press::label));
+            format!("  {keys:<15}{help}")
         })
         .collect()
 }
@@ -504,6 +522,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_land_and_close_hints_are_the_presses_words_with_the_task_named() {
+        let foot = |need, task| {
+            foot(
+                Screen::Chat,
+                &Ctx {
+                    need,
+                    task,
+                    ..Ctx::default()
+                },
+            )
+        };
+        let hints = foot(Need::Land, Some(718));
+        assert!(
+            hints.contains(&"(L) Put #718 into main".to_string()),
+            "{hints:?}"
+        );
+        let hints = foot(Need::Merged, Some(5));
+        assert!(
+            hints.contains(&"(L) I merged #5: end the task".to_string()),
+            "{hints:?}"
+        );
+        let hints = foot(Need::Close, Some(5));
+        assert!(
+            hints.contains(&"(c) Close #5: it changed nothing".to_string()),
+            "{hints:?}"
+        );
+        assert!(help(Screen::Chat)
+            .iter()
+            .any(|line| line.contains("Put into main: the task")));
     }
 
     #[test]

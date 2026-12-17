@@ -188,3 +188,16 @@ fn a_pull_requests_address_and_base_are_trimmed_once() {
     assert_eq!(result.pull_request.url, "https://github.com/o/r/pull/3");
     assert_eq!(result.pull_request.base, "360cc9a");
 }
+
+/// A client that names the task says the same words with its number in them (docs/tasks.md
+/// "Ready"); every press without one is the plain label.
+#[test]
+fn a_press_names_its_task_in_the_same_words() {
+    assert_eq!(Press::Land.label_for(718), "Put #718 into main");
+    assert_eq!(
+        Press::Close.label_for(718),
+        "Close #718: it changed nothing"
+    );
+    assert_eq!(Press::Merged.label_for(718), "I merged #718: end the task");
+    assert_eq!(Press::Approve.label_for(718), Press::Approve.label());
+}

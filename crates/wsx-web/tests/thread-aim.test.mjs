@@ -228,3 +228,32 @@ test("the next thread opens by its own opens after a thread opened at a row", ()
   page.flush();
   assert.equal(log.scrollTop, 0, "the other task opens at its top");
 });
+
+// ^ A task opened at its card shows its state at the top of its topic. The row aim then rewrites
+// the route to the topic's root, and the state stays: it is the page's task for that topic.
+test("a task's state stays after the aim rewrote the route from its card to its topic", () => {
+  place.hash = "#/c/wsx/thread/task-4";
+  const keys = ["message-7", "task-4", "reply-9"];
+  const { dialog, log } = dialogLog(keys);
+  dialog.shown = true;
+  const topic = [
+    { key: "message-7", kind: "message", at: 1, author: "owner", text: "root", tasks: [{ id: 4 }] },
+    { key: "task-4", kind: "line", at: 2, task: 4, thread: "message-7", text: "#4 waits" },
+    { key: "reply-9", kind: "message", at: 3, thread: "message-7", author: "manager", text: "ok" },
+  ];
+  let item = "task-4";
+  const page = mount(() => ThreadPage({ project: 1, item, rows: topic, draw: () => null, onClose() {}, onReply() {} }));
+  const state = (vnode) => walk(vnode).find((node) => node.props?.onOpens);
+  const first = page.render();
+  const ref = walk(first).find((node) => String(node.props?.class).includes("thread-log")).ref;
+  if (typeof ref === "function") ref(log);
+  else ref.current = log;
+  assert.equal(state(first)?.props.task, 4, "the state shows at the card");
+  page.flush();
+  assert.equal(place.hash, "#/c/wsx/thread/message-7", "the aim named the topic");
+  item = "message-7";
+  const second = page.render();
+  assert.equal(state(second)?.props.task, 4, "the state stays once the route names the topic");
+  item = "message-9";
+  assert.equal(state(page.render()), undefined, "another thread has no task's state");
+});

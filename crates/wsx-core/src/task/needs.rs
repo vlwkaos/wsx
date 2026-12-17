@@ -217,6 +217,17 @@ impl Press {
         }
     }
 
+    /// `label`, with the task it is for named by its number: "Put #718 into main". A client
+    /// that shows one press for one chosen task says this.
+    pub fn label_for(self, task: u32) -> String {
+        match self {
+            Self::Land => format!("Put #{task} into main"),
+            Self::Close => format!("Close #{task}: it changed nothing"),
+            Self::Merged => format!("I merged #{task}: end the task"),
+            Self::Deny | Self::Approve | Self::Dismiss => self.label().to_string(),
+        }
+    }
+
     /// What it says while the host runs it.
     pub fn doing(self) -> &'static str {
         match self {
@@ -537,12 +548,14 @@ fn approval_ask(dir: &ChatDir, line: &ApprovalLine, log: &[ChatEntry]) -> Option
     })
 }
 
-/// The For you list: one row for each thread that asks, with its most urgent ask. `asks` in
-/// `Attention`'s order. The one place a count of "your turn" comes from.
+/// The For you list: one row for each thread that asks (and each task of it, a task being data of
+/// its topic), with its most urgent ask. `asks` in `Attention`'s order. The one place a count of "your turn" comes from.
 pub fn rows(asks: &[Ask]) -> Vec<Ask> {
     let mut rows: Vec<Ask> = Vec::new();
     for ask in asks {
-        let same = |other: &Ask| other.chat == ask.chat && other.thread == ask.thread;
+        let same = |other: &Ask| {
+            other.chat == ask.chat && other.thread == ask.thread && other.task == ask.task
+        };
         if rows.iter().any(same) {
             continue;
         }
@@ -562,7 +575,7 @@ pub struct ChatCounts {
     /// The Tasks tray: every open task, also one that waits, and the approved actions that run
     /// when a task lands.
     pub open: usize,
-    /// The For you rows (`rows`), one per thread that asks.
+    /// The For you rows (`rows`), one per thread or task that asks.
     pub turns: usize,
     /// Of `turns`, those that wait for the owner.
     pub needs: usize,

@@ -45,10 +45,10 @@ export function conversation(entries, approvals = [], asks = [], marks = [], { s
   const rows = entries.map(read);
   // ^ What is open now, placed by the server (wsx-core `thread::open_now`) and whole in every
   // read, so an answered one goes. A mark has its kind and takes the place of the row of its own
-  // key; a task's root (its `task`, no `thread`) takes the place of the task's newest line, also
-  // one of an earlier read the server's window does not hold: a task has one row.
+  // key; a task's card (a line or need of its `task`, in its topic as `thread`) takes the place of the
+  // task's newest line, also one of an earlier read the server's window does not hold: a task has one row.
   for (const mark of marks) {
-    const root = (mark.turn || mark.word) && mark.task != null && !mark.thread;
+    const root = (mark.kind === "line" || mark.kind === "need") && (mark.turn || mark.word) && mark.task != null;
     const at = rows.findLastIndex((row) => row.key === mark.key || (root && (row.kind === "line" || row.post) && row.task === mark.task));
     const marked = { ...read(mark), post: false };
     if (at < 0) rows.push(marked); else rows[at] = { ...rows[at], ...marked, at: rows[at].at };

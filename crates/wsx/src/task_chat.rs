@@ -1537,8 +1537,9 @@ fn read(
     let mut items: Vec<Item> = turns
         .iter()
         .filter(|turn| of_task(turn) && turn.kind != AskKind::Approval)
-        .map(|turn| Item::Task {
-            key: turn.thread.clone(),
+        .filter_map(|turn| Some((turn, turn.task?)))
+        .map(|(turn, task)| Item::Task {
+            key: thread::card_key(task),
             need: Box::new(turn.clone()),
         })
         .collect();
@@ -1819,6 +1820,7 @@ impl ChatScreen {
                 [needs::Press::Merged] => Need::Merged,
                 _ => Need::None,
             },
+            task: need.and_then(|need| need.task),
             choices: need.map_or(0, |need| need.options.len()),
             offers: !self.offers().is_empty(),
             field: match self.focus {

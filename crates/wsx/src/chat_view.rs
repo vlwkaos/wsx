@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{cell::Cell, path::PathBuf, sync::mpsc};
-use wsx_core::task::needs::AskKind;
+use wsx_core::task::needs::{AskKind, Press};
 use wsx_core::task::{
     ledger, owner,
     store::{self, Stamp},
@@ -311,6 +311,7 @@ impl ChatView {
             handback: has("handback"),
             hand: has("hand"),
             confirm: self.confirm.is_some(),
+            task: self.detail.and_then(|id| u32::try_from(id).ok()),
             ..self.chat.ctx()
         }
     }
@@ -453,15 +454,16 @@ impl ChatView {
             return;
         }
         let doing = match what {
-            "land" => "Putting into main",
-            "close" => "Closing",
-            "hand" => "Taking over",
-            _ => "Handing back",
+            "land" if self.detail_merges() => Press::Merged.doing(),
+            "land" => Press::Land.doing(),
+            "close" => Press::Close.doing(),
+            "hand" => "Taking over…",
+            _ => "Handing back…",
         };
         let argv = view::action_argv(what, id);
         let project = self.project.clone();
         let (tx, rx) = mpsc::sync_channel(1);
-        self.acting = Some(format!("{doing} #{id}…"));
+        self.acting = Some(format!("{} #{id}…", doing.trim_end_matches('…')));
         self.answer = Some(rx);
         std::thread::spawn(move || {
             let answer = std::env::current_exe()

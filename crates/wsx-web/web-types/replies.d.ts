@@ -186,7 +186,7 @@ export type ChatCounts = { running: number,
  */
 open: number, 
 /**
- * The For you rows (`rows`), one per thread that asks.
+ * The For you rows (`rows`), one per thread or task that asks.
  */
 turns: number, 
 /**

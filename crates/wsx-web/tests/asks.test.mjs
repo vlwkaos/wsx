@@ -97,17 +97,17 @@ test("a sent choice gives its buttons back: the ask may stand until the lead act
   assert.deepEqual(draw().map((each) => [text(each).trim(), each.props.disabled]), [["Wide", false], ["Narrow", false]]);
 });
 
-test("a task's root takes the place of its line, also when it asks nothing: one row, not two", () => {
+test("a task's card, in its topic, takes the place of its line, also when it asks nothing: one row, not two", () => {
   const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 landed" }];
-  const mark = { kind: "line", key: "task-5", task: 5, word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
+  const mark = { kind: "line", key: "task-5", task: 5, thread: "message-1", word: "live", thread_state: "done", unix_ms: 100, text: "#5 landed" };
   const rows = conversation(entries, [], [], [mark]);
   assert.deepEqual(rows.map((row) => row.key), ["task-5"]);
 });
 
-test("a task's root replaces its line held from an earlier read, newer than the line", () => {
-  // ^ The server's window holds no such line, so the root names no key: it is the task's one row.
+test("a task's card replaces its line held from an earlier read, newer than the line", () => {
+  // ^ The server's window holds no such line, so the card names no such key: it is the task's one row.
   const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 waits" }, { kind: "message", key: "message-9", id: 9, unix_ms: 150, author: "owner", text: "hi" }];
-  const need = { kind: "need", key: "task-5", task: 5, thread_state: "your_turn", unix_ms: 900, turn: { kind: "land", task: 5, buttons: [{ press: "land", label: "Put into main", doing: "…" }] }, text: "#5 waits" };
+  const need = { kind: "need", key: "task-5", task: 5, thread: "message-1", thread_state: "your_turn", unix_ms: 900, turn: { kind: "land", task: 5, buttons: [{ press: "land", label: "Put into main", doing: "…" }] }, text: "#5 waits" };
   const rows = conversation(entries, [], [], [need]);
   assert.deepEqual(rows.map((row) => [row.key, row.kind, row.at]), [["task-5", "need", 100], ["message-9", "message", 150]]);
 });

@@ -143,7 +143,11 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
   const newest = shown.at(-1);
   useEffect(() => { if (newest?.author === "owner") toEnd(); }, [newest?.key]);
   // ^ Opened at a task's card, the page shows that task's state at its top: the task is data of the topic.
-  const task = Number(/^task-(\d+)$/.exec(key)?.[1]) || null;
+  // The aim above then rewrites the route to the topic's root: the task stays for that topic.
+  const card = Number(/^task-(\d+)$/.exec(key)?.[1]) || null;
+  const opened = useRef({ root, task: card });
+  if (card) opened.current = { root, task: card };
+  const task = card ?? (opened.current.root === root ? opened.current.task : null);
   return html`
     <div class="page thread-page">
       <${SheetBar} grip=${grip} onClose=${onClose}><span class="bar-label">${task ? `#${task}` : "Thread"}</span></${SheetBar}>

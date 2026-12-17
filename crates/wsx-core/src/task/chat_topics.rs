@@ -69,6 +69,17 @@ fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     Ok(files)
 }
 
+/// Whether a log of `dir` still holds a line placed at a `task-<n>` thread. Such a line parses as
+/// no thread, so a reader drops it until `migrate_topics` has run: a chat whose older host still
+/// writes its folder waits for that (`chat_migrate::sweep`).
+pub fn holds_task_places(dir: &ChatDir) -> bool {
+    files_of(dir).is_ok_and(|files| {
+        files
+            .iter()
+            .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"))
+    })
+}
+
 /// Put every task of `dir`'s chat in a topic and move what its `task-<n>` thread held into it.
 /// A task with no topic gets the one its creating turn names (`view::topic_of_turn`: the
 /// owner's messages, else the one task its events are about); a turn that answered messages in

@@ -26,7 +26,7 @@ const BACKUP: &str = ".pre-places";
 #[derive(Debug, Default)]
 pub struct Swept {
     pub problems: Vec<String>,
-    /// A chat whose host runs older code holds an old line: sweep again once that host left.
+    /// A chat whose host runs older code holds an old line (or one placed at a `task-<n>` thread): sweep again once that host left.
     pub waiting: bool,
 }
 
@@ -36,7 +36,8 @@ pub fn sweep(own: Option<&str>) -> Swept {
     let mut swept = Swept::default();
     for dir in super::chats::machine_chats() {
         if own != Some(dir.chat.as_str()) && UnixStream::connect(dir.socket_path()).is_ok() {
-            swept.waiting |= old_files(&dir).is_ok_and(|files| files.is_some());
+            swept.waiting |= old_files(&dir).is_ok_and(|files| files.is_some())
+                || super::chat_topics::holds_task_places(&dir);
             continue;
         }
         if let Err(error) = migrate(&dir) {
