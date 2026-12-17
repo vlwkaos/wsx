@@ -193,6 +193,7 @@ pub(crate) fn why(dir: &TaskDir, json: bool) -> Result<()> {
             "waiting": record.waiting,
             "after": record.after,
             "hold": record.hold,
+            "topic": record.topic,
             "host_running": host,
             "turn": turn,
             "last_message": last.map(|(unix_ms, mode, text)| json!({

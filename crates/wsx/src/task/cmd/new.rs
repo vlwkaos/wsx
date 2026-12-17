@@ -85,6 +85,7 @@ pub(crate) fn new(args: NewArgs, project: Option<&str>, json: bool) -> Result<()
             "branch": record.branch,
             "base": record.base,
             "hold": record.hold,
+            "topic": record.topic,
             "working_copy": record.working_copy,
             "task_dir": dir.path,
         }));
