@@ -116,9 +116,16 @@ export function ThreadPage({ project, item: key, rows = [], draw, composer, onCl
     const log = node.current;
     const row = { ask: () => log?.querySelector(".ask-bubble, .ask-options")?.closest(".bubble"), top: () => log?.children[0] }[opens]?.();
     reveal(row, "start");
-  }, [root, shown.length > 0, opens]);
-  // ^ `opens` is a dep: a task that lands while its thread is open (its ask goes, `ask` becomes `top`) takes the log to the
-  // task's head, where Land's outcome is; held on the ask, the log would stand where that card was.
+  }, [root, shown.length > 0, Boolean(opens)]);
+  // ^ Only one change of `opens` moves the log of an open thread: `ask` turning `top`, a task that lands while its ask is
+  // what the owner is at (the ask card goes, the log would stand where it was): it goes to the task's head, where Land's
+  // outcome is. Any other change (a new question, a task that stops) leaves the owner where they read.
+  const was = useRef({ root, opens });
+  useEffect(() => {
+    const landed = was.current.root === root && was.current.opens === "ask" && opens === "top";
+    was.current = { root, opens };
+    if (landed && key === root) reveal(node.current?.children[0], "start");
+  }, [root, opens]);
   // ^ A route that names a row of the thread (a notification's) opens at that row, marked, once;
   // the route then names the root, as the page's place the server holds pushes back by. The sheet's
   // dialog opens after this page's first effects, and a log in a closed dialog has no height and

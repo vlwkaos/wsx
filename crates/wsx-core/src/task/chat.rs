@@ -95,6 +95,10 @@ pub enum Window<'a> {
     /// `id`, and back to a message or reply), at any age the log keeps (every rolled file is
     /// read); the tail when `id` is not in the log. `Around(id, before)`.
     Around(u64, usize),
+    /// The tail and, from the older log, what the Threads list needs: each thread's entries and
+    /// root, and the messages `roots` name (`chat_older::threads`). `read_for` names the roots of
+    /// the tasks that belong to a thread.
+    Threads(&'a [u64]),
 }
 
 impl<'a> Window<'a> {
@@ -127,7 +131,9 @@ pub fn read_chat(dir: &ChatDir, window: &Window) -> Result<Vec<ChatEntry>> {
     }
     dir.read_back(FIRST_READ_BYTES, |log| {
         let shown = match window {
-            Window::Tail => log.iter().filter(|entry| in_chat(entry)).count() > CHAT_ENTRIES,
+            Window::Tail | Window::Threads(_) => {
+                log.iter().filter(|entry| in_chat(entry)).count() > CHAT_ENTRIES
+            }
             Window::After(id) => log.iter().any(|entry| entry.id() == Some(*id)),
             Window::Find(_) | Window::Around(..) => false,
         };
@@ -241,7 +247,7 @@ fn chat_window<'a>(
         }
     }
     let (start, limit) = match window {
-        Window::Tail => (0, CHAT_ENTRIES),
+        Window::Tail | Window::Threads(_) => (0, CHAT_ENTRIES),
         Window::After(after) => (
             log.iter()
                 .position(|entry| entry.id() == Some(*after))
@@ -969,6 +975,25 @@ pub fn read_for(
     let names = Names { own: &own };
     let viewer = super::chats::Viewer::new(store_id, dir.map(|dir| dir.chat.as_str()));
     let approvals = super::chats::approvals_of(super::store::read_approvals(store_id)?, &viewer);
+    let mut attention = dir.map(|_| super::needs::Attention::read(store_id, settings.land_auto));
+    let tasks = match (&mut attention, dir) {
+        (Some(attention), Some(dir)) => attention.tasks.remove(&dir.chat).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    // ^ The Threads list holds a thread that a task belongs to, whatever its age.
+    let roots: Vec<u64> = tasks
+        .iter()
+        .filter_map(|task| match task.topic.as_deref()?.parse() {
+            Ok(super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id)) => {
+                Some(id)
+            }
+            _ => None,
+        })
+        .collect();
+    let window = match window {
+        Window::Threads(_) => &Window::Threads(&roots),
+        window => window,
+    };
     let mut page = match dir {
         Some(dir) => page(
             dir,
@@ -980,11 +1005,10 @@ pub fn read_for(
         )?,
         None => Page::default(),
     };
-    let (asks, tasks) = dir.map_or_else(Default::default, |dir| {
-        let mut attention = super::needs::Attention::read(store_id, settings.land_auto);
-        let tasks = attention.tasks.remove(&dir.chat).unwrap_or_default();
+    let asks = attention.map_or_else(Default::default, |attention| {
+        let dir = dir.map(|dir| dir.chat.as_str()).unwrap_or_default();
         super::thread::follow_tasks(&mut page.rows, &attention.words, &tasks);
-        (attention.of(&dir.chat), tasks)
+        attention.of(dir)
     });
     Ok(Reading {
         page,
@@ -1028,6 +1052,13 @@ pub fn page(
     }
     let asks = asking(dir, now)?;
     let (entries, skipped) = chat_window(&log, window, names);
+    let older = match window {
+        Window::Threads(roots) => super::chat_older::threads(dir, &entries, roots),
+        _ => Vec::new(),
+    };
+    let entries: Vec<&ChatEntry> = (older.iter().filter(|entry| in_chat(entry)))
+        .chain(entries)
+        .collect();
     // ^ An approval shows on a row of the window only when its carrier (`carrier`) is in it: a
     // read after an id (`Window::After`) would else hang it on the window's first reply. A log
     // read that starts after the request cannot name the carrier, so none carries it; Needs you
@@ -1069,7 +1100,7 @@ pub fn page(
         rows = placed(rows, classify(tail, true).1);
     }
     // ^ What a row quotes may be older than the window: read back to it.
-    fill_quotes(&mut rows, log.iter());
+    fill_quotes(&mut rows, log.iter().chain(&older));
     let roots = rows
         .iter()
         .filter_map(|row| row.about.as_ref()?.unread_root());
@@ -1080,11 +1111,19 @@ pub fn page(
         .chain(roots)
         .collect();
     if !missing.is_empty() {
-        let mut older = dir.read_holding(FIRST_READ_BYTES, &missing)?;
+        let mut older = match window {
+            Window::Threads(_) => super::chat_older::holding(dir, &missing),
+            _ => dir.read_holding(FIRST_READ_BYTES, &missing)?,
+        };
         older.retain(|entry| entry.id().is_some_and(|id| missing.contains(&id)));
         older.iter_mut().for_each(&mut edit);
         fill_quotes(&mut rows, older.iter());
     }
+    // ^ The reads of threads older than the log read, which `mark_unread` and `dismissed_rows` use.
+    log.splice(
+        0..0,
+        (older.into_iter()).filter(|entry| matches!(entry.event, ChatEvent::ThreadRead { .. })),
+    );
     super::thread::mark_unread(&mut rows, &log);
     super::thread::dismissed_rows(&mut rows, &log);
     Ok(Page {

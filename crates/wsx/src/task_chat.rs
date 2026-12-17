@@ -460,6 +460,8 @@ enum Stop {
 
 struct View {
     rows: Vec<ChatRow>,
+    /// The rows of the whole chat's threads, newer or older than `rows` (`Window::Threads`).
+    thread_rows: Vec<ChatRow>,
     /// The chat's name (`chats::shown_name`) and its agent's, the lead (`chats::lead_name`).
     shown: String,
     name: String,
@@ -592,6 +594,8 @@ pub struct ChatScreen {
     pub media: Option<MediaList>,
     /// The Threads list in place of the chat (`T`): the selected line of `thread_list`.
     pub threads: Option<usize>,
+    /// The rows the Threads list is made from: every thread of the chat, whatever its age.
+    pub thread_rows: Vec<ChatRow>,
     /// The key of the open thread whose tasks the list holds (`(t)hreads` inside a thread that has
     /// tasks); none: the chat's Threads.
     pub threads_of: Option<String>,
@@ -727,6 +731,7 @@ impl ChatScreen {
             media: None,
             older: Older::default(),
             threads: None,
+            thread_rows: Vec::new(),
             threads_of: None,
             past_threads: false,
             composer: InputState::new("> "),
@@ -942,10 +947,11 @@ impl ChatScreen {
                     (self.older.from, self.older.done) = (view.oldest, false);
                     view.rows
                 };
+                self.thread_rows = view.thread_rows;
                 if rows != self.all {
                     self.all = rows;
-                    self.show_rows();
                 }
+                self.show_rows();
                 self.private = view.private;
                 if (&view.shown, &view.name) != (&self.shown, &self.name) {
                     (self.shown, self.name) = (view.shown, view.name);
@@ -989,10 +995,16 @@ impl ChatScreen {
     fn show_rows(&mut self) {
         let keys: HashSet<&str> = self.all.iter().map(|row| row.key.as_str()).collect();
         self.rows = match &self.thread {
-            Some(key) => thread::rows_of(&self.all, key)
-                .into_iter()
-                .cloned()
-                .collect(),
+            // ^ A thread older than the rows read is read with the list (`thread_rows`).
+            Some(key) => {
+                let own = thread::rows_of(&self.all, key);
+                let own = if own.is_empty() {
+                    thread::rows_of(&self.thread_rows, key)
+                } else {
+                    own
+                };
+                own.into_iter().cloned().collect()
+            }
             None => self
                 .all
                 .iter()
@@ -1012,10 +1024,10 @@ impl ChatScreen {
         self.answering = None;
         // ^ Opening a thread with an unread reply reads it (`wsx chat read-thread`).
         let unread = key.as_deref().and_then(|key| {
-            let root = self.all.iter().find(|row| row.key == key)?;
+            let rows = || self.all.iter().chain(&self.thread_rows);
+            let root = rows().find(|row| row.key == key)?;
             let root = root.thread.as_deref().unwrap_or(&root.key);
-            self.all
-                .iter()
+            rows()
                 .find(|row| row.key == root && row.unread)
                 .map(|row| row.key.clone())
         });
@@ -1564,8 +1576,20 @@ fn read(
         })
     }));
     let limit_line = wsx_core::task::chat::limit_line(&log, &name);
+    // ^ The Threads list is made from the whole log, the chat's rows from the window.
+    let mut thread_rows = chat::read_for(
+        dir,
+        (project, store),
+        &settings,
+        &Window::Threads(&[]),
+        |_| {},
+    )?
+    .page
+    .rows;
+    thread::arrange(&mut thread_rows, &owed, &asked, &tasks, now, past_days);
     Ok(View {
         rows,
+        thread_rows,
         shown,
         name,
         private: dir.is_some_and(wsx_core::task::chats::is_private),
@@ -2071,9 +2095,9 @@ impl ChatScreen {
     /// The tasks of the open thread (`ChatRow::tasks` of its root), the owner's turn first.
     pub fn open_tasks(&self) -> Option<&[TaskChip]> {
         let key = self.thread.as_deref()?;
-        let row = self.all.iter().find(|row| row.key == key)?;
+        let row = self.thread_rows.iter().find(|row| row.key == key)?;
         let root = row.thread.as_deref().unwrap_or(&row.key);
-        self.all
+        self.thread_rows
             .iter()
             .find(|row| row.key == root)
             .map(|row| row.tasks.as_slice())
@@ -2085,7 +2109,7 @@ impl ChatScreen {
         if self.threads_of.is_some() {
             return self.tasks_key(action);
         }
-        let (list, hidden) = thread_list(&self.all, self.past_threads);
+        let (list, hidden) = thread_list(&self.thread_rows, self.past_threads);
         let last = (list.len() + usize::from(hidden > 0)).saturating_sub(1);
         let Some(selected) = self.threads.as_mut() else {
             self.focus = Focus::Chat;
@@ -2689,13 +2713,14 @@ mod tests {
         let tasks = [task(5, Word::InProgress), task(6, Word::Stopped)];
         thread::arrange(&mut rows, &[], &[], &tasks, 200, 3);
         let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.thread_rows = rows.clone();
         chat.all = rows;
         chat.show_rows();
         chat.focus = Focus::Chat;
         // ^ In the chat: the Threads list holds the thread, not its tasks.
         chat.key(&Action::InputChar('t'));
         assert!(chat.threads.is_some() && chat.threads_of.is_none());
-        let listed: Vec<&str> = thread_list(&chat.all, false)
+        let listed: Vec<&str> = thread_list(&chat.thread_rows, false)
             .0
             .iter()
             .map(|row| row.key.as_str())

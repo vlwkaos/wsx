@@ -924,11 +924,9 @@ pub fn chat(
         tasks,
         ..
     } = read(&window)?;
-    // ^ What is open is placed over the chat's newest part, whatever this read asked for.
-    let newest = match window {
-        task::chat::Window::Tail => page.rows.clone(),
-        _ => read(&task::chat::Window::Tail)?.page.rows,
-    };
+    // ^ What is open is placed over the chat's newest part, whatever this read asked for, with the
+    // threads older than it: the Threads list is made from the chat's whole log.
+    let newest = read(&task::chat::Window::Threads(&[]))?.page.rows;
     // ^ Where each unanswered message stands and which places the running turn answers, whole
     // in every read: the page keeps rows of earlier ones.
     let states: BTreeMap<String, task::thread::MessageState> = newest

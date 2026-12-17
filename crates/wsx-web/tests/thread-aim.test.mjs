@@ -163,6 +163,28 @@ test("a task that lands while its thread is open takes the log from its ask to i
   assert.equal(log.scrollTop, 0, "at the head once it landed");
 });
 
+// ^ The owner's place is theirs: any other change of `opens` while the thread is open (a new question, a task
+// that stops, one that ends) leaves the log where the owner reads.
+for (const [from, to] of [["end", "ask"], ["end", "top"], ["top", "ask"], ["ask", "end"]]) {
+  test(`a thread whose root goes from ${from} to ${to} while it is open keeps the owner's place`, () => {
+    place.hash = "#/c/wsx/thread/task-4";
+    const { dialog, log } = dialogLog(KEYS);
+    dialog.shown = true;
+    log.asks = 12;
+    let opens = from;
+    const page = mount(() => ThreadPage({ project: 1, item: "task-4", rows: [{ ...rows[0], opens }, ...rows.slice(1)], draw: () => null, onClose() {}, onReply() {} }));
+    const ref = walk(page.render()).find((node) => String(node.props?.class).includes("thread-log")).ref;
+    if (typeof ref === "function") ref(log);
+    else ref.current = log;
+    page.flush();
+    log.scrollTop = 5 * ROW;
+    opens = to;
+    page.render();
+    page.flush();
+    assert.equal(log.scrollTop, 5 * ROW, "where the owner was reading");
+  });
+}
+
 // ^ A task older than the rows read has no root row here: the task's own detail, read for its head,
 // says where the thread opens (`TaskDetail::opens`), and the log goes there once it does.
 for (const [opens, expected] of [["top", 0], ["end", 21 * ROW - BOX]]) {
