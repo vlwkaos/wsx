@@ -606,33 +606,67 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
     Ok(compose::place_words(place))
 }
 
-/// Move what an ended task wrote and was written in its own thread (`task-<n>`) into the topic
-/// thread the task belongs to (`TaskRecord::topic`): one stored `Moved` per topic, the log is not
-/// rewritten, so a second run finds nothing. A task that is still open keeps its thread: the
-/// readers of an open task's ask, wait and events (`lead_asked`, `replies_to_events`,
-/// `needs::waiting`) find them there. A task with no topic, or whose topic root is not in the log,
-/// stays. Returns each topic with the ids moved into it.
+/// `topic` when its root is a message or reply of `log` that is in no thread.
+fn rooted(log: &[ChatEntry], topic: Thread) -> Option<Thread> {
+    let (Thread::Message(root) | Thread::Reply(root)) = topic else {
+        return None;
+    };
+    let root = log.iter().find(|entry| entry.id() == Some(root))?;
+    root.thread().is_none().then_some(topic)
+}
+
+/// Every task this chat's lead made belongs to a thread: one with no `topic` gets the thread of
+/// the owner message the lead's turn answered when the task was made (`view::topic_of_turn` over
+/// the log up to the record's `created_unix_ms`), written to its record. Then what an ended task
+/// wrote and was written in its own thread (`task-<n>`) moves into its topic: one stored `Moved`
+/// per topic, the log is not rewritten, so a second run finds nothing. A task that is still open
+/// keeps its entries in `task-<n>`: the readers of an open task's ask, wait and events
+/// (`lead_asked`, `replies_to_events`, `needs::waiting`) find them there; they move when it ends.
+/// A task of the owner, one made in a turn with no owner message or with messages in several
+/// threads, or whose topic root is not in the log, stays a thread of its own. Returns each topic
+/// with the ids moved into it.
 pub fn migrate_task_threads(dir: &ChatDir) -> Result<Vec<(Thread, Vec<u64>)>> {
     let log = dir.read_log()?;
+    let mut ended: HashMap<u32, Thread> = HashMap::new();
+    for number in store::task_numbers(&dir.project_id)? {
+        let Ok(task) = store::TaskDir::open(&dir.project_id, number) else {
+            continue;
+        };
+        let Ok(mut record) = task.read_record() else {
+            continue;
+        };
+        if record.topic.is_none() && record.created_by.chat() == Some(dir.chat.as_str()) {
+            let upto = log
+                .iter()
+                .position(|entry| entry.unix_ms > record.created_unix_ms)
+                .unwrap_or(log.len());
+            let topic = super::view::topic_of_turn(&log[..upto])
+                .ok()
+                .flatten()
+                .and_then(|key| key.parse().ok())
+                .and_then(|topic| rooted(&log, topic));
+            if let Some(topic) = topic {
+                record.topic = Some(topic.to_string());
+                task.write_record(&record)?;
+            }
+        }
+        let topic = record
+            .topic
+            .as_deref()
+            .and_then(|key| key.parse().ok())
+            .and_then(|topic| rooted(&log, topic));
+        if let (false, Some(topic)) = (record.state.is_open(), topic) {
+            ended.insert(number, topic);
+        }
+    }
     let mut moves: Vec<(Thread, Vec<u64>)> = Vec::new();
-    let mut ended: HashMap<u32, Option<Thread>> = HashMap::new();
     for entry in &log {
         let (Some(id), Some(Thread::Task(task))) = (entry.id(), entry.thread()) else {
             continue;
         };
-        let topic = ended.entry(task).or_insert_with(|| {
-            let record = store::TaskDir::open(&dir.project_id, task)
-                .and_then(|task| task.read_record())
-                .ok()
-                .filter(|record| !record.state.is_open())?;
-            let topic: Thread = record.topic?.parse().ok()?;
-            let (Thread::Message(root) | Thread::Reply(root)) = topic else {
-                return None;
-            };
-            let root = log.iter().find(|entry| entry.id() == Some(root))?;
-            root.thread().is_none().then_some(topic)
-        });
-        let Some(topic) = *topic else { continue };
+        let Some(topic) = ended.get(&task).copied() else {
+            continue;
+        };
         match moves.iter_mut().find(|(to, _)| *to == topic) {
             Some((_, ids)) => ids.push(id),
             None => moves.push((topic, vec![id])),

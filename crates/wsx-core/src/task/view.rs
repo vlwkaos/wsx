@@ -215,10 +215,15 @@ fn topic_in(log: &[super::chat_host::ChatEntry], key: &str) -> Result<String> {
 /// lead knows which one the task is for. None when the turn has no owner message, or only ones
 /// written in a task's thread, which is no topic. ref: docs/tasks.md "Chat host"
 pub fn default_topic(dir: &store::ChatDir) -> Result<Option<String>> {
-    let log = dir.read_log()?;
+    topic_of_turn(&dir.read_log()?)
+}
+
+/// The topic of the turn that runs at the end of `log` (`default_topic`; `chat::migrate_task_threads`
+/// reads the log up to a task's creation).
+pub fn topic_of_turn(log: &[super::chat_host::ChatEntry]) -> Result<Option<String>> {
     let mut places: Vec<String> = Vec::new();
-    for id in super::chat_host::owner_messages_of_turn(&log) {
-        if let Ok(place) = topic_in(&log, &format!("message-{id}")) {
+    for id in super::chat_host::owner_messages_of_turn(log) {
+        if let Ok(place) = topic_in(log, &format!("message-{id}")) {
             if !places.contains(&place) {
                 places.push(place);
             }

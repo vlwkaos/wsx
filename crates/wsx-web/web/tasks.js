@@ -736,8 +736,7 @@ export function Manager({ project: id, sheet = null, task = null, item = null, c
   const [aimed, setAimed] = useState(null);
   const rootOf = (key) => rootKey(everything, key);
   const replyTo = (line, id, key) => {
-    const row = everything.find((row) => row.key === key);
-    const target = row ? row.thread ?? row.key : key;
+    const target = rootOf(key);
     // ^ The Reply quotes the bubble tapped: one entry.
     setAimed(id == null ? null : { thread: target, line, quote: Number(id) });
     // ^ The thread is open already: the route does not change, so the focus goes there at once.

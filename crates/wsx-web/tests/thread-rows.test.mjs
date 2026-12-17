@@ -26,3 +26,12 @@ test("a task of no topic is a thread of its own", () => {
   assert.equal(rootKey(rows, "task-9"), "task-9");
   assert.deepEqual(rowsOf(rows, "task-9").map((row) => row.key), ["task-9", "reply-7"]);
 });
+
+test("a reply on a bubble of a task's own thread quotes into the topic's page that shows it", () => {
+  // ^ The target of a reply (web/tasks.js `replyTo`) is the root of the bubble's row: the page's own root, so the
+  // quote is not dropped when the page compares it with the root it shows.
+  assert.equal(rootKey(rows, "reply-5"), "reply-2");
+  assert.equal(rootKey(rows, "reply-5"), rootKey(rows, "reply-2"));
+  assert.equal(rootKey(rows, "reply-7"), "task-9");
+  assert.deepEqual(rowsOf(rows, "reply-5").map((row) => row.key), rowsOf(rows, "reply-2").map((row) => row.key));
+});
