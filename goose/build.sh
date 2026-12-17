@@ -39,12 +39,22 @@ mkdir -p "$KEEP" "$OUT/$MODE"
 # One build at a time: tests start this script from several processes.
 LOCK="$KEEP/lock"
 HELD=
+# ^ The holder's pid is in the folder: a build killed by SIGKILL never runs its EXIT trap, and
+# its lock is taken over once that process is gone (macOS has no `flock`).
 for _ in $(seq 1 3000); do
-  if mkdir "$LOCK" 2>/dev/null; then HELD=1; break; fi
+  if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; HELD=1; break; fi
+  OWNER=$(cat "$LOCK/pid" 2>/dev/null || true)
+  STALE=
+  if [[ -n $OWNER ]]; then
+    kill -0 "$OWNER" 2>/dev/null || STALE=1
+  elif [[ -n $(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null) ]]; then
+    STALE=1 # ^ No pid: killed between `mkdir` and the write (a minute old is not about to write it).
+  fi
+  if [[ -n $STALE ]]; then rm -rf "$LOCK"; continue; fi
   sleep 0.2
 done
 [[ -n $HELD ]] || { echo "goose/build.sh: the lock $LOCK stays held" >&2; exit 1; }
-trap 'rmdir "$LOCK"' EXIT
+trap 'rm -rf "$LOCK"' EXIT
 
 COMPILER="$KEEP/$VERSION/$ASSET.dir/goose-$VERSION-$PLATFORM/goose"
 if [[ ! -x $COMPILER ]]; then

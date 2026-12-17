@@ -438,9 +438,10 @@ fn a_spec_over_4_mib_or_without_a_command_ends_both_with_no_result() {
 }
 
 #[test]
-fn a_trap_aborts_the_supervisor_alone_with_a_message_and_no_result() {
-    // ^ `goose/tests/trap.goose` indexes past a table: a Goose bounds trap, in a release build.
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
+fn a_trap_aborts_the_supervisor_with_a_message() {
+    // ^ `goose/tests/trap.goose` indexes past a table: a bounds trap, which the checked (`--debug`)
+    // build reports on stderr. That wsxd records such a run as `interrupted` is proved in
+    // routine_wsxd_lifecycle.rs.
     let mut child = Command::new(build("trap"))
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
@@ -452,5 +453,4 @@ fn a_trap_aborts_the_supervisor_alone_with_a_message_and_no_result() {
     assert_ne!(output.status.code(), Some(0));
     let message = String::from_utf8_lossy(&output.stderr);
     assert!(message.contains("goose runtime error"), "{message}");
-    assert!(!dir.path().join("result.json").exists());
 }
