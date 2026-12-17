@@ -102,10 +102,22 @@ fn a_task_names_the_root_of_the_thread_of_the_reply_it_is_given() {
         chat: "demo".into(),
     };
     let root = |key| topic_root(&dir, key).map_err(|error| error.to_string());
-    assert_eq!(root("reply-4").unwrap(), "reply-2", "a reply inside the thread");
-    assert_eq!(root("message-3").unwrap(), "reply-2", "an owner message inside it");
+    assert_eq!(
+        root("reply-4").unwrap(),
+        "reply-2",
+        "a reply inside the thread"
+    );
+    assert_eq!(
+        root("message-3").unwrap(),
+        "reply-2",
+        "an owner message inside it"
+    );
     assert_eq!(root("reply-2").unwrap(), "reply-2", "the root itself");
-    assert_eq!(root("message-1").unwrap(), "message-1", "a message that roots one");
+    assert_eq!(
+        root("message-1").unwrap(),
+        "message-1",
+        "a message that roots one"
+    );
     assert!(root("reply-9").unwrap_err().contains("not in this chat"));
     assert!(root("message-5").unwrap_err().contains("task #3"));
     assert!(root("task-3").is_err());

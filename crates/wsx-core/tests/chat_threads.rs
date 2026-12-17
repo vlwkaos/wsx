@@ -916,3 +916,27 @@ fn a_thread_opens_at_its_ask_its_top_or_its_end() {
     );
     assert_eq!(opens("reply-9"), Some(Opens::End));
 }
+
+/// A pointer to an answer in a thread names the thread by its root's first words, not "a thread".
+#[test]
+fn a_pointer_into_a_thread_names_the_thread_by_its_root() {
+    let log: Vec<ChatEntry> = [
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Release: two tasks run.\nMore." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "text": "Done.", "thread": "reply-2" }),
+        json!({ "unix_ms": 140, "kind": "message", "id": 5, "from": "owner", "text": "and later?" }),
+        json!({ "unix_ms": 150, "kind": "reply", "id": 6, "answers": [5], "see": 4, "text": "" }),
+    ]
+    .into_iter()
+    .map(|line| serde_json::from_value(line).unwrap())
+    .collect();
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+    let pointer = rows.iter().find(|row| row.pointer).unwrap();
+    assert_eq!(
+        pointer.quoted.as_deref(),
+        Some("Answered in Release two tasks run.: Done."),
+        "the root's first line, its colon gone"
+    );
+}

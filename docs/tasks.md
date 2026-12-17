@@ -540,6 +540,7 @@ Every reader of a chat log reads it from its end (`ChatDir::read_back`, `wsx-cor
 | `After(id)` | the newest 200 after message `id` | an entry at or before `id` (ids grow) |
 | `Find(words)` | from the oldest entry whose row shows the words (name, tag, quote, text; case-insensitive) to the end; `Tail` when none does | the start |
 | `Around(id, before)` | 200 entries from the `before` before message `id` (40 for web `?around=<id>` and `wsx chat read --around <id>`; `chat.page_entries` for the TUI's older pages), back to a message or reply; `Tail` when `id` is not in the log | over every rolled file (`ChatDir::read_around`; the others read the newest two) |
+| `Threads(roots)` | the `Tail`'s entries and, of every older part of the log, each entry with a place (`thread`), each thread's root, the thread reads and moves, and the messages `roots` name (the roots of the tasks that belong to a thread); the web's and the TUI's Threads list and its topics are made from it, so a thread older than the newest 200 entries is listed | the `Tail`'s, then `task::chat_older`: every file once for each process, later reads only what was appended (a full parse of a log of 6 MB took 0.5 s, the `Tail` 16 ms) |
 
 Each also reads back 7 days for the open questions ("Questions"). A quoted entry older than the window is read back to over every rolled file. Finding an old message across projects is `wsx chat search` ("Search").
 

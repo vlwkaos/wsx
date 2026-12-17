@@ -1479,7 +1479,16 @@ fn fill_quotes<'a>(rows: &mut [ChatRow], log: impl Iterator<Item = &'a ChatEntry
             let place = match thread {
                 None => "in the main chat".to_string(),
                 Some(Thread::Task(task)) => format!("in #{task}"),
-                Some(_) => "in a thread".into(),
+                // ^ A thread is named by what it is about: its root's first words.
+                Some(Thread::Message(root) | Thread::Reply(root)) => log
+                    .clone()
+                    .find(|entry| entry.id() == Some(root))
+                    .map(|root| super::thread::first_words(root.text().unwrap_or_default(), 40))
+                    .filter(|words| !words.is_empty())
+                    .map_or_else(
+                        || "in a thread".into(),
+                        |words| format!("in {}", words.replace(':', "")),
+                    ),
             };
             line = format!("Answered {place}: {line}");
         }

@@ -44,3 +44,34 @@ Dropped (the lead's decision, with the reason):
 Proof against real logs: a test-only dump prints the page rows, marks, threads and feed of copies of the `wsx`, `iam-studio` and `web-income` logs, with the log's open questions as asks and its task numbers as tasks; each step's dump is diffed against the step before and only the moves the step names may differ.
 
 Result on `wsx`, `iam-studio` and `web-income` (read-only copies, tail and after-id windows): main and the final head differ only in the `kind` of marks (`line` to `need`, `message` to `ask`); rows, threads and feed are identical. The old and new `conversation()` over those dumps draw the same rows (12 reads, 0 differences).
+
+# The leanest thread model (#707, owner 8655)
+
+Status: judged, not built past the first row. Steps 4 and 5 above stay dropped for the reasons given. What #707 added is judged here so a later change removes by this table, not by taste.
+
+## The model
+
+A thread has one root, a message or a reply (`message-<id>`, `reply-<id>`). A task is a member of the thread that asked for it (`TaskRecord::topic`, `task new --thread`), shown as a chip of that thread; the task's own `task-<n>` page keeps its head, its Live card and Land. The Threads list is made from the whole log (`Window::Threads`, `chat_older`).
+
+## Concepts: kept, merged, removed
+
+| Concept | Verdict | Why |
+|---|---|---|
+| `Thread::Message` / `Reply` roots, `ChatRow::thread`, `thread_state`, `life`, `opens`, `last`, `unread` | kept | the one thread model |
+| `Thread::Task` thread (`task-<n>` roots, `task_roots`, `fold_tasks`) | removed, after the migration below | a task becomes a topic's member; its page is the task's detail |
+| `ChatRow::tasks` / `TaskChip`, `in_topic` | kept until the migration, then `in_topic` goes | `in_topic` hides a task root only while tasks have roots of their own |
+| `Said::unix_ms`, `Said::peer` way | kept | one field for the talk card's time and direction; no `way` field |
+| `Window::Threads` + `chat_older` | kept | the cause of a missing old thread: the list read the newest 200 only |
+| web `Reservoir` `scope`, `threadCounts`, TUI `threads_of` | kept | the task list of a thread, with the components that exist; no new pill |
+| pointer card label | merged | named by the thread's root words, no new field |
+| `threadsOf` / `rowsOf` (web) | kept | client work (step 5 above) |
+| `checked_topic` + `topic_root` | merged | the key the lead names is resolved to its thread's root at `task new` |
+
+## Not built, and what each needs
+
+1. **A default topic for `task new`** (the thread of the owner's message of the turn, else the main chat's newest topic): the chat host does not tell the lead's process which message its turn answers. It needs the host to export the turn's message ids (an environment value beside `WSX_TASK_ACTOR`); then `topic_root` resolves them.
+2. **`task-<n>` rows open a conversation**: after 1, a task with no topic is a topic of its own: its root is the message that asked for it, and the `task-<n>` page is opened from its chip.
+3. **`chat_migrate` for today's `task-<n>` threads**: append `Moved` entries (the log is never rewritten, `apply_moves`) that put the messages of `task-<n>` into the thread of the task's creating message, and set `topic` on the record. Proof: the dump test of this doc, read-only copies of the `wsx`, `iam-studio` and `web-income` logs, rows and threads before and after, only the keys of moved rows may differ.
+4. Then remove `Thread::Task`, `task_roots`, `fold_tasks`, `in_topic`.
+
+None of 1 to 4 is started: each changes what the owner sees in the Threads list and in push links to `task-<n>`.

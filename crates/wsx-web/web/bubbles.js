@@ -187,6 +187,12 @@ export function LookParts({ project, row, id, quoted, linked, words }) {
 }
 
 // A stand-in's reply the lead has answered is one line; a tap opens it (wsx-core `ChatRow::superseded_by`).
+// ^ What a pointer's thread is about: the place its words name (`Answered in <root's first words>: ...`), "Thread" when the root is out of the log.
+const pointedAt = (quoted) => {
+  const place = /^Answered in ([^:]+): /.exec(quoted)?.[1];
+  return place && place !== "a thread" ? place : "Thread";
+};
+
 function Fold({ props }) {
   const [open, setOpen] = useState(false);
   const row = props.row;
@@ -214,7 +220,7 @@ export function Bubble(props) {
   // that opens that thread (docs/design/chat-places.md).
   const card = row.pointer && row.quoted_thread != null && html`
     <a class="thread-card" href=${sheetHash(project, "thread", row.quoted_thread)}>
-      <span class="thread-card-where">${row.quoted_thread.startsWith("task-") ? `#${row.quoted_thread.slice(5)}` : "Thread"}</span>
+      <span class="thread-card-where">${row.quoted_thread.startsWith("task-") ? `#${row.quoted_thread.slice(5)}` : pointedAt(row.quoted)}</span>
       <span class="thread-card-words">${row.quoted.replace(/^Answered in [^:]+: /, "")}</span>
     </a>`;
   // ^ The same card under words about a thread they are not in (`Reply::about`).

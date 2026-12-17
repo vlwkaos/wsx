@@ -614,6 +614,15 @@ function useManagerLog(id, room) {
     // ^ A tap not shown within the read's time is dropped: a later draw must not jump to it.
     setWanted({ id: message, until: Date.now() + 10_000 });
   };
+  // ^ A thread older than the rows read (the Threads list holds it, `Window::Threads`) opens on its root: the chat is read
+  // around it once, as for a quote that is not among the rows.
+  const opened = useRef(null);
+  useEffect(() => {
+    const key = /\/thread\/((?:reply|message)-(\d+))$/.exec(location.hash);
+    if (!key || !chat?.rows || opened.current === key[1]) return;
+    opened.current = key[1];
+    if (!chat.rows.some((row) => row.key === key[1] || row.thread === key[1])) jump(Number(key[2]));
+  });
   useEffect(() => {
     const on = (event) => jumping.current(event.detail);
     addEventListener("quote-jump", on);
