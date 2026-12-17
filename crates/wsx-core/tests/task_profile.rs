@@ -148,6 +148,15 @@ fn a_changed_path_names_the_nearest_part_and_a_path_under_none_names_nothing() {
         &["Cargo.lock".into(), "docs/x.md".into()]
     )
     .is_empty());
+    // ^ The worker runs the printed line in a shell: a name with a shell character names no part.
+    let odd = repo(
+        &[
+            ("Cargo.toml", "[package]\nname = \"a;b\"\n"),
+            ("src/x.rs", "\n"),
+        ],
+        "",
+    );
+    assert!(scoped(odd.path(), &[("src/y.rs", "\n")]).starts_with("no touched part"));
     let nothing = repo(&CRATES, "");
     assert!(scoped(nothing.path(), &[("Cargo.lock", "\n")]).starts_with("no touched part"));
 }

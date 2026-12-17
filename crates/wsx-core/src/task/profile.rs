@@ -175,6 +175,10 @@ fn read_key(file: &Path, key: &str) -> Option<String> {
         })
 }
 
+fn shell_safe(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "._-/@+".contains(c)
+}
+
 /// The `unit.arg` of each part the changed `paths` fall in, sorted. A path under no marker, or
 /// whose marker has no name, belongs to no part.
 pub fn units(profile: &Profile, repo: &Path, paths: &[String]) -> Vec<String> {
@@ -201,7 +205,14 @@ pub fn units(profile: &Profile, repo: &Path, paths: &[String]) -> Vec<String> {
             true => ".".to_string(),
             false => format!("./{}", dir.display()),
         };
-        found.insert(unit.arg.replace("{name}", &name).replace("{dir}", &dir));
+        // ^ The worker runs the printed line in a shell: a name or folder with a shell
+        // character is no part.
+        if [&name, &dir]
+            .iter()
+            .all(|text| text.chars().all(shell_safe))
+        {
+            found.insert(unit.arg.replace("{name}", &name).replace("{dir}", &dir));
+        }
     }
     found.into_iter().collect()
 }
