@@ -160,7 +160,7 @@ pub fn migrate(dir: &ChatDir) -> Result<bool> {
     state.next_id = old.next_id;
     dir.write_state(&state)?;
     for (path, _, out) in &rewritten {
-        store::write_atomic(path, out)?;
+        super::chat_saved::LOG.write(path, out)?;
     }
     // ^ The search index reads the logs by rising ids: it is built again.
     for repo in super::chats::repos(dir) {

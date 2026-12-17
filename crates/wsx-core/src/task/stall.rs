@@ -229,7 +229,7 @@ pub fn turn_quiet_ms(check_timeout_secs: u64) -> u64 {
 }
 
 /// The turn record's file in a task's, the lead's or a chat's folder.
-const TURN_FILE: &str = "turn.json";
+pub(super) const TURN_FILE: &str = "turn.json";
 
 /// The one record of an agent turn, for workers, the lead and chats alike: its host writes
 /// it at the start, at each line of the agent and at the end, as `turn.json` in its folder (the
@@ -318,7 +318,7 @@ impl Turn {
     fn save(&self, folder: &Path) {
         let written = serde_json::to_vec(self)
             .map_err(anyhow::Error::from)
-            .and_then(|bytes| store::write_atomic(&folder.join(TURN_FILE), &bytes));
+            .and_then(|bytes| super::chat_saved::TURN.write(&folder.join(TURN_FILE), &bytes));
         if let Err(error) = written {
             eprintln!("cannot write the turn record: {error:#}");
         }

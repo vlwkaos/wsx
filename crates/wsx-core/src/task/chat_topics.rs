@@ -6,7 +6,7 @@
 
 use super::chat::{announcing, owned_tasks};
 use super::chat_host::{ChatEntry, ChatEvent, Thread};
-use super::store::{self, contains_bytes, ChatDir};
+use super::store::{self, contains_bytes, ChatDir, ChatFileKind};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -55,11 +55,13 @@ fn replaced(line: &str, topics: &HashMap<u32, Thread>) -> (String, Option<u32>) 
     (out, thread_of)
 }
 
-fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+/// Every file of `dir`'s folder that exists, with its kind and bytes: the one list its owner names
+/// (`ChatDir::files`), so no file of the chat is skipped by a hand list.
+fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, ChatFileKind, Vec<u8>)>> {
     let mut files = Vec::new();
-    for path in dir.all_log_files() {
+    for (path, kind) in dir.files() {
         match std::fs::read(&path) {
-            Ok(bytes) => files.push((path, bytes)),
+            Ok(bytes) => files.push((path, kind, bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()))
@@ -67,6 +69,17 @@ fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, Vec<u8>)>> {
         }
     }
     Ok(files)
+}
+
+/// Whether a file holds a place at a `task-<n>` thread. The `match` names every kind of file of a
+/// chat folder: a new kind must say here and in `rewritten` that it holds none.
+fn holds_places(kind: ChatFileKind, bytes: &[u8]) -> bool {
+    match kind {
+        ChatFileKind::Log => contains_bytes(bytes, b"\":\"task-"),
+        ChatFileKind::State => state_rewritten(bytes, |_, _| None).is_ok_and(|out| out.is_some()),
+        // ^ A chat's agent, repos and title, and a turn's times, hold no thread.
+        ChatFileKind::Config | ChatFileKind::Turn => false,
+    }
 }
 
 /// `state.json` (`ChatState`) with each `task-<n>` place of `last_replies`, its one field that holds
@@ -102,23 +115,14 @@ fn state_rewritten(
         .transpose()?)
 }
 
-fn state_holds_task_places(dir: &ChatDir) -> bool {
-    dir.read_state_bytes()
-        .ok()
-        .flatten()
-        .is_some_and(|bytes| state_rewritten(&bytes, |_, _| None).is_ok_and(|out| out.is_some()))
-}
-
-/// Whether a log of `dir` still holds a line placed at a `task-<n>` thread, or its state a reply
-/// placed there. Such a line parses as no thread, so a reader drops it until `migrate_topics` has
+/// Whether a file of `dir` still holds a line or reply placed at a `task-<n>` thread. Such a line parses as no thread, so a reader drops it until `migrate_topics` has
 /// run: a chat whose older host still writes its folder waits for that (`chat_migrate::sweep`).
 pub fn holds_task_places(dir: &ChatDir) -> bool {
-    state_holds_task_places(dir)
-        || files_of(dir).is_ok_and(|files| {
-            files
-                .iter()
-                .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"))
-        })
+    files_of(dir).is_ok_and(|files| {
+        files
+            .iter()
+            .any(|(_, kind, bytes)| holds_places(*kind, bytes))
+    })
 }
 
 /// Put every task of `dir`'s chat in a topic and move what its `task-<n>` thread held into it.
@@ -135,8 +139,8 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
     let files = files_of(dir)?;
     let legacy = files
         .iter()
-        .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"));
-    if !legacy && !unfiled && !state_holds_task_places(dir) {
+        .any(|(_, kind, bytes)| holds_places(*kind, bytes));
+    if !legacy && !unfiled {
         return Ok(false);
     }
     // ^ The topic of each task of this chat's own project that it owns: a `task-<n>` place of its
@@ -149,7 +153,7 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
         .collect();
     let mut log: Vec<ChatEntry> = Vec::new();
     let mut thread_of: HashMap<u64, u32> = HashMap::new();
-    for (_, bytes) in &files {
+    for (_, _, bytes) in files.iter().filter(|file| file.1 == ChatFileKind::Log) {
         for line in String::from_utf8_lossy(bytes).lines() {
             let (line, task) = replaced(line, &topics);
             let Some(entry) = ChatEntry::read(line.as_bytes()) else {
@@ -237,24 +241,40 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
             }
         }
     }
-    let mut rewritten = Vec::new();
+    // ^ A topic's root reply stays in no thread, in the log and in the state's replies alike.
     let nowhere = HashMap::new();
-    for (path, bytes) in &files {
-        if !contains_bytes(bytes, b"\":\"task-") {
-            continue;
-        }
-        let text = String::from_utf8_lossy(bytes);
-        let mut out = String::with_capacity(text.len());
-        for line in text.lines() {
-            let root = roots
-                .iter()
-                .any(|id| line.contains(&format!("\"id\":{id},")));
-            out.push_str(&replaced(line, if root { &nowhere } else { &topics }).0);
-            out.push('\n');
-        }
-        rewritten.push((path, bytes, out));
-    }
-    for (path, bytes, _) in &rewritten {
+    let rewritten: Vec<_> = files
+        .iter()
+        .filter_map(|(path, kind, bytes)| {
+            let out = match kind {
+                ChatFileKind::Log if holds_places(*kind, bytes) => {
+                    let mut out = String::with_capacity(bytes.len());
+                    for line in String::from_utf8_lossy(bytes).lines() {
+                        let root = roots
+                            .iter()
+                            .any(|id| line.contains(&format!("\"id\":{id},")));
+                        let line = replaced(line, if root { &nowhere } else { &topics }).0;
+                        // ^ A read mark of a thread that has no topic has no key left: it goes.
+                        if line.contains("\"kind\":\"thread_read\"") && !line.contains("\"key\"") {
+                            continue;
+                        }
+                        out.push_str(&line);
+                        out.push('\n');
+                    }
+                    Ok(Some(out.into_bytes()))
+                }
+                ChatFileKind::State => state_rewritten(bytes, |id, task| {
+                    (!roots.contains(&id))
+                        .then(|| topics.get(&task).copied())
+                        .flatten()
+                }),
+                ChatFileKind::Log | ChatFileKind::Config | ChatFileKind::Turn => Ok(None),
+            };
+            out.transpose()
+                .map(|out| out.map(|out| (path, *kind, bytes, out)))
+        })
+        .collect::<Result<_>>()?;
+    for (path, _, bytes, _) in &rewritten {
         let mut backup = path.as_os_str().to_owned();
         backup.push(BACKUP);
         let backup = PathBuf::from(backup);
@@ -262,28 +282,9 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
             store::write_atomic(&backup, bytes)?;
         }
     }
-    for (path, _, out) in &rewritten {
-        store::write_atomic(path, out.as_bytes())?;
+    for (path, kind, _, out) in &rewritten {
+        super::chat_saved::row(*kind).write(path, out)?;
         changed = true;
-    }
-    // ^ The state's replies take the place their log lines took above: a topic's root reply stays
-    // in no thread.
-    if let Some(bytes) = dir.read_state_bytes()? {
-        let place = |id: u64, task: u32| {
-            (!roots.contains(&id))
-                .then(|| topics.get(&task).copied())
-                .flatten()
-        };
-        if let Some(out) = state_rewritten(&bytes, place)? {
-            let mut backup = dir.state_file().into_os_string();
-            backup.push(BACKUP);
-            let backup = PathBuf::from(backup);
-            if !backup.exists() {
-                store::write_atomic(&backup, &bytes)?;
-            }
-            store::write_atomic(&dir.state_file(), &out)?;
-            changed = true;
-        }
     }
     Ok(changed)
 }

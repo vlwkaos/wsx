@@ -20,6 +20,7 @@ pub mod process;
 pub mod project_search;
 pub mod routine;
 pub mod runtime;
+pub mod saved;
 pub mod secret;
 pub mod skill;
 pub mod stale;

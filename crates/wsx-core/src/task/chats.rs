@@ -293,25 +293,25 @@ pub fn checked_goal(goal: &str) -> Result<&str> {
 /// `chat.json`: the chat's own agent, the repos it runs in (the first is its own, where its
 /// host runs).
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct ChatFile {
+pub(super) struct ChatFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    agent: Option<String>,
+    pub(super) agent: Option<String>,
     #[serde(default)]
-    repos: Vec<String>,
+    pub(super) repos: Vec<String>,
     /// The name the owner reads in place of the chat's id (`shown_name`); none shows the id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    title: String,
+    pub(super) title: String,
     /// The name of the chat's agent, picked once (`lead_name`); it is not the chat's name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    lead: String,
+    pub(super) lead: String,
     /// The name the owner gave the agent (`rename`), read in place of `lead`; it may be one that
     /// another chat has.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    owner_lead: String,
+    pub(super) owner_lead: String,
     /// A private chat: it runs on a local agent and its text never reaches a remote one. Set
     /// at creation, never off. ref: docs/tasks.md "Private chats"
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    private: bool,
+    pub(super) private: bool,
 }
 
 fn chat_file(dir: &ChatDir) -> ChatFile {
@@ -323,7 +323,7 @@ fn chat_file(dir: &ChatDir) -> ChatFile {
 }
 
 fn write_chat_file(dir: &ChatDir, file: &ChatFile) -> Result<()> {
-    store::write_atomic(&dir.path.join(CHAT_FILE), &serde_json::to_vec(file)?)
+    super::chat_saved::CHAT.write(&dir.path.join(CHAT_FILE), &serde_json::to_vec(file)?)
 }
 
 /// Whether the chat is private: the one rule every path that could carry its text asks.

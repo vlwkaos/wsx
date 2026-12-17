@@ -1178,13 +1178,26 @@ pub fn task_numbers(project_id: &str) -> Result<Vec<u32>> {
     Ok(numbers)
 }
 
-const MANAGER_LOG: &str = "log.jsonl";
-const MANAGER_STATE: &str = "state.json";
+pub(super) const MANAGER_LOG: &str = "log.jsonl";
+pub(super) const MANAGER_STATE: &str = "state.json";
 const MANAGER_SOCKET: &str = "manager.sock";
 /// The lead log rolls over to `log.<n>.jsonl` past this size (n counts up from 1, the oldest);
 /// every old file is kept, so a quote reaches a message of any age. ref: docs/tasks.md "Log window"
 const MAX_MANAGER_LOG_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_MANAGER_STATE_BYTES: u64 = 256 * 1024;
+
+/// What a file of a chat's folder holds (`ChatDir::files`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChatFileKind {
+    /// `log.jsonl` and its rolled files: `ChatEntry` lines.
+    Log,
+    /// `state.json`: `ChatState`.
+    State,
+    /// `chat.json`: the chat's agent, repos and title.
+    Config,
+    /// `turn.json`: the agent turn's record.
+    Turn,
+}
 
 /// A chat's folder, `tasks/chats/<name>/` (docs/tasks.md "Chats"). `project_id` is the repo the
 /// chat runs in, the first of its `chat.json` `repos`.
@@ -1448,11 +1461,29 @@ impl ChatDir {
         files
     }
 
+    /// The one list of the files of this chat's folder that a reader or a migration may find,
+    /// each with what it holds. A migration walks it with a `match` on the kind and no wildcard,
+    /// so a new kind of file is a compile error until each migration has said what it does with
+    /// it. The logs are in reading order. A file may be missing.
+    pub(super) fn files(&self) -> Vec<(PathBuf, ChatFileKind)> {
+        let mut files: Vec<_> = self
+            .old_logs()
+            .into_iter()
+            .map(|(_, path)| (path, ChatFileKind::Log))
+            .collect();
+        files.push((self.path.join(MANAGER_LOG), ChatFileKind::Log));
+        files.push((self.state_file(), ChatFileKind::State));
+        files.push((self.path.join(super::chats::CHAT_FILE), ChatFileKind::Config));
+        files.push((self.path.join(super::stall::TURN_FILE), ChatFileKind::Turn));
+        files
+    }
+
     /// Every log file, in reading order.
     pub(super) fn all_log_files(&self) -> Vec<PathBuf> {
-        let mut files: Vec<PathBuf> = self.old_logs().into_iter().map(|(_, path)| path).collect();
-        files.push(self.path.join(MANAGER_LOG));
-        files
+        self.files()
+            .into_iter()
+            .filter_map(|(path, kind)| (kind == ChatFileKind::Log).then_some(path))
+            .collect()
     }
 
     /// The newest rolled file and the current one, in reading order: what the whole-log readers
@@ -1589,7 +1620,7 @@ impl ChatDir {
     }
 
     pub fn write_state(&self, state: &super::chat_host::ChatState) -> Result<()> {
-        write_atomic(&self.state_file(), &serde_json::to_vec_pretty(state)?)
+        super::chat_saved::STATE.write(&self.state_file(), &serde_json::to_vec_pretty(state)?)
     }
 }
 
