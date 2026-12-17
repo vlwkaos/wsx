@@ -14,6 +14,10 @@ pub const MILLIS_PER_HOUR: u64 = 60 * 60 * 1_000;
 pub const ADAPTIVE_COLLAPSE_MIN_HOURS: u64 = 24;
 pub(crate) const ADAPTIVE_COLLAPSE_STEP_HOURS: u64 = 12;
 pub const ADAPTIVE_COLLAPSE_MAX_HOURS: u64 = 24 * 28;
+/// Keys a release removed on purpose: a file that still has one loses it without a warning.
+pub mod saved;
+
+const RETIRED: &[&str] = &[];
 const CONFIG_V2_FILE: &str = "config-v2.toml";
 const LEGACY_CONFIG_FILE: &str = "config.toml";
 
@@ -968,35 +972,37 @@ impl GlobalConfig {
     }
 
     fn load_from_paths(canonical: &Path, legacy: &Path) -> Result<(Self, Option<String>)> {
-        // A file that does not parse gives defaults and a warning, never an error.
+        // A key that does not parse is dropped with a warning; a file that does not parse at all
+        // gives defaults and a warning, never an error. ref: docs/saved-formats.md
         let parse = |text: &str| {
-            toml::from_str::<Self>(text)
+            crate::saved::tolerant_toml::<Self>(text, &[], RETIRED)
+                .map(|(config, notes)| (config, (!notes.is_empty()).then(|| notes.join("; "))))
                 .map_err(|error| format!("config parse error (using defaults): {error}"))
         };
         if canonical.exists() {
             let text = std::fs::read_to_string(canonical)
                 .with_context(|| format!("reading {}", canonical.display()))?;
-            let config = match parse(&text) {
-                Ok(config) => config,
+            let (config, warning) = match parse(&text) {
+                Ok(parsed) => parsed,
                 Err(warning) => return Ok((Self::default(), Some(warning))),
             };
             if stored_data_needs_migration(&text) {
                 config.save_to(canonical)?;
             }
-            return Ok((config, None));
+            return Ok((config, warning));
         }
         if !legacy.exists() {
             return Ok((Self::default(), None));
         }
         let text = std::fs::read_to_string(legacy)
             .with_context(|| format!("reading {}", legacy.display()))?;
-        let config = match parse(&text) {
-            Ok(config) => config,
+        let (config, warning) = match parse(&text) {
+            Ok(parsed) => parsed,
             Err(warning) => return Ok((Self::default(), Some(warning))),
         };
         let encoded = toml::to_string_pretty(&config)?;
         match atomic_create_private(canonical, encoded.as_bytes(), true) {
-            Ok(()) => Ok((config, None)),
+            Ok(()) => Ok((config, warning)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Self::load_from_paths(canonical, legacy)
             }

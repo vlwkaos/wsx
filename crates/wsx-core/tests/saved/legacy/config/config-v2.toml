@@ -1,0 +1,6 @@
+# ^ A config as an older wsx wrote it: a project, and a section whose key a later release removed.
+notification_timeout_seconds = 9
+
+[[projects]]
+name = "saved"
+path = "/saved"

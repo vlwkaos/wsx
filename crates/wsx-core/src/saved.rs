@@ -125,7 +125,43 @@ pub fn core_rows() -> Vec<&'static Saved> {
     let mut rows = crate::task::chat_saved::ROWS.to_vec();
     rows.extend(crate::task::task_saved::ROWS);
     rows.extend(crate::cache::saved::ROWS);
+    rows.extend(crate::config::global::saved::ROWS);
     rows
+}
+
+/// `text` of a TOML file as a `T`, read as `tolerant` reads JSON: a top-level key that does not
+/// parse (a type that changed, a key that was removed under `deny_unknown_fields`) is dropped, and
+/// the notes say which and why. A key in `retired` is dropped without a note, one a release
+/// removed on purpose. `strict` keys fail the read.
+pub fn tolerant_toml<T: DeserializeOwned>(
+    text: &str,
+    strict: &[&str],
+    retired: &[&str],
+) -> std::result::Result<(T, Vec<String>), String> {
+    let first = match toml::from_str(text) {
+        Ok(value) => return Ok((value, Vec::new())),
+        Err(error) => error,
+    };
+    let Ok(mut fields) = toml::from_str::<toml::Table>(text) else {
+        return Err(first.to_string());
+    };
+    let mut notes = Vec::new();
+    let keys: Vec<String> = fields.keys().cloned().collect();
+    for key in keys.iter().filter(|key| !strict.contains(&key.as_str())) {
+        let alone = toml::Table::from_iter([(key.clone(), fields[key].clone())]);
+        if let Err(error) = alone.try_into::<T>() {
+            if !error.to_string().contains("missing field") {
+                fields.remove(key);
+                if !retired.contains(&key.as_str()) {
+                    notes.push(format!("dropped {key}: {}", error.message()));
+                }
+            }
+        }
+    }
+    fields
+        .try_into()
+        .map(|value| (value, notes))
+        .map_err(|_| first.to_string())
 }
 
 /// `bytes` of the JSON file `what` as a `T`. One field of its top level that no longer parses is

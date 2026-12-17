@@ -1,0 +1,24 @@
+groups = []
+projects = []
+exclude_worktree_paths = [".claude/worktrees"]
+terminal_escape_chord = "ctrl+a w"
+terminal_prefix_shows_sidebar = true
+resume_agents_on_restore = true
+wake_mode = true
+notification_timeout_seconds = 4
+show_release_status = true
+terminal_sidebar = "compact"
+terminal_title_position = "bottom"
+port_visibility = "non_agentic"
+attention_priority = "blocked_first"
+
+[auto_collapse]
+mode = "adaptive"
+base_hours = 24
+
+[chat]
+wide_columns = 110
+composer_lines = 5
+window_margin = 40
+page_entries = 40
+picture_rows = 16
