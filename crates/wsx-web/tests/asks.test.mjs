@@ -75,16 +75,16 @@ test("a push names an open place by the chat or its thread", async () => {
   assert.deepEqual(placesOf({ screen: "home" }), []);
 });
 
-// Every button of wsx-core's table (`Press`): drawn under the ask, and a press does its action and
-// nothing else. A navigation would throw here: there is no page to move.
+// Every button of wsx-core's table (`Press`): drawn under the ask with the words the ask brings, and a
+// press does its action and nothing else. A navigation would throw here: there is no page to move.
 test("every kind's button presses its own action and moves nowhere", () => {
-  for (const [press, word] of [["deny", "Deny"], ["approve", "Approve"], ["dismiss", "Dismiss"], ["land", "Land"], ["close", "Close"]]) {
-    const need = { buttons: [press], options: [], thread: "task-1", task: 1, since_unix_ms: 1 };
+  for (const [press, word] of [["deny", "Deny"], ["approve", "Approve"], ["dismiss", "Dismiss"], ["land", "Put into main"], ["close", "Close, nothing to put in"], ["merged", "I merged it: end the task"]]) {
+    const need = { buttons: [{ press, label: word, doing: "…" }], options: [], thread: "message-1", task: 1, since_unix_ms: 1 };
     globalThis.pressed = [];
     const [button] = buttons(AskActions({ project: 1, need }));
     assert.equal(text(button).trim(), word);
     button.props.onClick();
-    assert.deepEqual(globalThis.pressed.map(([, action]) => action), [press]);
+    assert.deepEqual(globalThis.pressed.map(([, action]) => action), [press === "merged" ? "land" : press]);
   }
 });
 
@@ -107,16 +107,16 @@ test("a task's root takes the place of its line, also when it asks nothing: one 
 test("a task's root replaces its line held from an earlier read, newer than the line", () => {
   // ^ The server's window holds no such line, so the root names no key: it is the task's one row.
   const entries = [{ kind: "line", key: "message-5-0", task: 5, unix_ms: 100, text: "#5 waits" }, { kind: "message", key: "message-9", id: 9, unix_ms: 150, author: "owner", text: "hi" }];
-  const need = { kind: "need", key: "task-5", task: 5, thread_state: "your_turn", unix_ms: 900, turn: { kind: "land", task: 5, buttons: ["land"] }, text: "#5 waits" };
+  const need = { kind: "need", key: "task-5", task: 5, thread_state: "your_turn", unix_ms: 900, turn: { kind: "land", task: 5, buttons: [{ press: "land", label: "Put into main", doing: "…" }] }, text: "#5 waits" };
   const rows = conversation(entries, [], [], [need]);
   assert.deepEqual(rows.map((row) => [row.key, row.kind, row.at]), [["task-5", "need", 100], ["message-9", "message", 150]]);
 });
 
 test("a main-chat question stays the message it is: its buttons are its thread's", () => {
   const entries = [{ kind: "message", key: "reply-2", id: 2, unix_ms: 100, author: "manager", text: "Which?" }];
-  const mark = { ...entries[0], thread_state: "your_turn", turn: { kind: "question", task: null, options: ["Wide"], buttons: ["dismiss"] } };
+  const mark = { ...entries[0], thread_state: "your_turn", turn: { kind: "question", task: null, options: ["Wide"], buttons: [{ press: "dismiss", label: "Dismiss", doing: "…" }] } };
   const [row] = conversation(entries, [], [], [mark]);
-  assert.deepEqual([row.kind, row.turn.buttons], ["message", ["dismiss"]]);
+  assert.deepEqual([row.kind, row.turn.buttons.map((each) => each.press)], ["message", ["dismiss"]]);
 });
 
 test("a choice is a button with its whole label, and the page lets it wrap inside the bubble", async () => {

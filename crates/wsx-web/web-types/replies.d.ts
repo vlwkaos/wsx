@@ -552,7 +552,7 @@ band: Band,
  * A child's number among its parent's children that did not close: `{at, of}`.
  */
 sibling: Sibling | null, };
-export type Press = "deny" | "approve" | "dismiss" | "land" | "close" | "merged";
+export type Press = { press: string, label: string, doing: string };
 export type Progress = { steps: Array<string>, step: number, stuck: string | null, last_unix_ms: number, now: ProgressNow | null, running: Array<string> | null, };
 export type ProgressNow = { line: string, said: boolean, };
 export type ProjectAdded = { added: string, };

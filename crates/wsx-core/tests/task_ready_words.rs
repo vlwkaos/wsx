@@ -7,6 +7,7 @@
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
+use wsx_core::task::needs::{AskKind, Press};
 use wsx_core::task::status::{self, Facts};
 use wsx_core::task::store::{TaskDir, RECORD_FILE, RESULT_FILE};
 use wsx_core::task::view;
@@ -66,6 +67,10 @@ fn each_ready_and_waiting_task_says_what_it_is_and_the_one_decision_it_needs() {
     assert_eq!(pr.lands, "1 commit, 4 files");
     assert_eq!(status::target(&record), "in GitHub PR 33");
     assert!(pr.merge && !pr.close);
+    // ^ Its one button ends the task here, in plain words: the merge is the owner's, on the remote.
+    let merged = AskKind::Land.buttons((pr.close, pr.merge), true);
+    assert_eq!(merged, [Press::Merged]);
+    assert_eq!(merged[0].label(), "I merged it: end the task");
     let facts = Facts::default();
     let status = status::status(&dir, &record, &facts, record.updated_unix_ms + 60_000);
     println!("ir #32 status: {}", status.sentence);
@@ -103,6 +108,32 @@ fn each_ready_and_waiting_task_says_what_it_is_and_the_one_decision_it_needs() {
     assert_eq!(plain.label, "land it on main?");
     assert_eq!(plain.lands, "8 files");
     assert!(!plain.merge && !plain.close);
+    // ^ A plain ready task's one button says what it does.
+    let land = AskKind::Land.buttons((plain.close, plain.merge), true);
+    assert_eq!(
+        land.iter().map(|press| press.label()).collect::<Vec<_>>(),
+        ["Put into main"]
+    );
+}
+
+/// The words of a button go to the web with it, so web, TUI and the ledger draw one text; a task's
+/// option pick has its options and no button of wsx's own (docs/tasks.md "Ready").
+#[test]
+fn a_button_carries_its_words_and_an_option_pick_has_none() {
+    assert_eq!(
+        AskKind::Question.buttons((false, false), true),
+        &[] as &[Press]
+    );
+    assert_eq!(
+        AskKind::Question.buttons((false, false), false),
+        [Press::Dismiss]
+    );
+    assert_eq!(AskKind::Land.buttons((true, false), true), [Press::Close]);
+    let sent = serde_json::to_value(AskKind::Land.buttons((false, false), true)).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!([{ "press": "land", "label": "Put into main", "doing": "Putting into main…" }])
+    );
 }
 
 #[test]

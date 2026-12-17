@@ -172,17 +172,73 @@ pub(super) enum Card {
 }
 
 /// A button wsx puts on an ask's bubble; the choices the ask itself ends with are its `options`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+/// Serialized with its words (`label`, and `doing` while it runs): web and TUI draw them as they
+/// are, so a button says the same everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    feature = "ts",
+    ts(type = "{ press: string, label: string, doing: string }")
+)]
 pub enum Press {
     Deny,
     Approve,
     Dismiss,
+    /// Put the ready change into the default branch.
     Land,
+    /// The task changed nothing: end it.
     Close,
     /// A pull request task's end: it is merged on the remote, and this ends the task here.
     Merged,
+}
+
+impl Press {
+    /// The key the web sends back as the action.
+    pub fn press(self) -> &'static str {
+        match self {
+            Self::Deny => "deny",
+            Self::Approve => "approve",
+            Self::Dismiss => "dismiss",
+            Self::Land => "land",
+            Self::Close => "close",
+            Self::Merged => "merged",
+        }
+    }
+
+    /// What the button says: what it does, in plain words.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Deny => "Deny",
+            Self::Approve => "Approve",
+            Self::Dismiss => "Dismiss",
+            Self::Land => "Put into main",
+            Self::Close => "Close, nothing to put in",
+            Self::Merged => "I merged it: end the task",
+        }
+    }
+
+    /// What it says while the host runs it.
+    pub fn doing(self) -> &'static str {
+        match self {
+            Self::Deny => "Denying…",
+            Self::Approve => "Approving…",
+            Self::Dismiss => "Dismissing…",
+            Self::Land => "Putting into main…",
+            Self::Close => "Closing…",
+            Self::Merged => "Ending…",
+        }
+    }
+}
+
+impl serde::Serialize for Press {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut press = serializer.serialize_struct("Press", 3)?;
+        press.serialize_field("press", self.press())?;
+        press.serialize_field("label", self.label())?;
+        press.serialize_field("doing", self.doing())?;
+        press.end()
+    }
 }
 
 impl AskKind {

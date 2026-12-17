@@ -37,21 +37,22 @@ export function useRowAction(key) {
   return [status, run];
 }
 
-// wsx's own buttons (wsx-core `AskKind::buttons`): each one's word and tone, and what the
-// pressed one reads while its press runs.
-const BUTTONS = { deny: ["Deny", "danger"], approve: ["Approve", "accent"], dismiss: ["Dismiss"], land: ["Land", "accent"], close: ["Close", "accent"], merged: ["It is merged: end the task", "accent"] };
-const PRESSING = { Approve: "Approving…", Deny: "Denying…", Land: "Landing…", Close: "Closing…", "It is merged: end the task": "Ending…", Dismiss: "Dismissing…" };
+// wsx's own buttons (wsx-core `AskKind::buttons`) come with their words: `label`, and `doing`
+// while the press runs. Only the tone is the web's.
+const TONES = { deny: "danger", approve: "accent", land: "accent", close: "accent", merged: "accent" };
+// An approval's two, which its row does not carry (`Press::label`).
+const APPROVAL = [{ press: "deny", label: "Deny", doing: "Denying…" }, { press: "approve", label: "Approve", doing: "Approving…" }];
 
 // The buttons of one ask and its error: `button` makes one that reads what it is doing once
 // pressed (docs/web-client-tasks.md "Presses").
-/** @returns {[(label: string, action: () => Promise<unknown>, tone?: string | null, keep?: boolean) => ReturnType<typeof html>, ReturnType<typeof html> | string | false]} */
+/** @returns {[(label: string, action: () => Promise<unknown>, tone?: string | null, keep?: boolean, doing?: string) => ReturnType<typeof html>, ReturnType<typeof html> | string | false]} */
 function usePress(key) {
   const [status, run] = useRowAction(key);
   // ^ A choice is a sent message: the ask may stand until the lead acts on it, so its buttons
   // come back (`keep` false).
-  const button = (label, action, tone, keep = true) => html`
+  const button = (label, action, tone, keep = true, doing = "Sending…") => html`
     <button class="button button-sm" type="button" key=${label} data-tone=${tone ?? null} disabled=${status.busy} onClick=${() => run(action, label, keep)}>
-      ${status.busy && status.pressed === label ? PRESSING[label] ?? "Sending…" : label}</button>`;
+      ${status.busy && status.pressed === label ? doing : label}</button>`;
   return [button, status.error && html`<p class="error" role="alert">${status.error}</p>`];
 }
 
@@ -65,7 +66,7 @@ export function Approval({ project, asked }) {
   const decide = (action) => () => act(project, { kind: "approval", approval: asked.approval }, action);
   return html`
     <p class="ask-label">Your turn · ${asked.label}</p>
-    ${can("task_act") && html`<div class="ask-options">${["deny", "approve"].map((press) => button(BUTTONS[press][0], decide(press), BUTTONS[press][1]))}</div>`}
+    ${can("task_act") && html`<div class="ask-options">${APPROVAL.map((own) => button(own.label, decide(own.press), TONES[own.press], true, own.doing))}</div>`}
     ${failure}`;
 }
 
@@ -80,7 +81,7 @@ export function AskActions({ project, room, need }) {
   const item = { kind: need.kind, task: need.task, approval: need.id, ask: need.ask };
   // ^ Merged ends the task as a land does: the host's land of a pull request task ends it.
   const decide = (action) => () => act(project, item, action === "merged" ? "land" : action);
-  const own = (press) => button(BUTTONS[press][0], decide(press), BUTTONS[press][1]);
+  const own = ({ press, label, doing }) => button(label, decide(press), TONES[press] ?? null, true, doing);
   return html`
     ${need.options.length > 0 && html`<div class="ask-options" role="group" aria-label="Choices">${need.options.map((option) => button(option, send(option), null, false))}</div>`}
     ${need.buttons.length > 0 && html`<div class="ask-options">${need.buttons.map(own)}</div>`}

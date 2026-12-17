@@ -453,7 +453,7 @@ impl ChatView {
             return;
         }
         let doing = match what {
-            "land" => "Landing",
+            "land" => "Putting into main",
             "close" => "Closing",
             "hand" => "Taking over",
             _ => "Handing back",
