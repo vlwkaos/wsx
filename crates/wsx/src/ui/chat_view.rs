@@ -337,7 +337,7 @@ fn confirm_words(what: &str) -> &'static str {
     }
 }
 
-fn state_color(state: &str) -> Color {
+pub(super) fn state_color(state: &str) -> Color {
     match state {
         "waiting" | "failed" => theme::BLOCKED,
         "ready" | "open" => theme::DONE,

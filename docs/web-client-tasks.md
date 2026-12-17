@@ -182,6 +182,6 @@ Only under `prefers-reduced-motion: no-preference` ([web-client.md](web-client.m
 | Web | TUI |
 | --- | --- |
 | Task in its topic, `#n` chips (`taskLink`) | A deploy note's `#n` opens the task in its topic thread (`Target::Thread`); a `#n` in a message still shows the task beside the chat (`Target::Task`); the web's `taskLink` opens the thread, so this is open (`docs/design/tui-parity/README.md`) |
-| A thread's opening place (`Opens`) | open: the TUI thread has no head, so every thread opens at its newest line; `Top` is not read (`ChatScreen::open_thread`). The task's head is the detail beside the chat, below. A head drawn into the thread's lines (`ChatScreen::wrapped`) would carry it |
-| Task head: state with the model, *What changed*, *Proof*, *Left open*, no *More* | the task detail beside the chat (`ui::chat_view::detail`): the same order, `Goes` only for an open task's parent or workflow step, no `Parent` row once landed. It does not open by itself with a task's card; `#n` in a message opens it |
+| A thread's opening place (`Opens`) | `ChatScreen::open_thread` reads it from the thread's root: `Top` opens at the head, the others at the newest line, where an ask is |
+| Task head: state with the model, *What changed*, *Proof*, *Left open*, no *More* | the head drawn as the first lines of the thread's first row (`ui::chat_head`, `ChatScreen::head`, from the ledger's row of the thread's task); the task detail beside the chat (`ui::chat_view::detail`) keeps the same order and the actions |
 | Deploy sheet | `ChatScreen::open_deploy` (see `web-client-chat.md` "TUI counterparts") |

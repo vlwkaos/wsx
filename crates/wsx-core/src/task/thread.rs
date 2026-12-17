@@ -469,8 +469,8 @@ pub enum ThreadLife {
 
 /// Where a thread opens, decided by what the owner reads next: the one rule both clients follow
 /// (docs/web-client-tasks.md "Task in its topic"). The web's `ThreadPage` reads it from the thread's
-/// root and does not decide it; the TUI's thread has no head to open at yet, so it opens at
-/// its newest line whatever this says.
+/// root and does not decide it; the TUI's thread opens at its head (`ui::chat_head`) for `Top`,
+/// and at its newest line for the others, where an ask is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]

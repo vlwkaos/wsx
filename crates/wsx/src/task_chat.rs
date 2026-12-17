@@ -34,7 +34,8 @@ use wsx_core::task::{
     no_host, owner,
     private_copy::{self, Changes},
     store::{self, ChatDir, Stamp},
-    thread, view, DeployKind, RunningDeploy,
+    thread::{self, Opens},
+    view, DeployKind, RunningDeploy,
 };
 
 /// Lines one wheel step scrolls.
@@ -642,6 +643,9 @@ pub struct ChatScreen {
     /// What each of `rows` is made of, hashed once when the rows are set (`show_rows`): a row's
     /// layout is kept by it, so a frame does not format the row again.
     digests: Vec<u64>,
+    /// The task heads the ledger read, by task number (`set_heads`): the open thread's task's
+    /// head is drawn above its first row (`head`).
+    heads: HashMap<u64, crate::ui::chat_head::Head>,
     /// Where the last frame's top line was, to hold it while the lines around it change.
     view: RefCell<Option<Anchor>>,
     /// The scroll the last frame drew (`place`).
@@ -770,6 +774,7 @@ impl ChatScreen {
             opened: HashSet::new(),
             wrapped: RefCell::new(None),
             digests: Vec::new(),
+            heads: HashMap::new(),
             view: RefCell::new(None),
             drawn: Cell::new(0),
             layouts: RefCell::new(HashMap::new()),
@@ -1066,11 +1071,53 @@ impl ChatScreen {
                 }
             });
         }
+        let opens = key.as_deref().and_then(|key| self.opens(key));
         self.thread = key;
         self.link = None;
-        self.scroll_to(0);
+        self.opens_at(opens);
         self.show_items();
         self.show_rows();
+    }
+
+    /// Where the thread of `key` opens (`Opens`), by its root row.
+    fn opens(&self, key: &str) -> Option<Opens> {
+        let rows = || self.all.iter().chain(&self.thread_rows);
+        let root = rows().find(|row| row.key == key)?;
+        let root = root.thread.as_deref().unwrap_or(&root.key);
+        rows().find(|row| row.key == root)?.opens
+    }
+
+    /// Scroll to where a thread opens: a landed or closed task at its head, anything else at its
+    /// newest line, where its ask is.
+    fn opens_at(&mut self, opens: Option<Opens>) {
+        match opens {
+            Some(Opens::Top) => {
+                self.want.set(usize::MAX);
+                self.scroll_to(usize::MAX / 4);
+            }
+            _ => self.scroll_to(0),
+        }
+    }
+
+    /// The heads of the tasks the ledger lists.
+    pub fn set_heads(&mut self, heads: HashMap<u64, crate::ui::chat_head::Head>) {
+        if heads != self.heads {
+            self.heads = heads;
+            self.forget_layout();
+            self.layouts.take();
+        }
+    }
+
+    /// The head of the open thread's task: the first of its tasks the ledger lists.
+    fn head(&self) -> Option<&crate::ui::chat_head::Head> {
+        let key = self.thread.as_deref()?;
+        let rows = || self.all.iter().chain(&self.thread_rows);
+        let root = rows().find(|row| row.key == key)?;
+        let root = root.thread.as_deref().unwrap_or(&root.key);
+        let root = rows().find(|row| row.key == root)?;
+        root.tasks
+            .iter()
+            .find_map(|chip| self.heads.get(&u64::from(chip.id)))
     }
 
     /// Open the thread `key` of a chat just opened: after its first read, which says whether the
@@ -2639,6 +2686,8 @@ impl ChatScreen {
         opened.sort();
         opened.hash(&mut hasher);
         self.bars.get(&row.key).hash(&mut hasher);
+        let head = self.head().filter(|_| index == 0);
+        head.hash(&mut hasher);
         let key = hasher.finish();
         let mut layouts = self.layouts.borrow_mut();
         if let Some(found) = layouts.get(&key) {
@@ -2649,7 +2698,7 @@ impl ChatScreen {
         if layouts.len() > 4 * self.want.get().min(self.rows.len()).max(256) {
             layouts.clear();
         }
-        let made = Arc::new(crate::ui::task_chat::row_lines(
+        let mut made = crate::ui::task_chat::row_lines(
             &self.rows,
             index,
             width,
@@ -2659,7 +2708,21 @@ impl ChatScreen {
             &self.bars,
             &self.skill_names(),
             &self.leads,
-        ));
+        );
+        // ^ The head is the first lines of the first row: the lines under it move down by it.
+        if let Some(head) = head {
+            let mut top = head.lines(width);
+            let by = top.len();
+            top.append(&mut made.lines);
+            made.lines = top;
+            made.selected = made.selected.map(|line| line + by);
+            made.hits = made
+                .hits
+                .into_iter()
+                .map(|(line, hits)| (line + by, hits))
+                .collect();
+        }
+        let made = Arc::new(made);
         self.laid.set(self.laid.get() + 1);
         layouts.insert(key, made.clone());
         made
@@ -2753,6 +2816,8 @@ pub(crate) fn age(unix_ms: u64) -> String {
 
 #[cfg(test)]
 mod bench;
+#[cfg(test)]
+mod view_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2782,7 +2847,7 @@ mod tests {
     }
 
     /// A chat of `count` short messages by the owner, drawn at 60x20 by `draw`.
-    fn short_chat(count: u64) -> (ChatScreen, Vec<ChatEntry>) {
+    pub(super) fn short_chat(count: u64) -> (ChatScreen, Vec<ChatEntry>) {
         let log: Vec<ChatEntry> = (1..=count)
             .map(|id| {
                 serde_json::from_value(serde_json::json!({ "unix_ms": 100 + id, "kind": "message",
@@ -2797,7 +2862,7 @@ mod tests {
         (chat, log)
     }
 
-    fn drawn(chat: &ChatScreen, areas: &crate::chat_areas::Areas) -> Vec<String> {
+    pub(super) fn drawn(chat: &ChatScreen, areas: &crate::chat_areas::Areas) -> Vec<String> {
         let mut screen =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
         screen
