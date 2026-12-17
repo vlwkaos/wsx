@@ -112,6 +112,37 @@ fn a_limit_with_no_stand_in_says_its_cause_once_in_the_note_and_keeps_the_rest_s
 }
 
 #[test]
+fn a_limit_saved_with_its_cause_in_until_reads_as_a_time_and_a_cause() {
+    // ^ The raw JSON an older wsx wrote: the cause sits in brackets after the time.
+    let log = entries(&[
+        json!({ "unix_ms": 110, "kind": "limit", "until": "01:30 (no stand-in answers; the local model does not answer at http://127.0.0.1:8090: the key file is missing or empty)", "agent": "claude" }),
+    ]);
+    assert_eq!(paused_until(&log).as_deref(), Some("01:30"));
+    assert_eq!(
+        limit_line(&log, "Rowan").as_deref(),
+        Some("Claude is limited until 01:30 \u{b7} no stand-in answers")
+    );
+    assert_eq!(
+        row(&rows(&log), "limit-110").text,
+        "Claude is limited until 01:30 \u{b7} no stand-in answers: the local model does not answer at http://127.0.0.1:8090: the key file is missing or empty"
+    );
+    // ^ The repeated-stop row's "next try" is the time too.
+    let stops = entries(&[
+        json!({ "unix_ms": 100, "kind": "stopped", "reason": "limit" }),
+        json!({ "unix_ms": 110, "kind": "stopped", "reason": "limit" }),
+        json!({ "unix_ms": 120, "kind": "limit", "until": "01:30 (no stand-in answers; down)", "agent": "claude" }),
+    ]);
+    let folded = rows(&stops);
+    assert!(
+        folded
+            .iter()
+            .any(|row| row.text.ends_with("next try 01:30")),
+        "{:?}",
+        folded.iter().map(|row| &row.text).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_stand_in_reply_is_named_by_its_stored_model_and_folds_under_the_leads_answer() {
     let mut lines = limited();
     let shown = rows(&entries(&lines));

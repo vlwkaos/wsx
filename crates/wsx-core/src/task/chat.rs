@@ -2005,7 +2005,7 @@ fn fold_segment(
     };
     // ^ How the run ended: paused until a time, or neither (a stop with no pause).
     let until = segment.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Limit { until, .. } => Some(until.as_deref()),
+        ChatEvent::Limit { until, .. } => Some(until.as_deref().map(|until| limit_time(until).0)),
         ChatEvent::Stopped { .. } => Some(None),
         _ => None,
     });
@@ -2025,9 +2025,27 @@ fn fold_segment(
 /// When the lead's usage limit lifts, while it lasts: the newest limit entry says a time.
 pub fn paused_until(log: &[ChatEntry]) -> Option<String> {
     log.iter().rev().find_map(|entry| match &entry.event {
-        ChatEvent::Limit { until, .. } => Some(until.clone()),
+        ChatEvent::Limit { until, .. } => Some(
+            until
+                .as_deref()
+                .map(|until| limit_time(until).0.to_string()),
+        ),
         _ => None,
     })?
+}
+
+/// A limit's `until` as its time and the cause it may carry. Entries written before `why` kept the
+/// cause in `until`, "01:30 (no stand-in answers; the local model does not answer at ...)": the time
+/// is what comes before the bracket, the cause what follows the semicolon. A new entry is its time.
+fn limit_time(until: &str) -> (&str, Option<&str>) {
+    let Some((time, rest)) = until.split_once(" (no stand-in answers") else {
+        return (until, None);
+    };
+    let cause = rest
+        .strip_suffix(')')
+        .map(|rest| rest.strip_prefix(';').unwrap_or(rest).trim())
+        .filter(|cause| !cause.is_empty());
+    (time, cause)
 }
 
 /// What the log's note and the line over the composer say of a limit: "Claude is limited until 14:00 · a local
@@ -2050,7 +2068,8 @@ fn limit_words(event: &ChatEvent, own: &str, why: bool) -> Option<String> {
     let Some(until) = until else {
         return Some(format!("{who} is back"));
     };
-    let meanwhile = match cause.as_deref().filter(|_| why) {
+    let (until, old_cause) = limit_time(until);
+    let meanwhile = match cause.as_deref().or(old_cause).filter(|_| why) {
         _ if *stand_in => "a local stand-in answers meanwhile".to_string(),
         Some(cause) => format!("no stand-in answers: {cause}"),
         None => "no stand-in answers".to_string(),
