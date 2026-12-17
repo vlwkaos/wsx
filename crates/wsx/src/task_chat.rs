@@ -1095,10 +1095,9 @@ impl ChatScreen {
 
     /// The thread a message written now goes in: the root of the open thread.
     fn written_in(&self) -> Option<Thread> {
-        let key = self.thread.as_deref()?;
-        let row = self.all.iter().find(|row| row.key == key);
-        let root = row.and_then(|row| row.thread.as_deref());
-        root.unwrap_or(key).parse().ok()
+        thread::root_key(&self.all, self.thread.as_deref()?)
+            .parse()
+            .ok()
     }
 
     /// The name of the other side, the chat's agent: the lead.
@@ -3437,6 +3436,45 @@ mod tests {
             (chat.thread.as_deref(), keys(&chat)),
             (None, vec!["message-1".to_string(), "reply-2".to_string()])
         );
+    }
+
+    /// A page opened at a task of a topic (`task-<n>`, or a row of the task's own thread) is the
+    /// topic's page: what is written there goes in the topic, so a task the lead makes in answer
+    /// has a topic (`view::topic_of_turn` ignores messages written in a task's thread).
+    #[test]
+    fn a_message_written_at_a_task_of_a_topic_goes_in_the_topic() {
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "One task runs." }),
+            serde_json::json!({ "unix_ms": 120, "kind": "reply", "id": 5, "answers": [], "text": "Done.", "thread": "task-7" }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        chat.all
+            .push(ChatRow::line("task-7".into(), 115, "#7".into()));
+        let root = chat
+            .all
+            .iter_mut()
+            .find(|row| row.key == "reply-2")
+            .unwrap();
+        root.tasks = vec![wsx_core::task::chat::TaskChip {
+            id: 7,
+            title: "Seven".into(),
+            word: wsx_core::task::needs::Word::InProgress,
+        }];
+        for key in ["task-7", "reply-5", "reply-2"] {
+            chat.thread = Some(key.into());
+            assert_eq!(chat.written_in(), Some(Thread::Reply(2)), "{key}");
+        }
+        // ^ A task of no topic is a thread of its own.
+        chat.all
+            .push(ChatRow::line("task-9".into(), 116, "#9".into()));
+        chat.thread = Some("task-9".into());
+        assert_eq!(chat.written_in(), Some(Thread::Task(9)));
     }
 
     /// `r` on a question opens its thread with the message line focused, and the next message

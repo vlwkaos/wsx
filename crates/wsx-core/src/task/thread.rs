@@ -1095,12 +1095,16 @@ pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
             .is_none_or(|root| !shown.contains(root))
 }
 
-/// The root of the thread that `key` names: the key of a root, of a row in it, or of a task of it
-/// (a chip of the root, `ChatRow::tasks`).
-fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
-    let placed = rows.iter().find(|row| row.key == key);
-    match placed.and_then(|row| row.thread.as_deref()) {
-        Some(root) => root,
+/// The root of the thread that `key` names: the key of a root, of a row in it, of a task of it
+/// (a chip of the root, `ChatRow::tasks`), or of a row in a task's own thread, which is in the
+/// task's thread. Where a message written in that thread goes, and what its page shows.
+pub fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
+    match rows
+        .iter()
+        .find(|row| row.key == key)
+        .and_then(|row| row.thread.as_deref())
+    {
+        Some(above) => root_key(rows, above),
         None => rows
             .iter()
             .find(|row| row.tasks.iter().any(|task| task_key(task.id) == key))

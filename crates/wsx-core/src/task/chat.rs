@@ -646,8 +646,15 @@ pub fn migrate_task_threads(dir: &ChatDir) -> Result<Vec<(Thread, Vec<u64>)>> {
                 .and_then(|key| key.parse().ok())
                 .and_then(|topic| rooted(&log, topic));
             if let Some(topic) = topic {
-                record.topic = Some(topic.to_string());
-                task.write_record(&record)?;
+                // ^ Only `topic` is set, on a fresh read: a host that wrote the record since keeps
+                // its state, revision and wait.
+                if let Ok(mut fresh) = task.read_record() {
+                    if fresh.topic.is_none() {
+                        fresh.topic = Some(topic.to_string());
+                        task.write_record(&fresh)?;
+                    }
+                    record = fresh;
+                }
             }
         }
         let topic = record
