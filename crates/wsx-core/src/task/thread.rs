@@ -1095,17 +1095,38 @@ pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
             .is_none_or(|root| !shown.contains(root))
 }
 
-/// The rows of the thread that `key` names: its root's key, or the key of a row in it. The
-/// root first, then its replies in time order.
+/// The root of the thread that `key` names: the key of a root, of a row in it, or of a task of it
+/// (a chip of the root, `ChatRow::tasks`).
+fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
+    let placed = rows.iter().find(|row| row.key == key);
+    match placed.and_then(|row| row.thread.as_deref()) {
+        Some(root) => root,
+        None => rows
+            .iter()
+            .find(|row| row.tasks.iter().any(|task| task_key(task.id) == key))
+            .map_or(key, |root| root.key.as_str()),
+    }
+}
+
+/// The rows of the thread that `key` names: its root's key, the key of a row in it, or of a task
+/// of it. The root first, then its replies in time order; a task of the thread is in it, its root
+/// row `task-<n>` and what is written in its own thread (the web's `thread-rows.js`).
 pub fn rows_of<'a>(rows: &'a [ChatRow], key: &str) -> Vec<&'a ChatRow> {
-    let root = rows
+    let root = root_key(rows, key);
+    let tasks: Vec<String> = rows
         .iter()
-        .find(|row| row.key == key)
-        .and_then(|row| row.thread.as_deref())
-        .unwrap_or(key);
+        .find(|row| row.key == root)
+        .map(|row| row.tasks.iter().map(|task| task_key(task.id)).collect())
+        .unwrap_or_default();
+    let in_tasks = |key: &str| tasks.iter().any(|task| task == key);
     let mut shown: Vec<&ChatRow> = rows
         .iter()
-        .filter(|row| row.key == root || row.thread.as_deref() == Some(root))
+        .filter(|row| {
+            row.key == root
+                || row.thread.as_deref() == Some(root)
+                || in_tasks(&row.key)
+                || row.thread.as_deref().is_some_and(in_tasks)
+        })
         .collect();
     shown.sort_by_key(|row| (row.key != root, row.unix_ms));
     shown

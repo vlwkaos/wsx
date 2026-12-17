@@ -7,7 +7,7 @@ use serde_json::json;
 use wsx_core::task::chat::{chat_rows, ChatRow, Names};
 use wsx_core::task::chat_host::ChatEntry;
 use wsx_core::task::needs::{TaskThread, Word};
-use wsx_core::task::thread::{arrange, listed, open_count, ThreadState};
+use wsx_core::task::thread::{arrange, listed, open_count, rows_of, ThreadState};
 
 fn rows() -> Vec<ChatRow> {
     let log: Vec<ChatEntry> = [
@@ -65,6 +65,19 @@ fn a_threads_tasks_are_its_chips_in_the_order_of_what_needs_the_owner() {
         ["task-5", "task-6"],
         "a landed task has no root of its own to hide"
     );
+    // ^ A task of the thread is in the thread's page, and a tap on it names the thread.
+    let page: Vec<&str> = rows_of(&rows, "task-5")
+        .iter()
+        .map(|row| row.key.as_str())
+        .collect();
+    assert_eq!(page.first(), Some(&"reply-2"), "{page:?}");
+    assert!(
+        page.contains(&"task-5") && page.contains(&"task-6"),
+        "{page:?}"
+    );
+    assert!(!rows_of(&rows, "task-9")
+        .iter()
+        .any(|row| row.key == "reply-2"));
     let keys: Vec<&str> = listed(&rows).iter().map(|row| row.key.as_str()).collect();
     assert!(keys.contains(&"task-9"), "{keys:?}");
     assert!(chipped.iter().all(|key| !keys.contains(key)), "{keys:?}");
