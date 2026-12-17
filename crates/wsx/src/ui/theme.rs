@@ -7,6 +7,8 @@ use ratatui::{
 const BACKGROUND: Color = Color::Rgb(8, 9, 11);
 const PANEL: Color = Color::Rgb(14, 16, 20);
 const PANEL_ACTIVE: Color = Color::Rgb(19, 22, 28);
+/// What a drag selection in the chat's messages is lit with.
+pub const SELECTION: Color = Color::Rgb(52, 84, 150);
 const ROW_SELECTED: Color = Color::Rgb(36, 43, 55);
 const ROW_MOVE: Color = Color::Rgb(27, 58, 49);
 pub const TEXT: Color = Color::Rgb(224, 229, 237);

@@ -2,9 +2,9 @@
 //! kept, so rows that come, or a wheel step, move nothing under the pointer. Each row knows its
 //! own copy range, the cells that are words and not the indent or the bar in front of them, so a
 //! copy holds no border or padding. ref: pygmalion's selection frame
-use super::text::cells;
+use super::{text::cells, theme};
 use ratatui::{
-    style::{Modifier, Style},
+    style::Style,
     text::{Line, Span},
 };
 use std::ops::Range;
@@ -76,9 +76,11 @@ fn lit(line: &Line<'static>, range: &Range<usize>) -> Line<'static> {
             let start = at;
             at += cells(char.encode_utf8(&mut [0; 4]));
             let style = match range.contains(&start) {
-                true => span
-                    .style
-                    .patch(Style::default().add_modifier(Modifier::REVERSED)),
+                true => span.style.patch(Style {
+                    fg: Some(theme::TEXT),
+                    bg: Some(theme::SELECTION),
+                    ..Style::default()
+                }),
                 false => span.style,
             };
             match spans.last_mut() {
@@ -196,7 +198,7 @@ impl Select {
         let rows: Vec<String> = (first..=last)
             .filter_map(|row| Some(text_of(self.lines.get(row)?, &self.on_row(row))))
             .collect();
-        rows.join("\n").trim_end().to_string()
+        rows.join("\n").trim_matches('\n').trim_end().to_string()
     }
 }
 
@@ -262,7 +264,7 @@ mod tests {
         assert!(painted[0]
             .spans
             .iter()
-            .any(|span| span.style.add_modifier.contains(Modifier::REVERSED)));
+            .any(|span| span.style.bg == Some(theme::SELECTION)));
         assert_eq!(
             painted[0].to_string(),
             "  日本語 x",

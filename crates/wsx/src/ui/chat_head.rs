@@ -1,7 +1,11 @@
 //! A task's head at the top of its thread: the title, where the task stands (the model muted),
 //! then what changed, what proves it and what is left open. A landed task's thread opens on it
 //! (`Opens::Top`), as the web's does (docs/web-client-tasks.md "Task in its topic").
-use super::{chat_view::state_color, text::hard_wrap, theme};
+use super::{
+    chat_view::state_color,
+    text::{hard_wrap, wrap_cells},
+    theme,
+};
 use ratatui::{
     prelude::Stylize,
     style::Style,
@@ -81,7 +85,7 @@ impl Head {
                 Style::default().fg(theme::TEXT_SUBTLE).bold(),
             ));
             for item in items {
-                for (at, part) in hard_wrap(item, width.saturating_sub(4))
+                for (at, part) in wrap_words(item, width.saturating_sub(4))
                     .into_iter()
                     .enumerate()
                 {
@@ -100,4 +104,17 @@ impl Head {
         lines.push(Line::raw(""));
         lines
     }
+}
+
+/// `text` in lines of at most `width` cells, cut between words.
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let cells: Vec<_> = text
+        .chars()
+        .map(|char| (char, None, Style::default()))
+        .collect();
+    wrap_cells(&cells, width)
+        .into_iter()
+        .map(|line| line.into_iter().map(|(char, ..)| char).collect::<String>())
+        .map(|line| line.trim_end().to_string())
+        .collect()
 }

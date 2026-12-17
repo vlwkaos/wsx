@@ -1298,7 +1298,7 @@ impl ChatScreen {
     }
 
     /// Back to the newest message: the chip over the messages, as `G` does.
-    pub fn to_newest(&mut self) {
+    pub fn go_newest(&mut self) {
         if self.around.is_some() {
             self.newest();
         } else {
@@ -2053,7 +2053,7 @@ impl ChatScreen {
                     self.scroll_by(-delta as i32);
                 }
             }
-            (Cmd::Newest, _) => self.to_newest(),
+            (Cmd::Newest, _) => self.go_newest(),
             (Cmd::Top, _) => {
                 // ^ The oldest line of the whole conversation: all of it is laid out.
                 self.want.set(usize::MAX);

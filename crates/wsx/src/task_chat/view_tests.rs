@@ -97,7 +97,10 @@ fn a_drag_selects_on_its_own_frame_and_copies_only_words() {
     chat.drag(line, col);
     chat.release(Some((line, col)));
     let text = chat.copied.take().expect("a drag copies");
-    assert!(text.lines().count() >= 5, "a line for each row it crossed");
+    assert!(
+        text.lines().count() >= 3,
+        "a line for each row it crossed, less blank ones at its ends"
+    );
     assert!(text.contains("message"), "{text:?}");
     assert!(
         text.lines().all(|line| !line.starts_with(' ')),
@@ -155,7 +158,7 @@ fn a_scrolled_up_chat_shows_a_chip_that_goes_to_the_newest() {
         chip.y + 1,
         areas.messages.get().y + areas.messages.get().height
     );
-    chat.to_newest();
+    chat.go_newest();
     areas.clear();
     drawn(&chat, &areas);
     assert_eq!(areas.newest.get(), ratatui::layout::Rect::default());

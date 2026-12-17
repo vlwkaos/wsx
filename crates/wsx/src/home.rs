@@ -869,7 +869,7 @@ impl Home {
                 let rows = usize::from(self.areas.messages.get().height);
                 view.chat.press(self.areas.first.get(), rows, line, col);
             }
-            (Some(Spot::Newest), None) => view.chat.to_newest(),
+            (Some(Spot::Newest), None) => view.chat.go_newest(),
             (Some(Spot::Chat), None) => {
                 view.region = Region::Chat;
                 view.chat.give_keys();
