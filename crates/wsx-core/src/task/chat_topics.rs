@@ -1,7 +1,7 @@
 //! The one-time move of every task into a topic thread, and of what was written in a task's own
 //! thread (`task-<n>`) into that topic. A task is data inside one thread of its chat, never a
 //! thread of its own (docs/tasks.md "Chat host"). It holds the only copy of the `task-<n>` key's
-//! reading, frozen; nothing else parses one. Once no log of any chat holds `task-<n>` as a place and
+//! reading, frozen; nothing else parses one. Once no log or state of any chat holds `task-<n>` as a place and
 //! no task record lacks the topic its chat could give it, delete this module.
 
 use super::chat::{announcing, owned_tasks};
@@ -69,15 +69,56 @@ fn files_of(dir: &ChatDir) -> Result<Vec<(PathBuf, Vec<u8>)>> {
     Ok(files)
 }
 
-/// Whether a log of `dir` still holds a line placed at a `task-<n>` thread. Such a line parses as
-/// no thread, so a reader drops it until `migrate_topics` has run: a chat whose older host still
-/// writes its folder waits for that (`chat_migrate::sweep`).
+/// `state.json` (`ChatState`) with each `task-<n>` place of `last_replies`, its one field that holds
+/// a thread, read by `place(reply id, n)`: none when it holds no such place. An older host wrote
+/// one there, and a host refuses a state it cannot parse, so its chat took no message.
+fn state_rewritten(
+    bytes: &[u8],
+    place: impl Fn(u64, u32) -> Option<Thread>,
+) -> Result<Option<Vec<u8>>> {
+    let mut state: serde_json::Value =
+        serde_json::from_slice(bytes).context("cannot parse the chat's state")?;
+    let Some(replies) = state
+        .get_mut("last_replies")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(None);
+    };
+    let mut changed = false;
+    for pair in replies {
+        let id = pair.get(0).and_then(serde_json::Value::as_u64);
+        let task = pair
+            .get(1)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|key| key.strip_prefix("task-")?.parse::<u32>().ok());
+        let (Some(id), Some(task)) = (id, task) else {
+            continue;
+        };
+        pair[1] = place(id, task).map_or(serde_json::Value::Null, |topic| topic.to_string().into());
+        changed = true;
+    }
+    Ok(changed
+        .then(|| serde_json::to_vec_pretty(&state))
+        .transpose()?)
+}
+
+fn state_holds_task_places(dir: &ChatDir) -> bool {
+    dir.read_state_bytes()
+        .ok()
+        .flatten()
+        .is_some_and(|bytes| state_rewritten(&bytes, |_, _| None).is_ok_and(|out| out.is_some()))
+}
+
+/// Whether a log of `dir` still holds a line placed at a `task-<n>` thread, or its state a reply
+/// placed there. Such a line parses as no thread, so a reader drops it until `migrate_topics` has
+/// run: a chat whose older host still writes its folder waits for that (`chat_migrate::sweep`).
 pub fn holds_task_places(dir: &ChatDir) -> bool {
-    files_of(dir).is_ok_and(|files| {
-        files
-            .iter()
-            .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"))
-    })
+    state_holds_task_places(dir)
+        || files_of(dir).is_ok_and(|files| {
+            files
+                .iter()
+                .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"))
+        })
 }
 
 /// Put every task of `dir`'s chat in a topic and move what its `task-<n>` thread held into it.
@@ -95,7 +136,7 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
     let legacy = files
         .iter()
         .any(|(_, bytes)| contains_bytes(bytes, b"\":\"task-"));
-    if !legacy && !unfiled {
+    if !legacy && !unfiled && !state_holds_task_places(dir) {
         return Ok(false);
     }
     // ^ The topic of each task of this chat's own project that it owns: a `task-<n>` place of its
@@ -224,6 +265,25 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
     for (path, _, out) in &rewritten {
         store::write_atomic(path, out.as_bytes())?;
         changed = true;
+    }
+    // ^ The state's replies take the place their log lines took above: a topic's root reply stays
+    // in no thread.
+    if let Some(bytes) = dir.read_state_bytes()? {
+        let place = |id: u64, task: u32| {
+            (!roots.contains(&id))
+                .then(|| topics.get(&task).copied())
+                .flatten()
+        };
+        if let Some(out) = state_rewritten(&bytes, place)? {
+            let mut backup = dir.state_file().into_os_string();
+            backup.push(BACKUP);
+            let backup = PathBuf::from(backup);
+            if !backup.exists() {
+                store::write_atomic(&backup, &bytes)?;
+            }
+            store::write_atomic(&dir.state_file(), &out)?;
+            changed = true;
+        }
     }
     Ok(changed)
 }

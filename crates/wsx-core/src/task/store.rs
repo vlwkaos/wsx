@@ -1572,18 +1572,24 @@ impl ChatDir {
     }
 
     pub fn read_state(&self) -> Result<super::chat_host::ChatState> {
-        let path = self.path.join(MANAGER_STATE);
-        let Some(bytes) = read_bounded_if_exists(&path, MAX_MANAGER_STATE_BYTES)? else {
+        let Some(bytes) = self.read_state_bytes()? else {
             return Ok(Default::default());
         };
-        serde_json::from_slice(&bytes).with_context(|| format!("cannot parse {}", path.display()))
+        serde_json::from_slice(&bytes)
+            .with_context(|| format!("cannot parse {}", self.state_file().display()))
+    }
+
+    /// `state.json` as written, none before a host's first write; the topics move reads it raw.
+    pub(crate) fn read_state_bytes(&self) -> Result<Option<Vec<u8>>> {
+        read_bounded_if_exists(&self.state_file(), MAX_MANAGER_STATE_BYTES)
+    }
+
+    pub(crate) fn state_file(&self) -> PathBuf {
+        self.path.join(MANAGER_STATE)
     }
 
     pub fn write_state(&self, state: &super::chat_host::ChatState) -> Result<()> {
-        write_atomic(
-            &self.path.join(MANAGER_STATE),
-            &serde_json::to_vec_pretty(state)?,
-        )
+        write_atomic(&self.state_file(), &serde_json::to_vec_pretty(state)?)
     }
 }
 

@@ -130,8 +130,37 @@ fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_cha
             .collect()
     };
 
+    // ^ An older host's state names its last reply's places, `task-<n>` among them: the host of
+    // today refuses it, so the chat takes no message until the move rewrites it too.
+    let state = json!({
+        "next_id": 22,
+        "last_replies": [[16, "task-7"], [18, "task-7"], [21, "task-10"], [13, "reply-2"], [20, null]],
+    });
+    fs::write(
+        dir.path.join("state.json"),
+        serde_json::to_vec_pretty(&state).unwrap(),
+    )
+    .unwrap();
+    let refused = format!("{:#}", dir.read_state().unwrap_err());
+    assert!(refused.contains("task-7 is no thread"), "{refused}");
+
     assert!(migrate_topics(&dir).unwrap());
     let after = dump(&dir);
+    // ^ Each reply of the state is where its log line is now: 16 roots its topic in no thread.
+    let state = dir.read_state().unwrap();
+    assert_eq!(
+        state.last_replies,
+        [
+            (16, None),
+            (18, Some("reply-16".parse::<Thread>().unwrap())),
+            (21, None),
+            (13, Some("reply-2".parse::<Thread>().unwrap())),
+            (20, None),
+        ]
+    );
+    assert_eq!(state.next_id, 22);
+    assert!(dir.path.join("state.json.pre-topics").exists());
+    assert!(!wsx_core::task::chat_topics::holds_task_places(&dir));
     // ^ Each task has the topic its creating turn names: the owner's messages' thread (the
     // newest when they are in two), else the one task its events are about, else the reply that
     // announces it, which roots it.
