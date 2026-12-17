@@ -66,6 +66,13 @@ jobs:
           npm install --global pnpm@11.16.0
           pnpm install --frozen-lockfile
 
+      # ^ The tests of the Goose programs (crates/wsx-daemon/tests/wsx_run.rs) build them with the
+      # compiler goose/goose.lock pins: this step fetches it, checks its sha256 and fails on a mismatch.
+      - name: Fetch the pinned Goose compiler and build its programs
+        run: |
+          goose/build.sh wsx-run --debug
+          goose/build.sh trap --debug
+
       - name: Validate release workflow
         if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/validate-release-workflow.py

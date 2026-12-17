@@ -34,6 +34,8 @@ struct Install {
     asched_env: Option<PathBuf>,
     /// Run under `WSX_HOME`, as a bench or `scripts/dev.sh` does.
     wsx_home: bool,
+    /// `WSX_RUN_BIN` for wsxd: the Goose supervisor its runs start; none leaves Rust's.
+    run_bin: Option<PathBuf>,
 }
 
 impl Install {
@@ -63,6 +65,7 @@ impl Install {
             asched: root.join("a"),
             asched_env: Some(root.join("a")),
             wsx_home: false,
+            run_bin: None,
             root,
             project,
         }
@@ -124,6 +127,9 @@ impl Install {
             command.env("WSX_HOME", self.root.join("wsx-home"));
         } else {
             command.env("WSX_SOCKET", self.root.join("state/w.sock"));
+        }
+        if let Some(run_bin) = &self.run_bin {
+            command.env("WSX_RUN_BIN", run_bin);
         }
         command
             .env("HOME", self.root.join("home"))
@@ -319,6 +325,78 @@ fn findings_exit_codes_make_a_finished_run_findings_not_failed() {
         ]);
         assert!(!out.status.success(), "{bad} was accepted");
     }
+}
+
+/// A Goose program of `goose/`, built with the compiler `goose/goose.lock` pins.
+fn goose(program: &str) -> PathBuf {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../goose/build.sh");
+    let output = Command::new(script)
+        .args([program, "--debug"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "goose/build.sh {program}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    PathBuf::from(text.lines().last().unwrap())
+}
+
+#[test]
+fn a_run_started_through_wsx_run_is_recorded_as_one_of_the_rust_supervisor_is() {
+    // ^ docs/design/goose-rewrite.md "Step 1": `WSX_RUN_BIN` names the Goose supervisor.
+    let mut install = Install::new();
+    install.run_bin = Some(goose("wsx-run"));
+    for (name, code) in [("ok", 0), ("broke", 3)] {
+        install.routine(&[
+            "add",
+            name,
+            "--cron",
+            NEVER_DUE,
+            "--arg=sh",
+            "--arg=-c",
+            &format!("--arg=echo {name}-output; exit {code}"),
+        ]);
+        install.routine(&["run", name]);
+    }
+    let ok = install.finished_run("ok");
+    let broke = install.finished_run("broke");
+    assert_eq!(
+        (&ok["status"], &ok["exit_code"], &ok["final_output"]),
+        (&"succeeded".into(), &0.into(), &"ok-output".into())
+    );
+    assert_eq!(
+        (&broke["status"], &broke["exit_code"]),
+        (&"failed".into(), &3.into())
+    );
+}
+
+#[test]
+fn a_supervisor_that_traps_leaves_an_interrupted_run_with_its_message() {
+    // ^ `goose/tests/trap.goose` reads the spec and then indexes past a table: no
+    // `result.json`, a message in `supervisor.log`, and wsxd ends the run as interrupted.
+    let mut install = Install::new();
+    install.run_bin = Some(goose("trap"));
+    install.routine(&[
+        "add",
+        "trapped",
+        "--cron",
+        NEVER_DUE,
+        "--arg=sh",
+        "--arg=-c",
+        "--arg=echo never-runs",
+    ]);
+    install.routine(&["run", "trapped"]);
+    let run = install.finished_run("trapped");
+    assert_eq!(run["status"], "interrupted");
+    assert!(
+        run["final_output"]
+            .as_str()
+            .unwrap()
+            .contains("goose runtime error"),
+        "{run}"
+    );
 }
 
 /// Saved sessions that a fresh wsxd takes back one by one: about a second of recovery, the

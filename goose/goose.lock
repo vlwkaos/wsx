@@ -1,0 +1,8 @@
+# The Goose compiler every wsx Goose program is built with (docs/design/goose-rewrite.md "The compiler").
+# `build.sh` fetches the archive of this machine, checks it against the sha256 below and stops on a mismatch.
+# Bump by changing the version and every hash together, from the release's SHA256SUMS.
+version v2026.6
+source https://github.com/aardappel/goose/releases/download
+sha256 goose-v2026.6-macos-arm64.tar.gz 5630064dfe42fab06e43f198e3a37586cf7bdb66e75b3a0ba72c23c0ee1b0452
+sha256 goose-v2026.6-macos-x64.tar.gz 142fe45993e7d856431daf7d39fb89b9ab3f686433d08a5d9903990e388ab359
+sha256 goose-v2026.6-linux-x64.tar.gz 76a4b32b72f8af6e2dbe117a7bcb39318a95781c1f0292e27bc946a83702640b

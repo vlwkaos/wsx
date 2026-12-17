@@ -793,7 +793,7 @@ There are no filters or counts: the routine's command checks those itself.
 |---|---|
 | Store | `routines/` beside wsxd's socket: `projects/<key>.json`, `logs/<key>/<run id>/{stdout,stderr}.log`. Only wsxd writes; a flock on `routines.lock` owns it |
 | Minutes | Each minute once, also across restarts; a missed cron minute does not run. Local clock: a skipped DST hour skips, a repeated one runs twice. A cron naming no date is refused |
-| A run | `wsxd __wsx_routine_run` in its own process group starts the argv; output files are kept at most 8 MiB (start and last 128 KiB) and `result.json` written. A supervisor gone without a result is `interrupted`; cancel stops both groups |
+| A run | `wsxd __wsx_routine_run` (or the Goose `wsx-run` named by `WSX_RUN_BIN`, `docs/design/goose-rewrite.md`) in its own process group starts the argv; output files are kept at most 8 MiB (start and last 128 KiB) and `result.json` written. A supervisor gone without a result is `interrupted` (a Goose one's trap message, `supervisor.log`, is its output); cancel stops both groups |
 | Kept | The newest 20 runs per routine; a deleted routine's runs go at once |
 | Live handoff | A running run goes on and the successor records it; a daemon stop cancels runs |
 | Import | The owner's wsxd (default socket, or `ASCHED_ROOT`) copies an asched store once at first start, leaving asched's files; unreadable parts are skipped with a warning, and a store that cannot be set up stops the scheduler until `wsx daemon restart` |

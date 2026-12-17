@@ -479,6 +479,8 @@ impl Scheduler {
                     continue;
                 } else {
                     kill_group(&dir.join("pid"));
+                    // ^ A supervisor that trapped left its message here (`SUPERVISOR_LOG`).
+                    run.final_output = file_tail(&dir.join(SUPERVISOR_LOG));
                     run.status = RunStatus::Interrupted;
                     run.finished_epoch = Some(now_epoch());
                 }
@@ -786,16 +788,47 @@ pub(crate) fn start_deploy(
     Ok((spec.dir, pid))
 }
 
+/// Names the Goose supervisor `wsx-run` (an absolute path) to start in place of wsxd's own
+/// `__wsx_routine_run` (docs/design/goose-rewrite.md "Step 1"). Unset, Rust runs every run.
+const RUN_BIN_ENV: &str = "WSX_RUN_BIN";
+/// What a Goose supervisor's own stderr (a trap's message) leaves in the run's folder.
+const SUPERVISOR_LOG: &str = "supervisor.log";
+
 fn spawn_supervisor(project: &Path, spec: &RunSpec) -> io::Result<Child> {
     private_dir(&spec.dir)?;
-    let mut child = Command::new(std::env::current_exe()?)
-        .arg(wsx_core::runtime::ROUTINE_RUN_ARG)
+    let mut command = match std::env::var_os(RUN_BIN_ENV) {
+        Some(program) => {
+            let mut command = Command::new(program);
+            // ^ The supervisor of Rust sets this itself; `wsx-run` runs the command in the
+            // environment it is given.
+            if spec.deploy.is_none() {
+                if let (Some(socket), _) = wsx_core::git::ssh_agent() {
+                    command.env("SSH_AUTH_SOCK", socket);
+                }
+            }
+            let log = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(spec.dir.join(SUPERVISOR_LOG))?;
+            command.stderr(log);
+            command
+        }
+        None => {
+            let mut command = Command::new(std::env::current_exe()?);
+            command
+                .arg(wsx_core::runtime::ROUTINE_RUN_ARG)
+                .stderr(Stdio::null());
+            command
+        }
+    };
+    let mut child = command
         .current_dir(project)
         // ^ Its routines run as the owner, also when a chat's command started wsxd.
         .env_remove(wsx_core::task::owner::ACTOR_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
         // ^ Its own group: a signal to wsxd's group, or wsxd's exit, leaves the run alone.
         .process_group(0)
         .spawn()?;
