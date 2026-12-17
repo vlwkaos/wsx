@@ -549,7 +549,7 @@ pub enum ChatCmd {
         said: OwnerSaid,
     },
     /// Move messages and replies of the project's main chat to another place, stored as one
-    /// event (the log is not rewritten): `--to` a thread's root key such as `task-661` or
+    /// event (the log is not rewritten): `--to` a thread's root key such as `message-661` or
     /// `reply-7`, or `main`. Ids, quotes and order stay. The owner's, or a chat's agent on the
     /// owner's message of its turn
     Move {

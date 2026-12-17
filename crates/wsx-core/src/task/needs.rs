@@ -212,7 +212,7 @@ impl Press {
             Self::Approve => "Approve",
             Self::Dismiss => "Dismiss",
             Self::Land => "Put into main",
-            Self::Close => "Close, nothing to put in",
+            Self::Close => "Close: it changed nothing",
             Self::Merged => "I merged it: end the task",
         }
     }
@@ -310,8 +310,8 @@ pub struct Ask {
     pub chat: String,
     pub kind: AskKind,
     pub task: Option<u32>,
-    /// The key of the thread it is answered in: `task-<n>`, else the thread of the message that
-    /// asks (`reply-<id>`).
+    /// The key of the thread it is answered in: the task's topic, else the thread of the message
+    /// that asks (`reply-<id>`).
     pub thread: String,
     /// Its row: "#598: pick 4 layout choices", an approval's action, a question's line, a look's
     /// words.

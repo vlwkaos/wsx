@@ -282,7 +282,11 @@ pub(crate) fn create(task: NewTask) -> Result<(TaskDir, TaskRecord, Option<TaskS
             .map(|chat| wsx_core::task::view::default_topic(&chat))
             .transpose()?
             .flatten(),
-        None => None,
+        // ^ A task the owner makes by hand has no lead's turn: it goes where the owner wrote
+        // newest, so its ask has a thread to stand in.
+        None => chat()?
+            .and_then(|chat| chat.read_log().ok())
+            .and_then(|log| wsx_core::task::view::home_topic(&log)),
     };
     let wait = after
         .map(|(task, because)| -> Result<After> {

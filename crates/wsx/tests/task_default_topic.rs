@@ -20,3 +20,20 @@ fn a_task_of_the_leads_turn_is_filed_under_the_owner_message_it_answers() {
     );
     assert!(reply.contains("\"topic\": \"message-1\""), "{reply}");
 }
+
+#[test]
+fn a_task_the_owner_makes_by_hand_goes_where_the_owner_wrote_newest() {
+    let fixture = Fixture::new();
+    chat_runs_in(&fixture, "demo", "NOOP hello");
+    // ^ No lead's turn runs for the owner's own `task new`: its topic is the thread the owner wrote
+    // in last, so its ask has a card in a chat.
+    let made = fixture.json(&[
+        "task",
+        "new",
+        "NOOP the work",
+        "--files",
+        "work.txt",
+        "--json",
+    ]);
+    assert_eq!(made["topic"], "message-1", "{made}");
+}

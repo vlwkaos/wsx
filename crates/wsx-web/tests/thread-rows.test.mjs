@@ -29,3 +29,12 @@ test("a reply on a bubble of the page quotes into the page that shows it", () =>
   // quote is not dropped when the page compares it with the root it shows.
   assert.equal(rootKey(rows, "reply-5"), rootKey(rows, "reply-2"));
 });
+
+test("a task with no card in the window opens its topic: its chip on the root names it", () => {
+  // ^ A running task with no line, or a landed one: nothing but the root's chip says where it is,
+  // and a message written there goes in the topic (the composer sends the root's key).
+  const chipOnly = [{ key: "reply-2", at: 10, tasks: [{ id: 9 }] }, { key: "message-3", thread: "reply-2", at: 20 }];
+  assert.equal(rootKey(chipOnly, "task-9"), "reply-2");
+  assert.deepEqual(rowsOf(chipOnly, "task-9").map((row) => row.key), ["reply-2", "message-3"]);
+  assert.equal(rootKey(chipOnly, "task-8"), "task-8");
+});

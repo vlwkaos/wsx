@@ -21,8 +21,8 @@ pub fn place_words(thread: Option<Thread>) -> String {
     }
 }
 
-/// How the turn text names an owner message: `message 7302, in thread task-617, replying to
-/// reply 7301 in thread task-617: "…"`. `log` holds the quoted entry.
+/// How the turn text names an owner message: `message 7302, in thread reply-617, replying to
+/// reply 7301 in thread reply-617: "…"`. `log` holds the quoted entry.
 pub fn named(entry: &ChatEntry, log: &[ChatEntry]) -> String {
     let id = entry.id().unwrap_or_default();
     let mut out = format!("message {id}, {}", place_words(entry.thread()));

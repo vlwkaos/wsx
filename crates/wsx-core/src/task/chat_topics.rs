@@ -87,17 +87,14 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
     if !legacy && !unfiled {
         return Ok(false);
     }
-    // ^ Every topic the projects' tasks have; the entries of a task's thread are in its topic.
-    let mut topics: HashMap<u32, Thread> = HashMap::new();
-    for project in super::chats::repos(dir) {
-        for number in store::task_numbers(&project)? {
-            let topic = store::TaskDir::open(&project, number)
-                .ok()
-                .and_then(|task| task.read_record().ok())
-                .and_then(|record| record.topic);
-            topics.extend(topic.map(|topic| (number, topic)));
-        }
-    }
+    // ^ The topic of each task of this chat's own project that it owns: a `task-<n>` place of its
+    // log is one of these. A number of another project or chat is not (numbers repeat; a moved
+    // task's topic is in its new chat's log), and its place reads as the main chat.
+    let mut topics: HashMap<u32, Thread> = owned
+        .iter()
+        .filter(|(_, record)| record.project_id == dir.project_id)
+        .filter_map(|(_, record)| Some((record.id, record.topic?)))
+        .collect();
     let mut log: Vec<ChatEntry> = Vec::new();
     let mut thread_of: HashMap<u64, u32> = HashMap::new();
     for (_, bytes) in &files {
@@ -148,10 +145,18 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
                 })
             };
             announcing(record.id, &replies, event_of, true)
+        })
+        // ^ A task the owner made by hand, in a log with no reply for it: where the owner wrote
+        // newest by then.
+        .or_else(|| {
+            (record.created_by == super::Actor::Owner)
+                .then(|| super::view::home_topic(&log[..upto]))
+                .flatten()
         });
         let Some(topic) = topic else { continue };
         let (Thread::Reply(root) | Thread::Message(root)) = topic;
-        if thread_of.get(&root) == Some(&record.id) {
+        let same = record.project_id == dir.project_id;
+        if same && thread_of.get(&root) == Some(&record.id) {
             roots.push(root);
         }
         // ^ Only `topic` is set, on a fresh read: a host that wrote the record since keeps its
@@ -162,11 +167,13 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
             task.write_record(&fresh)?;
             changed = true;
         }
-        topics.insert(record.id, topic);
+        if same {
+            topics.insert(record.id, topic);
+        }
         for entry in &mut log {
-            let moved = entry
-                .id()
-                .is_some_and(|id| thread_of.get(&id) == Some(&record.id) && !roots.contains(&id));
+            let moved = entry.id().is_some_and(|id| {
+                same && thread_of.get(&id) == Some(&record.id) && !roots.contains(&id)
+            });
             if let (true, ChatEvent::Message { thread, .. } | ChatEvent::Reply { thread, .. }) =
                 (moved, &mut entry.event)
             {

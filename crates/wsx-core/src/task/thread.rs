@@ -536,9 +536,16 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
     for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
         let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
         row.last = last.remove(&row.key);
-        // ^ A topic with tasks says in its line what they wait for: the lead's last words are in
-        // its page.
-        if !row.tasks.is_empty() {
+        // ^ Line 2 is what waits on the owner, else what happened last: a task that waits or works
+        // says so in it, counted; a question of the thread stands in it when no task asks; a
+        // thread of tasks all done keeps the last message.
+        let waits = row
+            .tasks
+            .iter()
+            .any(|task| matches!(task.word, Word::YourTurn | Word::Stopped));
+        let works = row.tasks.iter().any(|task| task.word == Word::InProgress);
+        let asked = row.thread_state == Some(ThreadState::YourTurn);
+        if waits || (works && !asked) {
             let unix_ms = row.last.as_ref().map_or(at, |last| last.unix_ms);
             row.last = Some(Last {
                 who: None,
@@ -559,7 +566,7 @@ pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
 }
 
 /// What a topic's tasks come to, in the words of its Threads line: "1 task needs your answer
-/// (#718)", "3 tasks, all in main", "3 tasks: 1 needs your answer, 2 in main". The count first,
+/// (#718)", "3 tasks, all put into main", "3 tasks: 1 needs your answer, 2 put into main". The count first,
 /// the numbers while they are few. The one place these words are made: the web and the TUI draw
 /// the line as it is.
 pub fn tasks_line(tasks: &[TaskChip]) -> String {
@@ -586,7 +593,7 @@ pub fn tasks_line(tasks: &[TaskChip]) -> String {
         (asks, verb(asks, "needs your answer", "need your answer")),
         (stopped, verb(stopped, "is stopped", "are stopped")),
         (working, "in progress".to_string()),
-        (live, "in main".to_string()),
+        (live, "put into main".to_string()),
     ]
     .into_iter()
     .filter(|(n, _)| *n > 0)
@@ -1085,16 +1092,14 @@ fn fold_tasks(rows: &mut Vec<ChatRow>) {
 /// the task, also once it needs nothing; only the cards for the owner's turn come and go. A thread
 /// that asks shows as its root's bar, where the root is.
 pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
-    !row.listed_only
-        && row
-            .thread
-            .as_deref()
-            .is_none_or(|root| !shown.contains(root))
+    row.thread
+        .as_deref()
+        .is_none_or(|root| !shown.contains(root))
 }
 
-/// The root of the thread that `key` names: the key of a root, or of a row in it (a task's card
-/// too, which is a row of its topic). Where a message written in that thread goes, and what its
-/// page shows.
+/// The root of the thread that `key` names: the key of a root, of a row in it, or of a task of it
+/// (its card, a row of its topic; else its chip on the root, `ChatRow::tasks`, for a task with no
+/// line in the window). Where a message written in that thread goes, and what its page shows.
 pub fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
     match rows
         .iter()
@@ -1102,7 +1107,10 @@ pub fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
         .and_then(|row| row.thread.as_deref())
     {
         Some(above) => root_key(rows, above),
-        None => key,
+        None => rows
+            .iter()
+            .find(|row| row.tasks.iter().any(|task| card_key(task.id) == key))
+            .map_or(key, |root| root.key.as_str()),
     }
 }
 

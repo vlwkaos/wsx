@@ -496,10 +496,7 @@ struct Older {
 
 /// `older`'s rows from before `rows`, then `rows`.
 fn above(older: &[ChatRow], rows: Vec<ChatRow>) -> Vec<ChatRow> {
-    // ^ A row only the list shows (an old open task's root) says nothing of how far back the
-    // read goes.
-    let first = rows.iter().find(|row| !row.listed_only);
-    let Some(first) = first.map(|row| row.unix_ms) else {
+    let Some(first) = rows.first().map(|row| row.unix_ms) else {
         return rows;
     };
     let keys: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
@@ -3448,10 +3445,6 @@ mod tests {
         let refs: Vec<&ChatEntry> = log.iter().collect();
         let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
         chat.all = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
-        // ^ A task's card is a row of its topic.
-        let mut card = ChatRow::line("task-7".into(), 115, "#7".into());
-        card.thread = Some("reply-2".into());
-        chat.all.push(card);
         let root = chat
             .all
             .iter_mut()
@@ -3462,6 +3455,15 @@ mod tests {
             title: "Seven".into(),
             word: wsx_core::task::needs::Word::InProgress,
         }];
+        // ^ A task with no row in the window (its chip says it): a link to it opens the topic.
+        for key in ["task-7", "reply-5", "reply-2"] {
+            chat.thread = Some(key.into());
+            assert_eq!(chat.written_in(), Some(Thread::Reply(2)), "{key}");
+        }
+        // ^ A task's card is a row of its topic.
+        let mut card = ChatRow::line("task-7".into(), 115, "#7".into());
+        card.thread = Some("reply-2".into());
+        chat.all.push(card);
         for key in ["task-7", "reply-5", "reply-2"] {
             chat.thread = Some(key.into());
             assert_eq!(chat.written_in(), Some(Thread::Reply(2)), "{key}");
@@ -3501,23 +3503,6 @@ mod tests {
             (sent.quoted.as_deref(), sent.quoted_id),
             (Some("One list."), Some(6))
         );
-    }
-
-    /// An old open task's root stands first in a read, for the list alone: the rows paged in
-    /// above stay, and a page still goes in.
-    #[test]
-    fn a_list_only_root_does_not_cut_off_the_older_rows() {
-        let row = |key: &str, unix_ms: u64, listed_only: bool| {
-            let line = serde_json::json!({ "unix_ms": unix_ms, "kind": "reply", "id": unix_ms, "answers": [], "text": key });
-            let entry: ChatEntry = serde_json::from_value(line).unwrap();
-            let mut row = chat_rows(&[&entry], &[], &[], &[], &Names { own: "Atlas" }).remove(0);
-            (row.key, row.listed_only) = (key.into(), listed_only);
-            row
-        };
-        let keys = |rows: &[ChatRow]| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
-        let paged = [row("older", 50, false), row("newer", 80, false)];
-        let read = vec![row("task-9", 1, true), row("newer", 80, false)];
-        assert_eq!(keys(&above(&paged, read)), ["older", "task-9", "newer"]);
     }
 
     /// While the lead reads a message of a thread and none of the main chat's, the chat ends in

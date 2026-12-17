@@ -730,14 +730,14 @@ fn a_topic_counts_its_tasks_in_plain_words() {
         line(&[chip(718, Word::YourTurn)]),
         "1 task needs your answer (#718)"
     );
-    assert_eq!(line(&[chip(716, Word::Live)]), "1 task, in main");
+    assert_eq!(line(&[chip(716, Word::Live)]), "1 task, put into main");
     assert_eq!(
         line(&[
             chip(1, Word::Live),
             chip(2, Word::Live),
             chip(3, Word::Live)
         ]),
-        "3 tasks, all in main"
+        "3 tasks, all put into main"
     );
     assert_eq!(
         line(&[chip(715, Word::InProgress)]),
@@ -753,8 +753,54 @@ fn a_topic_counts_its_tasks_in_plain_words() {
             chip(2, Word::Live),
             chip(3, Word::Live)
         ]),
-        "3 tasks: 1 is stopped, 2 in main"
+        "3 tasks: 1 is stopped, 2 put into main"
     );
+}
+
+/// Line 2 of a topic is what waits on the owner, else what happened last: tasks that are all done
+/// leave the last message, and a question of the thread is not hidden by tasks that only work.
+#[test]
+fn line_two_of_a_topic_says_what_waits_on_the_owner_not_its_done_tasks() {
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "asks": true, "text": "Which layout?" }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "wide", "quote": 2, "thread": "reply-2" }),
+        json!({ "unix_ms": 130, "kind": "reply", "id": 4, "answers": [3], "asks": true, "text": "Dark or light?", "thread": "reply-2" }),
+    ]);
+    let refs: Vec<&ChatEntry> = log.iter().collect();
+    let task = |id, word| TaskThread {
+        id,
+        title: format!("Task {id}"),
+        word,
+        since_unix_ms: 150,
+        ended: None,
+        topic: Thread::Reply(2),
+    };
+    let ask = Ask {
+        chat: "demo".into(),
+        kind: AskKind::Question,
+        thread: "reply-2".into(),
+        line: "Dark or light?".into(),
+        since_unix_ms: 130,
+        text: "Dark or light?".into(),
+        ask: Some(4),
+        ..Ask::default()
+    };
+    let line_of = |tasks: &[TaskThread], asks: &[Ask]| {
+        let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        arrange(&mut rows, asks, &[], tasks, 200, 3);
+        let root = rows.iter().find(|row| row.key == "reply-2").unwrap();
+        root.last.as_ref().map(|last| last.line.clone())
+    };
+    // ^ Tasks all put into main: the thread's own last words stand.
+    let done = line_of(&[task(7, Word::Live)], &[]);
+    assert!(!done.unwrap().contains("task"), "the last message stands");
+    // ^ A question of the thread, and a task that only works: the question is not hidden.
+    let asked = line_of(&[task(7, Word::InProgress)], std::slice::from_ref(&ask));
+    assert!(!asked.unwrap().contains("in progress"));
+    // ^ A task that works, and nothing asked: the line counts it.
+    let works = line_of(&[task(7, Word::InProgress)], &[]);
+    assert_eq!(works.as_deref(), Some("1 task in progress (#7)"));
 }
 
 #[test]
@@ -818,6 +864,14 @@ fn a_task_is_a_card_in_its_topic_and_no_row_of_the_threads_list() {
     assert_eq!(root.thread_state, Some(ThreadState::YourTurn));
     let chips: Vec<u32> = root.tasks.iter().map(|chip| chip.id).collect();
     assert_eq!(chips, [3, 4]);
+    // ^ Task 4 has no row in the window, and a link to it still opens the topic, where a message
+    // written goes (`root_key` is what the composer and the TUI send to).
+    assert!(rows.iter().all(|row| row.key != "task-4"));
+    assert_eq!(wsx_core::task::thread::root_key(&rows, "task-4"), "reply-2");
+    assert_eq!(
+        rows_of(&rows, "task-4").len(),
+        rows_of(&rows, "reply-2").len()
+    );
     // ^ Its second line counts them in plain words: no row, no `land`, no `r3`.
     assert_eq!(
         root.last.as_ref().map(|last| last.line.as_str()),

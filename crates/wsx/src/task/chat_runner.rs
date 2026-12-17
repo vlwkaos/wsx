@@ -2361,7 +2361,7 @@ impl ChatRunner {
             // ^ The reply that announces a task roots its topic: the tasks made in this turn, or
             // that its events were about, are filed there.
             Ok(()) => {
-                wsx_core::task::chat::file_tasks(&self.dir, &log, &entries);
+                wsx_core::task::chat::file_tasks(&self.dir, &log, &to, &entries);
             }
             Err(error) => self.say(&format!("cannot append to the chat log: {error:#}")),
         }

@@ -2,10 +2,12 @@
 // whose `thread` is the topic) is a row of the topic's page like any other, so a task's
 // conversation is read inside the topic it belongs to.
 
-// The root of the thread a key names: the key of a root, or of a row in it (a task's card too).
+// The root of the thread a key names: the key of a root, of a row in it (a task's card too), or of
+// a task of it that has no row in the window (its chip on the root, `row.tasks`).
 export function rootKey(rows, key) {
   const above = rows.find((row) => row.key === key)?.thread;
-  return above ? rootKey(rows, above) : key;
+  if (above) return rootKey(rows, above);
+  return rows.find((row) => row.tasks?.some((task) => `task-${task.id}` === key))?.key ?? key;
 }
 
 // The rows of the thread `key` names: its root, then its rows in time order.

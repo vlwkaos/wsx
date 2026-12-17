@@ -63,8 +63,8 @@ export type Ask = {
  */
 chat: string, kind: AskKind, task: number | null, 
 /**
- * The key of the thread it is answered in: `task-<n>`, else the thread of the message that
- * asks (`reply-<id>`).
+ * The key of the thread it is answered in: the task's topic, else the thread of the message
+ * that asks (`reply-<id>`).
  */
 thread: string, 
 /**
@@ -306,8 +306,8 @@ export type ForYou = { label: string, approval?: string | null, action?: string 
  */
 chat: string, kind: AskKind, task: number | null, 
 /**
- * The key of the thread it is answered in: `task-<n>`, else the thread of the message that
- * asks (`reply-<id>`).
+ * The key of the thread it is answered in: the task's topic, else the thread of the message
+ * that asks (`reply-<id>`).
  */
 thread: string, 
 /**
@@ -743,10 +743,6 @@ opens?: Opens | null,
  */
 word?: Word | null, 
 /**
- * A task's root made only so its thread is listed and opens: the main chat leaves it out.
- */
-listed_only?: boolean, 
-/**
  * On a deploy's end note: what a tap opens (`DeployEnd`).
  */
 deploy?: DeployEnd | null, 
@@ -807,7 +803,7 @@ export type Status = {
  */
 kind: string, 
 /**
- * "Waiting for the check slot", "Ready: check 2 things, then Land".
+ * "Waiting for the check slot", "Ready: check 2 things, then put it into main".
  */
 label: string, 
 /**
@@ -841,7 +837,7 @@ export type StatusView = { rest: string, ask: string | null,
  */
 kind: string, 
 /**
- * "Waiting for the check slot", "Ready: check 2 things, then Land".
+ * "Waiting for the check slot", "Ready: check 2 things, then put it into main".
  */
 label: string, 
 /**

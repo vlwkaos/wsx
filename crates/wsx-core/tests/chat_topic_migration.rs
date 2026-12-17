@@ -73,7 +73,11 @@ fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_cha
         ("landed", "chat:demo", 550, None),
         ("landed", "chat:demo", 650, None),
         ("working", "chat:demo", 750, None),
+        // ^ 10 moved to another chat, whose log holds its topic: a `task-10` place in this log is
+        // not that thread.
+        ("working", "chat:other", 800, Some("reply-90")),
     ];
+    chats::create(PROJECT, "other", None, None, false).unwrap();
     for (state, by, created, topic) in tasks {
         let task = TaskDir::allocate(PROJECT).unwrap();
         let body = record(task.id, state, by, created, topic);
@@ -108,6 +112,10 @@ fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_cha
         json!({ "unix_ms": 745, "kind": "delivered", "ids": [19] }),
         json!({ "unix_ms": 760, "kind": "reply", "id": 20, "answers": [19], "text": "Started #9 for it." }),
     ];
+    let lines: Vec<_> = lines
+        .into_iter()
+        .chain([json!({ "unix_ms": 770, "kind": "reply", "id": 21, "answers": [], "text": "Not here.", "thread": "task-10" })])
+        .collect();
     let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
     fs::write(dir.path.join("log.jsonl"), text).unwrap();
     let topics = || -> Vec<Option<Thread>> {
@@ -154,6 +162,10 @@ fn every_task_ends_up_in_a_topic_and_its_thread_moves_there_and_a_second_run_cha
     assert_eq!(after[&16], "main");
     assert_eq!(after[&18], "reply-16");
     assert_eq!(after[&20], "main");
+    assert_eq!(
+        after[&21], "main",
+        "a task of another chat is not this chat's thread"
+    );
     assert!(after.values().all(|place| !place.starts_with("task-")));
     let log = fs::read_to_string(dir.path.join("log.jsonl")).unwrap();
     assert!(!log.contains("\":\"task-"), "{log}");

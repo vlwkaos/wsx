@@ -173,6 +173,31 @@ fn a_task_without_a_thread_belongs_to_where_the_turns_owner_message_is() {
     assert_eq!(default_topic(&dir).unwrap(), None);
 }
 
+/// A task the owner makes by hand has no lead's turn: it goes where the owner wrote newest, so its
+/// ask has a thread to stand in (`view::home_topic`); with no owner message there is none yet.
+#[test]
+fn a_task_the_owner_makes_by_hand_goes_where_the_owner_wrote_newest() {
+    use wsx_core::task::view::home_topic;
+    let log = |lines: &[serde_json::Value]| {
+        let (keep, dir) = chat_of(lines);
+        let log = dir.read_log().unwrap();
+        drop(keep);
+        log
+    };
+    let main = log(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+    ]);
+    assert_eq!(home_topic(&main), Some(Thread::Message(1)));
+    let in_thread = log(&[
+        json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+        json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "fix it", "thread": "reply-2" }),
+    ]);
+    assert_eq!(home_topic(&in_thread), Some(Thread::Reply(2)));
+    assert_eq!(home_topic(&[]), None);
+}
+
 /// A turn with no owner message files its task by its events, or leaves it to the reply that
 /// announces it: events of one task are that task's topic; another chat's message, or events of
 /// several tasks, name none, and the reply that names `#<n>` roots the topic.

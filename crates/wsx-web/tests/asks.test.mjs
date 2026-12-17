@@ -78,7 +78,7 @@ test("a push names an open place by the chat or its thread", async () => {
 // Every button of wsx-core's table (`Press`): drawn under the ask with the words the ask brings, and a
 // press does its action and nothing else. A navigation would throw here: there is no page to move.
 test("every kind's button presses its own action and moves nowhere", () => {
-  for (const [press, word] of [["deny", "Deny"], ["approve", "Approve"], ["dismiss", "Dismiss"], ["land", "Put into main"], ["close", "Close, nothing to put in"], ["merged", "I merged it: end the task"]]) {
+  for (const [press, word] of [["deny", "Deny"], ["approve", "Approve"], ["dismiss", "Dismiss"], ["land", "Put into main"], ["close", "Close: it changed nothing"], ["merged", "I merged it: end the task"]]) {
     const need = { buttons: [{ press, label: word, doing: "…" }], options: [], thread: "message-1", task: 1, since_unix_ms: 1 };
     globalThis.pressed = [];
     const [button] = buttons(AskActions({ project: 1, need }));

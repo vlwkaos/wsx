@@ -30,7 +30,7 @@ const STAGES = { your_turn: "attention", in_progress: "working", stopped: "atten
 export const taskStage = (task) => [task?.word?.toLowerCase() ?? "", STAGES[task?.stage] ?? "muted"];
 export const wordTone = (word) => STAGES[word] ?? "muted";
 export const WORDS = { your_turn: "Your turn", in_progress: "In progress", stopped: "Stopped", live: "Live", closed: "Closed" };
-// ^ A task is one thread: every mark of it opens that.
+// ^ A task is data of its topic: every mark of it opens the topic page, at the task (`rootKey`).
 export const taskLink = (project, task) => sheetHash(project, "thread", `task-${task}`);
 
 // ^ A task whose worker's turn runs: nothing else holds it (the server's `status.waits_on`,

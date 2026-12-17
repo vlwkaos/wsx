@@ -521,32 +521,54 @@ pub fn task_topic(dir: &ChatDir, task: u32) -> Option<Thread> {
         .topic
 }
 
-/// The tasks `dir`'s chat owns in the projects it works in: made by it or moved to it, and those
-/// made by a chat that is gone or by the owner, when it is the project's main chat.
-pub(super) fn owned_tasks(dir: &ChatDir) -> Vec<(store::TaskDir, super::TaskRecord)> {
+/// Whether `dir`'s chat owns `record`: made by it or moved to it, or made by a chat that is gone
+/// or by the owner, when it is the project's main chat (`main`).
+fn owns(dir: &ChatDir, main: Option<&str>, record: &super::TaskRecord) -> bool {
+    let made_by = record
+        .owner_chat()
+        .filter(|chat| ChatDir::existing(chat).ok().flatten().is_some());
+    match made_by {
+        Some(chat) => chat == dir.chat,
+        None => main == Some(dir.chat.as_str()),
+    }
+}
+
+/// The tasks `dir`'s chat owns in the projects it works in (`owns`). `named`: of a task made
+/// before `since`, only those numbers are read: a task made in the newest turns is read newest
+/// first, and the reading stops at the first one made before `since` (numbers grow with time).
+fn owned_tasks_from(
+    dir: &ChatDir,
+    since: u64,
+    named: &HashSet<u32>,
+) -> Vec<(store::TaskDir, super::TaskRecord)> {
     let mut owned = Vec::new();
     for project in super::chats::repos(dir) {
         let main = store::main_chat(&project);
-        for number in store::task_numbers(&project).unwrap_or_default() {
+        let mut numbers = store::task_numbers(&project).unwrap_or_default();
+        numbers.sort_unstable_by(|a, b| b.cmp(a));
+        let mut recent = true;
+        for number in numbers {
+            if !recent && !named.contains(&number) {
+                continue;
+            }
             let Ok(task) = store::TaskDir::open(&project, number) else {
                 continue;
             };
             let Ok(record) = task.read_record() else {
                 continue;
             };
-            let made_by = record
-                .owner_chat()
-                .filter(|chat| ChatDir::existing(chat).ok().flatten().is_some());
-            let ours = match made_by {
-                Some(chat) => chat == dir.chat,
-                None => main.as_deref() == Some(dir.chat.as_str()),
-            };
-            if ours {
+            recent &= record.created_unix_ms >= since;
+            if owns(dir, main.as_deref(), &record) {
                 owned.push((task, record));
             }
         }
     }
     owned
+}
+
+/// Every task `dir`'s chat owns (`owned_tasks_from` with no limit).
+pub(super) fn owned_tasks(dir: &ChatDir) -> Vec<(store::TaskDir, super::TaskRecord)> {
+    owned_tasks_from(dir, 0, &HashSet::new())
 }
 
 /// Whether `text` names task `task` as `#<n>`.
@@ -587,19 +609,67 @@ pub fn announcing(
     }
 }
 
-/// The lead's `written` replies of a turn that answered the messages in `log` file the tasks of
-/// its chat that are in no topic yet: each in the thread of the reply that announces it
-/// (`announcing`). A task made in this turn goes under the first reply when none names it. Returns
-/// the tasks filed. ref: docs/tasks.md "Chat host"
-pub fn file_tasks(dir: &ChatDir, log: &[ChatEntry], written: &[ChatEvent]) -> Vec<(u32, Thread)> {
+/// When the turn that answers the messages `to` began: the time they were delivered to the lead,
+/// else written. `u64::MAX` when `log` holds none of them: nothing is then made in this turn.
+fn turn_start(log: &[ChatEntry], to: &[u64]) -> u64 {
+    let at = |delivered: bool| {
+        log.iter()
+            .filter(|entry| match &entry.event {
+                ChatEvent::Delivered { ids } => delivered && ids.iter().any(|id| to.contains(id)),
+                _ => !delivered && entry.id().is_some_and(|id| to.contains(&id)),
+            })
+            .map(|entry| entry.unix_ms)
+            .min()
+    };
+    at(true).or_else(|| at(false)).unwrap_or(u64::MAX)
+}
+
+/// The numbers `#<n>` of `text`.
+fn mentioned(text: &str) -> impl Iterator<Item = u32> + '_ {
+    text.split('#').skip(1).filter_map(|rest| {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        digits.parse().ok()
+    })
+}
+
+/// The lead's `written` replies of the turn that answered the messages `to` (in `log`) file the
+/// tasks of its chat that are in no topic yet: each in the thread of the reply that announces it
+/// (`announcing`). A task made in this turn (after `to` was delivered) goes under the first reply
+/// when none names it; an older one only when a reply names it or answers its event. Returns the
+/// tasks filed. ref: docs/tasks.md "Chat host"
+pub fn file_tasks(
+    dir: &ChatDir,
+    log: &[ChatEntry],
+    to: &[u64],
+    written: &[ChatEvent],
+) -> Vec<(u32, Thread)> {
     let replies: Vec<&ChatEvent> = written.iter().collect();
-    let since = log
+    let since = turn_start(log, to);
+    // ^ The tasks a reply names or an answered event is about, and the newest ones (made in this
+    // turn): no other task record is read.
+    let mut named: HashSet<u32> = replies
         .iter()
-        .map(|entry| entry.unix_ms)
-        .min()
-        .unwrap_or(u64::MAX);
+        .filter_map(|event| match event {
+            ChatEvent::Reply { text, .. } => Some(mentioned(text)),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    for entry in log {
+        if let ChatEvent::Message {
+            id,
+            from: Author::Events,
+            short,
+            ..
+        } = &entry.event
+        {
+            if to.contains(id) {
+                named.extend(short.iter().filter_map(|line| line.task));
+            }
+        }
+    }
     let mut filed = Vec::new();
-    for (task, record) in owned_tasks(dir)
+    for (task, record) in owned_tasks_from(dir, since, &named)
         .into_iter()
         .filter(|(_, record)| record.topic.is_none())
     {
@@ -962,9 +1032,6 @@ pub struct ChatRow {
     /// On a task's thread: the task's word, shown as the thread's state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<super::needs::Word>,
-    /// A task's root made only so its thread is listed and opens: the main chat leaves it out.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub listed_only: bool,
     /// On a task's root that no log entry wrote: the words that follow the task's number and
     /// title (`thread::follow_tasks`).
     #[serde(skip)]
@@ -1031,7 +1098,6 @@ impl ChatRow {
             life: None,
             opens: None,
             word: None,
-            listed_only: false,
             unnamed: None,
             deploy: None,
             asked: Vec::new(),

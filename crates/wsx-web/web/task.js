@@ -193,7 +193,7 @@ export function TaskState({ project, task, onOpens }) {
   // ^ The main checkout's changed files a land would overwrite, said before the press
   // (docs/tasks.md "Landing"); the button stays, it refuses until they are committed or stashed.
   const blocked = acting && actions.includes("land") && detail.land_blocked_by?.length > 0 && html`
-    <p class="task-approval" role="note">Putting into main stops: ${detail.default_branch} has uncommitted changes in ${detail.land_blocked_by.join(", ")}. Commit or stash them in the main checkout first.</p>`;
+    <p class="task-approval" role="note">Can't put into main yet: ${detail.default_branch} has uncommitted changes in ${detail.land_blocked_by.join(", ")}. Commit or stash them in the main checkout first.</p>`;
   const report = sections(detail.report);
   const entries = detail.timeline.entries;
   const landed = detail.state === "landed";

@@ -241,6 +241,21 @@ pub fn topic_of_turn(
     }
 }
 
+/// The thread a task the owner makes by hand belongs to: where the owner wrote newest, in the
+/// main chat's log up to now (no lead's turn names one). None before the owner wrote anything.
+pub fn home_topic(log: &[super::chat_host::ChatEntry]) -> Option<super::chat_host::Thread> {
+    use super::chat_host::{Author, ChatEvent};
+    let newest = log.iter().rev().find_map(|entry| match &entry.event {
+        ChatEvent::Message {
+            id,
+            from: Author::Owner,
+            ..
+        } => Some(*id),
+        _ => None,
+    })?;
+    topic_in(log, &format!("message-{newest}")).ok()
+}
+
 /// The thread each owner message of the turn that runs at the end of `log` is in, oldest message
 /// first. The last is where the owner wrote newest (the migration's choice among several).
 pub fn turn_places(log: &[super::chat_host::ChatEntry]) -> Vec<super::chat_host::Thread> {

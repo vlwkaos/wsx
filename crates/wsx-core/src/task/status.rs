@@ -24,7 +24,7 @@ pub struct Status {
     /// Which row of the table in docs/tasks.md "Status" matched: "check_slot", "review",
     /// "owner". A client picks its tone or icon by it, never by the words.
     pub kind: &'static str,
-    /// "Waiting for the check slot", "Ready: check 2 things, then Land".
+    /// "Waiting for the check slot", "Ready: check 2 things, then put it into main".
     pub label: String,
     /// The label, how long, the facts and what comes next: "Waiting for the scenario test
     /// slot for 4 min: #233 runs its scenario tests now, 2 more tasks ahead. Its scenario
@@ -1109,9 +1109,9 @@ pub fn ready_ask(
     let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     if let Some(hold) = record.hold.as_deref().filter(|_| !unchanged) {
         return ask(
-            "open, try it, then Land",
-            "try it, then Land",
-            &format!("Try it, then Land: {}", line(hold)),
+            "open, try it, then put it into main",
+            "try it, then put it into main",
+            &format!("Try it, then put it into main: {}", line(hold)),
             short(hold),
         );
     }
