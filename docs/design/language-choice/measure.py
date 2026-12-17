@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """The four build numbers of docs/design/language-choice.md, for one language and size.
 
-  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|go|goose|goose-debug|swift|zig|zig-safe> <copies> [clean|shared]
+  /usr/bin/python3 -B docs/design/language-choice/measure.py <rust|go|goose|goose-debug|swift|zig|zig-safe> <copies> [clean]   (zig, zig-safe also: <copies> shared)
 
 The sample is the cron module beside this file with its checks, repeated <copies> times under
 different names (24 copies are about 5k lines, 240 about 50k). Each run starts from an empty
@@ -169,6 +169,8 @@ def folder_mb(root, folders):
 
 def shared(lang, copies):
     """The same tree at two paths on one Zig global cache: the second build, and what it added to the cache."""
+    if lang not in ("zig", "zig-safe"):
+        sys.exit("shared works only for zig and zig-safe: only their command has a Zig global cache to share")
     generate, command, folders, _, _ = LANGS[lang]
     cache = os.path.join(WORK, "zig-shared-cache")
     command = command.replace("$PWD/.zig/global", cache)

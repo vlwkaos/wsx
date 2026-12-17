@@ -2,7 +2,7 @@
 
 **Move to Zig, one program at a time, starting with the routine run supervisor. It costs wsx the
 compile-time safety Rust gives: of ten wrong programs of wsxd's bug kinds, Zig refused none at
-compile time, trapped 3 and found 1; 6 ran on unnoticed.** The owner decided wsx leaves Rust for
+compile time, trapped 3 and found 1; 6 ran on unnoticed (Rust refuses 5 of them).** The owner decided wsx leaves Rust for
 a lower-level language with fast builds, not tuned Rust and not Go; Goose is not ready. Every
 number is from this Mac (`language-choice/measure.py`, output in `language-choice/zig/`): the same
 cron module with its checks, repeated to the size named. "wsx's size" is that sample at 880
@@ -35,8 +35,10 @@ already builds with Zig 0.15.2, links as the archive wsx links today.
 
 1. **No compile-time safety.** Ten wrong programs of wsxd's bug kinds: none refused at compile
    time, 3 trapped (index out of range, integer overflow, a narrowing cast), 1 found (a double
-   free, by the checking allocator), 6 not found (table below). Rust's borrow checker refuses
-   most of those 6 (by its rules; not compiled here).
+   free, by the checking allocator), 6 not found (table below). Rust refuses 5 of those 6 (1, 2,
+   3, 9, 10: by its rules; not compiled here); #4 (a stale descriptor whose number was reused) it
+   refuses only behind an owned type (`OwnedFd`, `File`), not with a `RawFd`, which wsx-daemon uses
+   in about 21 places.
 2. **The traps are only in Debug and ReleaseSafe.** Debug code is slow code. ReleaseSafe is the
    build to ship wsxd with, and it is the build that takes 131 CPU s and 5.8 GB at wsx's size
    (Rust's sample: 73 and 1.6 GB). The sample is one compilation unit; whether several modules
@@ -120,8 +122,12 @@ come from the argument count. The race has a list form (1) and a counter form (1
 | 10 | a returned stack address (through a second function; 10a: `return &x` directly) | no, neither form: 0.15.2 does not refuse `return &x` of a local | no | no | **not found**: the read gave 0 (and 7 in Debug for the direct form) |
 
 Of ten: 0 refused at compile time, 3 trapped (6, 7, 8), 1 found by the allocator (5), 6 not found
-(1, 2, 3, 4, 9, 10). The traps cover what Go's runtime and Rust's `debug_assertions` already
-cover; the 6 are what Rust refuses (by its rules; no Rust program was compiled for this table).
+(1, 2, 3, 4, 9, 10). For the three traps: Go traps 6 (index) and wraps 7 (overflow) and 8
+(narrowing) silently; Rust traps 6 in every build, traps 7 only with debug assertions, and needs
+`try_from` for 8 (`as u16` truncates silently). Zig traps all three in Debug and ReleaseSafe.
+Rust refuses 5 of the 6 not found (1, 2, 3, 9, 10); #4 only behind an owned type (`OwnedFd`,
+`File`), because with a `RawFd` the stale write compiles and lands in the new pipe as in Zig. No
+Rust program was compiled for this table: these are Rust's rules.
 The only tool that could look at 1 (ThreadSanitizer) does not run on this Mac.
 
 ## The Goose trial
