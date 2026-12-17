@@ -29,6 +29,7 @@ base64 = { workspace = true }
 pulldown-cmark = { workspace = true }
 clap = { workspace = true }
 serde_json = { workspace = true }
+png = { version = "0.18.1", default-features = false }
 
 # ^ use-dev-tty on Linux only. The default mio source (edge-triggered epoll) returns after one
 # 1 KiB read and leaves the rest of a key burst unread until the next key

@@ -2,6 +2,7 @@
 
 pub mod chat_head;
 pub mod chat_markdown;
+pub mod chat_picture;
 pub mod chat_select;
 mod chat_table;
 pub mod chat_transcript;
@@ -570,6 +571,9 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
             home.areas
                 .window_margin
                 .set(usize::from(app.config.chat.window_margin));
+            home.areas
+                .picture_rows
+                .set(usize::from(app.config.chat.picture_rows));
             home.areas
                 .page_entries
                 .set(usize::from(app.config.chat.page_entries));

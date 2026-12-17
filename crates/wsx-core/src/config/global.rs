@@ -389,6 +389,9 @@ pub struct ChatConfig {
     /// The older entries one page reads from the log when a chat is scrolled to the top of what
     /// is loaded.
     pub page_entries: u16,
+    /// The most rows a look's picture takes in the chat; it keeps its proportions in the rows and
+    /// the width it has.
+    pub picture_rows: u16,
     /// The web site whose media store keeps what chat mode attaches; needed only where more
     /// than one site file exists.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -402,6 +405,7 @@ impl Default for ChatConfig {
             composer_lines: 5,
             window_margin: 40,
             page_entries: 40,
+            picture_rows: 16,
             site: None,
         }
     }

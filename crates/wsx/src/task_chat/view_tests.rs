@@ -160,3 +160,58 @@ fn a_scrolled_up_chat_shows_a_chip_that_goes_to_the_newest() {
     drawn(&chat, &areas);
     assert_eq!(areas.newest.get(), ratatui::layout::Rect::default());
 }
+
+/// A look's picture is drawn right after its paragraph, in the rows `chat.picture_rows` allows,
+/// with a caption that is one link to its file; one that was not decoded is the caption alone.
+#[test]
+fn a_looks_picture_is_cells_after_its_paragraph_and_a_link_to_its_file() {
+    let path = "/s/t/7/captures/l170-0.png";
+    let (mut chat, _) = short_chat(3);
+    chat.all[1].text = format!("words before\n{path}\n\nwords after");
+    chat.show_rows();
+    let bitmap = crate::picture::Bitmap {
+        width: 1280,
+        height: 800,
+        kept: (64, 40),
+        rgb: vec![90; 64 * 40 * 3],
+    };
+    let text = |chat: &ChatScreen| -> Vec<String> {
+        chat.forget_layout();
+        chat.wrapped(58)
+            .0
+            .iter()
+            .map(|line| line.to_string())
+            .collect()
+    };
+    let first = |lines: &[String], word: &str| lines.iter().position(|line| line.contains(word));
+    // ^ Not decoded: the caption alone, between the two paragraphs.
+    let bare = text(&chat);
+    let caption = first(&bare, "look · l170-0.png").expect("the caption");
+    assert!(
+        first(&bare, "words before") < Some(caption) && Some(caption) < first(&bare, "words after")
+    );
+    assert!(!bare.iter().any(|line| line.contains('▀')));
+    assert!(chat
+        .links()
+        .iter()
+        .any(|(.., target)| *target == Target::Look(path.to_string())));
+    // ^ Decoded: its rows come before the caption, as many as the setting and the width let it.
+    chat.pictures.insert(path.into(), Arc::new(bitmap));
+    chat.picture_rows.set(6);
+    let drawn = text(&chat);
+    let rows: Vec<usize> = (0..drawn.len())
+        .filter(|at| drawn[*at].contains('▀'))
+        .collect();
+    assert_eq!(rows.len(), 6, "{drawn:?}");
+    assert_eq!(
+        rows.last().map(|last| last + 1),
+        first(&drawn, "look · l170-0.png")
+    );
+    assert!(first(&drawn, "words before") < rows.first().copied());
+    chat.picture_rows.set(3);
+    assert_eq!(
+        text(&chat).iter().filter(|line| line.contains('▀')).count(),
+        3,
+        "the setting changes the layout"
+    );
+}

@@ -52,6 +52,8 @@ pub struct Areas {
     pub spinner: Cell<char>,
     /// How many rows beyond the view stay laid out (`chat.window_margin`).
     pub window_margin: Cell<usize>,
+    /// The most rows a look's picture takes (`chat.picture_rows`).
+    pub picture_rows: Cell<usize>,
     /// The older entries one page reads (`chat.page_entries`).
     pub page_entries: Cell<usize>,
     /// The web links drawn in the last frame, for the terminal's hyperlinks (`hyperlink::emit`).

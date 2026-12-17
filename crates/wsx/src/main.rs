@@ -15,6 +15,7 @@ mod keys;
 mod mentions;
 mod open_file;
 mod panel_view;
+mod picture;
 mod refresh;
 mod review;
 mod runtime_util;

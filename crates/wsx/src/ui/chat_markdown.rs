@@ -20,6 +20,9 @@ use wsx_core::task::chat;
 pub enum Segment {
     Markdown(String),
     Mermaid(String),
+    /// A look's picture: the path of its file, alone on its line (`pictures::save` writes it
+    /// under `captures/`).
+    Picture(String),
 }
 
 /// `text` as markdown and mermaid blocks, in order. A mermaid fence inside another fence is
@@ -29,6 +32,25 @@ pub fn segments(text: &str) -> Vec<Segment> {
     let (mut out, mut markdown, mut at, mut fenced) = (Vec::new(), Vec::new(), 0, false);
     while at < lines.len() {
         if !fenced {
+            if let Some(path) = picture_path(lines[at]) {
+                // ^ The blank lines that part it from the words around it are its own.
+                while markdown
+                    .last()
+                    .is_some_and(|line: &&str| line.trim().is_empty())
+                {
+                    markdown.pop();
+                }
+                if !markdown.is_empty() {
+                    out.push(Segment::Markdown(markdown.join("\n")));
+                    markdown.clear();
+                }
+                out.push(Segment::Picture(path));
+                at += 1;
+                while lines.get(at).is_some_and(|line| line.trim().is_empty()) {
+                    at += 1;
+                }
+                continue;
+            }
             if let Some((diagram, used)) = mermaid_at(&lines[at..]) {
                 if !markdown.is_empty() {
                     out.push(Segment::Markdown(markdown.join("\n")));
@@ -49,6 +71,21 @@ pub fn segments(text: &str) -> Vec<Segment> {
         out.push(Segment::Markdown(markdown.join("\n")));
     }
     out
+}
+
+/// The path a line is of a kept picture (`.../captures/l<unix_ms>-<k>.<ext>`): the whole line.
+fn picture_path(line: &str) -> Option<String> {
+    let path = line.trim();
+    let name = path.strip_prefix('/')?.rsplit_once("/captures/")?.1;
+    let (stem, ext) = name.rsplit_once('.')?;
+    let kept = stem.strip_prefix('l').is_some_and(|rest| {
+        rest.split_once('-').is_some_and(|(ms, k)| {
+            [ms, k]
+                .iter()
+                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+    });
+    (kept && ["png", "jpg", "webp", "mp4"].contains(&ext)).then(|| path.to_string())
 }
 
 fn options() -> Options {
@@ -950,6 +987,24 @@ mod tests {
                 Target::Session(9),
             ]
         );
+    }
+
+    /// A look's picture is the path of its kept file alone on its line, after its paragraph: it
+    /// is a segment of its own, the blank lines around it its own too; the same path in a code
+    /// fence or in a sentence is words.
+    #[test]
+    fn a_kept_pictures_path_alone_on_its_line_is_a_segment() {
+        let md = "one\n/s/t/7/captures/l170-0.png\n\ntwo\n```\n/s/t/7/captures/l170-1.png\n```\nsee /s/t/7/captures/l170-2.png now";
+        let found = segments(md);
+        assert_eq!(found[0], Segment::Markdown("one".into()));
+        assert_eq!(
+            found[1],
+            Segment::Picture("/s/t/7/captures/l170-0.png".into())
+        );
+        assert!(matches!(&found[2], Segment::Markdown(rest) if rest.starts_with("two\n```")));
+        assert_eq!(found.len(), 3, "the fenced and the inline path stay words");
+        assert_eq!(picture_path("/etc/passwd"), None);
+        assert_eq!(picture_path("/s/captures/lx-0.png"), None);
     }
 
     #[test]

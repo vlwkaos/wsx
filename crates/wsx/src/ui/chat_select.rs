@@ -27,6 +27,12 @@ fn chars_of(line: &Line<'_>) -> Vec<(char, usize)> {
 /// note and the space after it, nor the spaces at its end.
 pub fn copy_range(line: &Line<'_>) -> Range<usize> {
     let chars = chars_of(line);
+    // ^ A picture's row is cells to look at, not words: nothing of it is copied.
+    if chars.iter().any(|(char, _)| *char == '▀')
+        && chars.iter().all(|(char, _)| matches!(char, '▀' | ' '))
+    {
+        return 0..0;
+    }
     let mut from = 0;
     let mut skipped = 0;
     while skipped < 2 && chars.get(from).is_some_and(|(char, _)| *char == ' ') {
@@ -213,6 +219,11 @@ mod tests {
             "deeper indent is the code's own"
         );
         assert_eq!(copy_range(&Line::raw("   ")), 0..0);
+        assert_eq!(
+            copy_range(&Line::raw("  ▀▀▀▀▀")),
+            0..0,
+            "a picture's row is not words"
+        );
         assert_eq!(
             copy_range(&Line::raw("  日本語 x")),
             2..10,

@@ -67,6 +67,8 @@ pub enum Target {
         task: Option<u32>,
         path: String,
     },
+    /// A look's picture, by the path of its file: Enter and a click open it in the system's viewer.
+    Look(String),
     /// A web address (`https:`, `http:`, `mailto:`): Enter and a click show it on the status line;
     /// a terminal that reads OSC 8 opens it from the text (`hyperlink`). wsx opens nothing itself.
     Url(String),
@@ -174,6 +176,7 @@ fn message_targets(key: &str, text: &str) -> Vec<Target> {
             crate::ui::chat_markdown::Segment::Markdown(markdown) => {
                 found.extend(crate::ui::chat_markdown::targets(&markdown))
             }
+            crate::ui::chat_markdown::Segment::Picture(path) => found.push(Target::Look(path)),
         }
     }
     found
@@ -479,6 +482,8 @@ struct View {
     agent: Option<String>,
     /// The oldest message of the window read, where the page above it is read around.
     oldest: Option<u64>,
+    /// The pictures of the rows' looks, decoded, by the path of their file.
+    pictures: HashMap<String, Arc<crate::picture::Bitmap>>,
 }
 
 /// The rows above the window read, paged in from the log as the chat is scrolled to its top
@@ -647,6 +652,10 @@ pub struct ChatScreen {
     /// What each of `rows` is made of, hashed once when the rows are set (`show_rows`): a row's
     /// layout is kept by it, so a frame does not format the row again.
     digests: Vec<u64>,
+    /// The pictures the last read decoded, by the path of their file (`picture::load`), and the
+    /// most rows one takes (`chat.picture_rows`, as the last frame had it).
+    pub pictures: HashMap<String, Arc<crate::picture::Bitmap>>,
+    pub picture_rows: Cell<usize>,
     /// The task heads the ledger read, by task number (`set_heads`): the open thread's task's
     /// head is drawn above its first row (`head`).
     heads: HashMap<u64, crate::ui::chat_head::Head>,
@@ -780,6 +789,8 @@ impl ChatScreen {
             opened: HashSet::new(),
             wrapped: RefCell::new(None),
             digests: Vec::new(),
+            pictures: HashMap::new(),
+            picture_rows: Cell::new(16),
             heads: HashMap::new(),
             view: RefCell::new(None),
             drawn: Cell::new(0),
@@ -976,6 +987,10 @@ impl ChatScreen {
                     view.rows
                 };
                 self.thread_rows = view.thread_rows;
+                if view.pictures.len() != self.pictures.len() {
+                    self.layouts.take();
+                }
+                self.pictures = view.pictures;
                 if rows != self.all {
                     self.all = rows;
                 }
@@ -1675,8 +1690,16 @@ fn read(
         .and_then(|agent| view::agent_label(&serde_json::json!(agent)));
     let mut rows = rows;
     // ^ The TUI shows no pixels: a look's pictures are the paths of their files.
+    let mut pictures = HashMap::new();
     for row in rows.iter_mut().filter(|row| !row.pictures.is_empty()) {
         let dir = wsx_core::task::store::TaskDir::open(store, row.task.unwrap_or_default());
+        if let Ok(dir) = &dir {
+            for name in &row.pictures {
+                if let Some(bitmap) = crate::picture::load(dir, name) {
+                    pictures.insert(dir.file(name).display().to_string(), bitmap);
+                }
+            }
+        }
         let path_of = |name: &str| {
             dir.as_ref().map_or_else(
                 |_| name.to_string(),
@@ -1754,6 +1777,7 @@ fn read(
         limit_line,
         agent,
         oldest: entries.iter().filter_map(ChatEntry::id).min(),
+        pictures,
     })
 }
 
@@ -2153,6 +2177,13 @@ impl ChatScreen {
                 self.notice = Some(match opened {
                     Ok(()) => (format!("Opened {path}"), false),
                     Err(error) => (format!("{path}: {error}"), true),
+                });
+            }
+            Some(Target::Look(path)) => {
+                let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                self.notice = Some(match open_file::file(Path::new(&path)) {
+                    Ok(()) => (format!("Opened {name}"), false),
+                    Err(error) => (format!("{name}: {error}"), true),
                 });
             }
             Some(Target::Thread(key)) => self.open_thread(Some(key)),
@@ -2757,6 +2788,7 @@ impl ChatScreen {
         opened.sort();
         opened.hash(&mut hasher);
         self.bars.get(&row.key).hash(&mut hasher);
+        (self.pictures.len(), self.picture_rows.get()).hash(&mut hasher);
         let head = self.head().filter(|_| index == 0);
         head.hash(&mut hasher);
         let key = hasher.finish();
@@ -2779,6 +2811,10 @@ impl ChatScreen {
             &self.bars,
             &self.skill_names(),
             &self.leads,
+            crate::ui::chat_picture::Pictures {
+                bitmaps: &self.pictures,
+                rows: self.picture_rows.get(),
+            },
         );
         // ^ The head is the first lines of the first row: the lines under it move down by it.
         if let Some(head) = head {

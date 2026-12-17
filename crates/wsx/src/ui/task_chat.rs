@@ -54,6 +54,7 @@ pub fn render(frame: &mut Frame, area: Rect, chat: &ChatScreen, areas: &Areas) {
     let chat_height = room - offers_height - rule;
     chat.area.set((width, chat_height));
     chat.page_entries.set(areas.page_entries.get());
+    chat.picture_rows.set(areas.picture_rows.get().max(1));
     if let Some(file) = &chat.file {
         return render_file(frame, inner, file, top);
     }
@@ -737,6 +738,7 @@ pub fn row_lines(
     bars: &HashMap<String, String>,
     skills: &[String],
     leads: &theme::Leads,
+    pictures: super::chat_picture::Pictures,
 ) -> RowLayout {
     let mut hits = Hits::new();
     // ^ A thread's bar: one line under its row, the row's last link.
@@ -1001,6 +1003,24 @@ pub fn row_lines(
                                 .map(plain),
                         );
                     }
+                    shown
+                }
+                // ^ A look's picture: its pixels in cells when they were read, a caption under it
+                // that is one link, which opens the file.
+                Segment::Picture(path) => {
+                    let room = width.saturating_sub(2).max(1);
+                    let bitmap = pictures.bitmaps.get(&path);
+                    let mut shown = bitmap
+                        .map(|bitmap| super::chat_picture::cells(bitmap, room, pictures.rows))
+                        .unwrap_or_default();
+                    let caption = super::chat_picture::caption(&path, bitmap.map(|b| &**b));
+                    shown.push(
+                        truncate_to_width(&caption, room)
+                            .chars()
+                            .map(|char| (char, Some(nth), link_style(false)))
+                            .collect(),
+                    );
+                    nth += 1;
                     shown
                 }
                 Segment::Markdown(markdown) => {
@@ -1755,6 +1775,7 @@ mod tests {
             &HashMap::new(),
             &[],
             &leads,
+            crate::ui::chat_picture::Pictures::none(),
         );
         let text = |line: &Line| {
             line.spans
@@ -1954,6 +1975,7 @@ mod tests {
                 &HashMap::new(),
                 &[],
                 &leads,
+                crate::ui::chat_picture::Pictures::none(),
             )
             .lines
             .iter()
