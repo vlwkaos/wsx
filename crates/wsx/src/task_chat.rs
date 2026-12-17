@@ -26,7 +26,7 @@ use std::{
 use wsx_core::config::project::load_task_config;
 use wsx_core::task::{
     call_socket,
-    chat::{self, ChatRow, Page, Reading, RowKind, Speaker, Window},
+    chat::{self, ChatRow, Page, Reading, RowKind, Speaker, TaskChip, Window},
     chat_host::{activity, pending_approvals, ChatEntry, ChatRequest, ChatResponse, Quote, Thread},
     media::{self, Kind},
     needs::{self, Ask, AskKind},
@@ -592,6 +592,9 @@ pub struct ChatScreen {
     pub media: Option<MediaList>,
     /// The Threads list in place of the chat (`T`): the selected line of `thread_list`.
     pub threads: Option<usize>,
+    /// The key of the open thread whose tasks the list holds (`(t)hreads` inside a thread that has
+    /// tasks); none: the chat's Threads.
+    pub threads_of: Option<String>,
     /// The list's "Past threads" line was opened.
     pub past_threads: bool,
     pub composer: InputState,
@@ -724,6 +727,7 @@ impl ChatScreen {
             media: None,
             older: Older::default(),
             threads: None,
+            threads_of: None,
             past_threads: false,
             composer: InputState::new("> "),
             recalled: None,
@@ -1823,6 +1827,11 @@ impl ChatScreen {
             (Cmd::Threads, _) => {
                 self.threads = Some(0);
                 self.past_threads = false;
+                // ^ Inside a thread that has tasks the list is that thread's tasks.
+                self.threads_of = self
+                    .thread
+                    .clone()
+                    .filter(|_| self.open_tasks().is_some_and(|tasks| !tasks.is_empty()));
                 self.focus = Focus::Threads;
             }
             // ^ With a find kept the matches are the stops; else the cards and the links.
@@ -2059,8 +2068,23 @@ impl ChatScreen {
         };
     }
 
-    /// The Threads list's keys: j/k move, Enter opens the thread, Esc goes back to the chat.
+    /// The tasks of the open thread (`ChatRow::tasks` of its root), the owner's turn first.
+    pub fn open_tasks(&self) -> Option<&[TaskChip]> {
+        let key = self.thread.as_deref()?;
+        let row = self.all.iter().find(|row| row.key == key)?;
+        let root = row.thread.as_deref().unwrap_or(&row.key);
+        self.all
+            .iter()
+            .find(|row| row.key == root)
+            .map(|row| row.tasks.as_slice())
+    }
+
+    /// The Threads list's keys: j/k move, Enter opens the thread (inside a thread, its task's
+    /// page), Esc goes back to the chat.
     fn threads_key(&mut self, action: &Action) {
+        if self.threads_of.is_some() {
+            return self.tasks_key(action);
+        }
         let (list, hidden) = thread_list(&self.all, self.past_threads);
         let last = (list.len() + usize::from(hidden > 0)).saturating_sub(1);
         let Some(selected) = self.threads.as_mut() else {
@@ -2085,6 +2109,38 @@ impl ChatScreen {
                 self.focus = Focus::Chat;
                 if key.is_some() {
                     self.open_thread(key);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The keys of a thread's task list (`threads_of`): the same as the Threads list's.
+    fn tasks_key(&mut self, action: &Action) {
+        let tasks: Vec<u32> = self
+            .open_tasks()
+            .map(|tasks| tasks.iter().map(|task| task.id).collect())
+            .unwrap_or_default();
+        let last = tasks.len().saturating_sub(1);
+        let Some(selected) = self.threads.as_mut() else {
+            self.focus = Focus::Chat;
+            return;
+        };
+        match keys::lookup(Screen::Threads, &keys::Ctx::default(), action) {
+            Some(Cmd::Back) => {
+                self.threads = None;
+                self.threads_of = None;
+                self.focus = Focus::Chat;
+            }
+            Some(Cmd::Next) => *selected = (*selected + 1).min(last),
+            Some(Cmd::Prev) => *selected = selected.saturating_sub(1),
+            Some(Cmd::Open) => {
+                let task = tasks.get(*selected).copied();
+                self.threads = None;
+                self.threads_of = None;
+                self.focus = Focus::Chat;
+                if let Some(task) = task {
+                    self.open_thread(Some(wsx_core::task::thread::task_key(task)));
                 }
             }
             _ => {}
@@ -2605,6 +2661,57 @@ mod tests {
             with_picture_paths(&row, path),
             "one\n/t/a.png\n\ntwo\n/t/b.png"
         );
+    }
+
+    /// `(t)hreads` inside a thread that has tasks lists those tasks (the owner's turn first) and Enter opens
+    /// the task's page; in the chat it is the Threads list, where such a task is no row of its own but a chip.
+    #[test]
+    fn threads_inside_a_thread_lists_its_tasks() {
+        use wsx_core::task::needs::{TaskThread, Word};
+        let log: Vec<ChatEntry> = [
+            serde_json::json!({ "unix_ms": 100, "kind": "message", "id": 1, "from": "owner", "text": "status?" }),
+            serde_json::json!({ "unix_ms": 110, "kind": "reply", "id": 2, "answers": [1], "text": "Two tasks run." }),
+            serde_json::json!({ "unix_ms": 120, "kind": "message", "id": 3, "from": "owner", "text": "which?", "quote": 2, "thread": "reply-2" }),
+        ]
+        .into_iter()
+        .map(|line| serde_json::from_value(line).unwrap())
+        .collect();
+        let refs: Vec<&ChatEntry> = log.iter().collect();
+        let mut rows = chat_rows(&refs, &[], &[], &[], &Names { own: "Atlas" });
+        let task = |id, word| TaskThread {
+            id,
+            title: format!("Task {id}"),
+            word,
+            since_unix_ms: 130,
+            topic: Some("reply-2".into()),
+            ..TaskThread::default()
+        };
+        let tasks = [task(5, Word::InProgress), task(6, Word::Stopped)];
+        thread::arrange(&mut rows, &[], &[], &tasks, 200, 3);
+        let mut chat = ChatScreen::new("p".into(), PathBuf::from("/nonexistent"), None);
+        chat.all = rows;
+        chat.show_rows();
+        chat.focus = Focus::Chat;
+        // ^ In the chat: the Threads list holds the thread, not its tasks.
+        chat.key(&Action::InputChar('t'));
+        assert!(chat.threads.is_some() && chat.threads_of.is_none());
+        let listed: Vec<&str> = thread_list(&chat.all, false)
+            .0
+            .iter()
+            .map(|row| row.key.as_str())
+            .collect();
+        assert_eq!(listed, ["reply-2"]);
+        chat.key(&Action::InputEscape);
+        // ^ In the thread: its tasks, the stopped one first; the second is selected and opens.
+        chat.thread = Some("reply-2".into());
+        chat.key(&Action::InputChar('t'));
+        assert_eq!(chat.threads_of.as_deref(), Some("reply-2"));
+        assert_eq!(chat.open_tasks().unwrap()[0].id, 6);
+        chat.key(&Action::InputChar('j'));
+        chat.key(&Action::Select);
+        assert_eq!(chat.thread.as_deref(), Some("task-5"));
+        assert!(chat.threads.is_none() && chat.threads_of.is_none());
+        assert_eq!(chat.focus, Focus::Chat);
     }
 
     /// A chat of `ChatScreen::new` with these as the owner's messages, and a `speak` that
