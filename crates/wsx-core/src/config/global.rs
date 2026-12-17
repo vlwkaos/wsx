@@ -14,9 +14,9 @@ pub const MILLIS_PER_HOUR: u64 = 60 * 60 * 1_000;
 pub const ADAPTIVE_COLLAPSE_MIN_HOURS: u64 = 24;
 pub(crate) const ADAPTIVE_COLLAPSE_STEP_HOURS: u64 = 12;
 pub const ADAPTIVE_COLLAPSE_MAX_HOURS: u64 = 24 * 28;
-/// Keys a release removed on purpose: a file that still has one loses it without a warning.
 pub mod saved;
 
+/// Keys a release removed on purpose: a file that still has one loses it without a warning.
 const RETIRED: &[&str] = &[];
 const CONFIG_V2_FILE: &str = "config-v2.toml";
 const LEGACY_CONFIG_FILE: &str = "config.toml";
