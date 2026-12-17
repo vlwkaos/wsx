@@ -3,6 +3,9 @@
 //! [`runtime`] defines wsx-owned provider-neutral daemon contracts. Runtime
 //! implementations and vendor adapters depend on these contracts, not vice versa.
 
+// ^ The saved samples (`task::task_saved`) are long `json!` literals.
+#![recursion_limit = "256"]
+
 pub mod cache;
 pub mod config;
 pub mod folders;

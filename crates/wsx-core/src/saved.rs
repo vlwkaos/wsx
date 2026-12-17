@@ -116,7 +116,9 @@ pub fn open_all(rows: &[&Saved], owner: &str, dir: &Path) -> Result<()> {
 
 /// The rows of wsx-core's owners; wsxd and the web server keep their own.
 pub fn core_rows() -> Vec<&'static Saved> {
-    crate::task::chat_saved::ROWS.to_vec()
+    let mut rows = crate::task::chat_saved::ROWS.to_vec();
+    rows.extend(crate::task::task_saved::ROWS);
+    rows
 }
 
 /// `bytes` of the JSON file `what` as a `T`. One field of its top level that no longer parses is

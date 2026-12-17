@@ -800,7 +800,7 @@ impl TaskDir {
         if bytes.len() as u64 > MAX_RECORD_BYTES {
             bail!("task record is larger than {MAX_RECORD_BYTES} bytes");
         }
-        write_atomic(&self.file(RECORD_FILE), &bytes)
+        super::task_saved::RECORD.write(&self.file(RECORD_FILE), &bytes)
     }
 
     /// Append one event. Returns false when a progress event was dropped
