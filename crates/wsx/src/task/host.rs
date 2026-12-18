@@ -340,7 +340,7 @@ struct Host {
     /// The check-run results of one clean tree: a repeat on that tree answers from them.
     stored_checks: Option<StoredChecks>,
     /// The look the owner was last shown (`pictures::signature`): a round whose look repeats it,
-    /// with the same words and the same picture bytes, posts nothing.
+    /// with the same picture bytes, whatever its words, posts nothing.
     looked: Option<u64>,
     /// The newest look of the round, its pictures kept: posted once when the round ends
     /// (`post_held_look`), replaced by a newer result's.
