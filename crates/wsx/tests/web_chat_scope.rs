@@ -495,7 +495,7 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
     );
     assert_eq!(
         (&in_thread["thread"], &in_thread["quoted_id"]),
-        (&json!(root), &json!(threaded)),
+        (&json!(root), &Value::Null),
         "{rows:#?}"
     );
     assert_eq!(
@@ -504,7 +504,8 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
         "{rows:#?}"
     );
 
-    // ^ The turn text named the thread message's place and what it quotes.
+    // ^ The thread message was the last of its thread, the main one had a reply after it.
+    // The turn text named the thread message's place and what it quotes.
     let named = format!(
         "Owner (message {threaded}, in thread {root}, replying to reply {} in the main chat: \"ok\"):",
         first["id"]
@@ -534,12 +535,13 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
     // where it was answered.
     let go = fixture.root.join("go-again");
     held(&go);
-    let marked = say(json!({ "text": "QUOTE OWNER_SAID both are fine" }));
+    say(json!({ "text": "QUOTE OWNER_SAID both are fine" }));
     let unmarked = say(json!({ "text": "what about this?", "thread": root }));
     fs::write(&go, "").unwrap();
     let rows = settled(&|rows| rows.iter().any(says("both are fine")));
     let answer = row(&rows, &says("both are fine"));
-    assert_eq!(answer["quoted_id"], marked, "{rows:#?}");
+    // ^ Nothing of the main chat came after the message: no quote.
+    assert_eq!(answer["quoted_id"], Value::Null, "{rows:#?}");
     let pointer = row(&rows, &|row| {
         row["author"] == "manager" && row["quoted_id"] == answer["id"]
     });
