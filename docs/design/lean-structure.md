@@ -528,3 +528,6 @@ stateDiagram-v2
 - wsxd, `wsx-terminal` and TUI session mode beyond #712's rows.
 - No clean-build baseline (CPU seconds, `target` size): step 2 records it with the commands of
   `docs/design/loc-cut.md` "How each cut is verified".
+- Every step's first `wsx task check-run` in a seeded copy can fail `saved_coverage` and `saved_chat_folder` at
+  0.01 s (`env!("CARGO_MANIFEST_DIR")` baked at the seed's path): rebuild the crate, and the result stays until a
+  commit changes the tree (AGENTS.md "Seeded task copy").
