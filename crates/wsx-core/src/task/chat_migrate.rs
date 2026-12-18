@@ -630,6 +630,7 @@ impl Old {
             segments,
             &to,
             &self.log,
+            true,
             |_| None,
             || {
                 first.take().unwrap_or_else(|| {

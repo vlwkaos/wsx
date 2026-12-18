@@ -120,7 +120,7 @@ pub fn marked(words: &str) -> Vec<u64> {
 /// `words` cut at their marker lines (outside code fences), which are dropped. Words before the
 /// first marker join the first segment; markers with no words between them share the next
 /// words. A message marker `answerable` refuses is dropped and noted, and so is a link to a
-/// message `thread_at` does not find. A link line opens no segment: it is of the words around it.
+/// message `thread_at` does not find (a message that roots no thread has none). A link line opens no segment: it is of the words around it.
 fn segments(
     words: &str,
     answerable: impl Fn(u64) -> bool,
@@ -240,7 +240,7 @@ pub fn compose_reply(
     let answerable = |id| {
         said(log, id).is_some_and(|said| matches!(said.from, Author::Owner | Author::Peer { .. }))
     };
-    // ^ The thread a message or reply is in, else the one it roots.
+    // ^ The thread a message or reply is in, else the one it roots when something is in it.
     let thread_at = |id| {
         let entry = log.iter().find(|entry| entry.id() == Some(id))?;
         let root = match entry.event {
@@ -248,13 +248,24 @@ pub fn compose_reply(
             ChatEvent::Reply { .. } => Thread::Reply(id),
             _ => return None,
         };
-        Some(entry.thread().unwrap_or(root))
+        entry
+            .thread()
+            .or_else(|| log.iter().any(|e| e.thread() == Some(root)).then_some(root))
     };
     let (segments, mut notes) = segments(words, answerable, thread_at, &topic_of);
     let swallowing = segments
         .iter()
         .any(|segment| segment.ids.is_empty() && segment.task.is_some());
-    let entries = assemble(segments, to, log, topic_of, next_id);
+    let linked: Vec<bool> = segments.iter().map(|s| s.about.is_some()).collect();
+    let entries = assemble(segments, to, log, false, topic_of, next_id);
+    // ^ A link kept on no entry was said from a thread: only a main-chat answer points into one.
+    for (entry, linked) in entries.iter().zip(linked) {
+        if let ChatEvent::Reply { about: None, .. } = entry {
+            if linked {
+                notes.push("a link line is dropped: it goes under the main-chat answer (`> main` or the message of the main chat) and names a message inside the thread".into());
+            }
+        }
+    }
     // ^ A `> task` part with no message of its own filed the turn's words in the task: the
     // messages left with a pointer are answered by no words of theirs.
     for entry in entries.iter().filter(|_| swallowing) {
@@ -275,10 +286,13 @@ pub fn compose_reply(
 }
 
 /// `compose_reply` of segments already cut (the migration cuts old replies its own way).
+/// `keep_marked`: a segment with marker lines quotes its message whatever follows it (an old
+/// log's marker was an explicit quote).
 pub(super) fn assemble(
     segments: Vec<Segment>,
     to: &[u64],
     log: &[ChatEntry],
+    keep_marked: bool,
     topic_of: impl Fn(u32) -> Option<Thread>,
     mut next_id: impl FnMut() -> u64,
 ) -> Vec<ChatEvent> {
@@ -349,8 +363,6 @@ pub(super) fn assemble(
         };
         answers[at].push(id);
     }
-    // ^ An unmarked reply quotes the message it answers when it will not sit under it.
-    let apart = quoted_message(log, to);
     let ids: Vec<u64> = segments.iter().map(|_| next_id()).collect();
     let mut entries: Vec<ChatEvent> = Vec::new();
     for ((segment, id), (place, answers)) in segments
@@ -358,10 +370,10 @@ pub(super) fn assemble(
         .zip(&ids)
         .zip(places.into_iter().zip(answers))
     {
-        let quote = match segment.ids.is_empty() {
-            false => segment.ids.iter().find(|id| answers.contains(id)).copied(),
-            true => apart.filter(|id| answers.contains(id)),
-        };
+        let kept = segment.ids.iter().find(|id| answers.contains(id)).copied();
+        let quote = kept
+            .filter(|_| keep_marked)
+            .or_else(|| quoted_message(log, &answers, place));
         let quiet = says_nothing(&segment.text);
         entries.push(ChatEvent::Reply {
             id: *id,
@@ -376,7 +388,8 @@ pub(super) fn assemble(
             quote: quote.map(Quote::Entry),
             thread: place,
             see: None,
-            about: segment.about.filter(|about| Some(*about) != place),
+            // ^ A link points from a main-chat answer into a thread, from no other place.
+            about: segment.about.filter(|_| place.is_none()),
         });
     }
     for (place, answers) in pointers {

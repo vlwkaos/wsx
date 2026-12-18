@@ -200,28 +200,30 @@ fn in_chat(entry: &ChatEntry) -> bool {
     )
 }
 
-/// The owner message a chat's reply to the turn `to` quotes, or None. `log` holds the entries
-/// up to now, the reply not yet. The one place that chooses which message a reply relates to and
-/// whether the quote helps (docs/tasks.md "A quote"). A quote means "this answers that message",
-/// so only a message the lead answers can be quoted, and a turn with no owner message (events,
-/// another chat's words) has none. A quote helps when the reply will not sit directly under what
-/// it answers: the newest owner message of the turn, quoted when the turn held more than one or
-/// any chat item was logged after it.
-pub fn quoted_message(log: &[ChatEntry], to: &[u64]) -> Option<u64> {
-    let owners: Vec<usize> = (0..log.len())
+/// The message a reply in `place` quotes among the ones it `answers`, or None. `log` holds the
+/// entries up to now, the reply not yet. The one place that chooses which message a reply relates
+/// to and whether the quote helps (docs/tasks.md "A quote"). A quote means "this answers that
+/// message", so only an owner or chat message can be quoted. A quote helps when the reply will not
+/// sit directly under what it answers: the newest such message, quoted when the reply answers more
+/// than one or any chat item of the same place was logged after it.
+pub fn quoted_message(log: &[ChatEntry], answers: &[u64], place: Option<Thread>) -> Option<u64> {
+    let said: Vec<usize> = (0..log.len())
         .filter(|&at| {
-            log[at].id().is_some_and(|id| to.contains(&id))
+            log[at].id().is_some_and(|id| answers.contains(&id))
                 && matches!(
                     &log[at].event,
                     ChatEvent::Message {
-                        from: Author::Owner,
+                        from: Author::Owner | Author::Peer { .. },
                         ..
                     }
                 )
         })
         .collect();
-    let &newest = owners.last()?;
-    let apart = owners.len() > 1 || log[newest + 1..].iter().any(in_chat);
+    let &newest = said.last()?;
+    let apart = said.len() > 1
+        || log[newest + 1..]
+            .iter()
+            .any(|entry| in_chat(entry) && entry.thread() == place);
     log[newest].id().filter(|_| apart)
 }
 

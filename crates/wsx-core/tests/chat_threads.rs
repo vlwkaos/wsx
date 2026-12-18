@@ -433,12 +433,81 @@ fn a_link_line_is_written_as_the_replys_thread() {
     one("Merged.\n> link task 617", 3, Some(Thread::Reply(5)));
     one("Merged.\n> link message 4", 3, Some(Thread::Reply(5)));
     one("Merged.\n> link message 2", 3, Some(Thread::Reply(1)));
-    one("> link message 3\nMerged.", 3, Some(Thread::Message(3)));
-    one("Merged.\n> link task 617", 4, None);
+    // ^ A main-chat message that roots no thread is no thread to point into.
+    assert_eq!(write("> link message 3\nMerged.", 3).0[0].2, None);
+    assert_eq!(write("> link message 3\nMerged.", 3).1.len(), 1);
+    // ^ A link is of a main-chat answer: said from a thread it is dropped with a note.
+    let (said, notes) = write("Merged.\n> link task 617", 4);
+    assert_eq!(
+        said,
+        vec![("Merged.".to_string(), Some(Thread::Reply(5)), None)]
+    );
+    assert_eq!(notes.len(), 1);
     assert_eq!(
         write("Merged.\n> link message 99", 3).1,
         ["no message 99 to link: line dropped"]
     );
+}
+
+#[test]
+fn a_reply_in_a_thread_quotes_and_links_nothing_that_sits_right_above_it() {
+    // ^ The owner's two messages of one turn: 2478 in the main chat, 2479 in thread reply-2475.
+    let log = entries(&[
+        json!({ "unix_ms": 100, "kind": "reply", "id": 2475, "answers": [], "text": "Task done." }),
+        json!({ "unix_ms": 110, "kind": "message", "id": 2478, "from": "owner", "text": "뭐야 누가한거야" }),
+        json!({ "unix_ms": 120, "kind": "message", "id": 2479, "from": "owner", "text": "어디서나온거야 그거", "quote": 2475, "thread": "reply-2475" }),
+    ]);
+    let later = entries(&[
+        json!({ "unix_ms": 130, "kind": "message", "id": 2480, "from": "owner", "text": "and then", "thread": "reply-2475" }),
+    ]);
+    let write = |words: &str, to: &[u64], log: &[ChatEntry]| {
+        let mut next = 2500;
+        let (written, notes) = compose_reply(
+            words,
+            to,
+            log,
+            |_| None,
+            || {
+                next += 1;
+                next
+            },
+        );
+        let said: Vec<_> = written
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::Reply {
+                    thread,
+                    quote,
+                    about,
+                    ..
+                } => Some((thread, quote, about)),
+                _ => None,
+            })
+            .collect();
+        (said, notes)
+    };
+    let turn =
+        "> message 2478\nIt was the lead.\n> message 2479\nFrom the log.\n> link message 2478";
+    let (said, notes) = write(turn, &[2478, 2479], &log);
+    // ^ 2478 is the last item of the main chat, 2479 of its thread: no quote; the link of the
+    // thread's answer points back at a main message, so it goes with a note.
+    assert_eq!(
+        said,
+        vec![(None, None, None), (Some(Thread::Reply(2475)), None, None)]
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    // ^ Another item of the same place between: the answer quotes its message.
+    let after = [log.clone(), later].concat();
+    let (said, _) = write("> message 2479\nFrom the log.", &[2479], &after);
+    assert_eq!(said[0].1, Some(Quote::Entry(2479)));
+    // ^ A link into a thread that holds something keeps its card, under a main answer.
+    let (said, notes) = write(
+        "> message 2478\nIt was the lead.\n> link message 2479",
+        &[2478],
+        &log,
+    );
+    assert_eq!(said[0].2, Some(Thread::Reply(2475)), "{notes:?}");
+    assert_eq!(notes, Vec::<String>::new());
 }
 
 #[test]
