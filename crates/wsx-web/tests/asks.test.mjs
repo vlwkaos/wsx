@@ -156,4 +156,9 @@ test("a look with parts draws each picture right after its paragraph, in one gal
   const older = Bubble({ project: 1, row: { ...row, parts: undefined } });
   assert.ok(!nodes(older).some((each) => each.type === LookParts));
   assert.deepEqual(order(older), ["one\n\ntwo", "l1-0.png", "l1-1.png"]);
+  // ^ Pictures one after another share one strip, which wraps them side by side.
+  const side = LookParts({ ...parts.props, row: { ...row, parts: [row.parts[0], row.parts[1], row.parts[3]] } });
+  const strips = nodes(side).filter((each) => each.props?.class === "check-strip");
+  assert.equal(strips.length, 1);
+  assert.deepEqual(order(side), ["one", "l1-0.png", "l1-1.png"]);
 });

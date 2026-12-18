@@ -176,12 +176,20 @@ function Pictures({ project, row }) {
 
 // A look's words and pictures in the order its stored `parts` give: each picture right after the
 // paragraph it goes with (wsx-core `pictures::parts`).
+// ^ Pictures next to each other are one run, so they share a strip that wraps; each text part is its own run.
+const pictureRuns = (parts) => parts.reduce((all, part, at) => {
+  const last = all.at(-1);
+  if (part.kind === "picture" && last?.[0].part.kind === "picture") last.push({ part, at });
+  else all.push([{ part, at }]);
+  return all;
+}, []);
+
 export function LookParts({ project, row, id, quoted, linked, words }) {
   return html`
     <div class="bubble-body" id=${id} data-parts data-gallery>${quoted}
-      ${row.parts.map((part, at) => part.kind === "picture"
-        ? html`<div class="check-strip" key=${at}><${Shot} project=${project} row=${row} name=${part.name} /></div>`
-        : html`<${Markdown} key=${at} text=${part.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />`)}
+      ${pictureRuns(row.parts).map((run) => run[0].part.kind === "picture"
+        ? html`<div class="check-strip" key=${run[0].at}>${run.map(({ part, at }) => html`<${Shot} key=${at} project=${project} row=${row} name=${part.name} />`)}</div>`
+        : html`<${Markdown} key=${run[0].at} text=${run[0].part.text} files=${row.attachments} words=${words} relative=${relativeOf(project)} prose />`)}
       ${linked}
     </div>`;
 }
