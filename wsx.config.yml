@@ -19,6 +19,9 @@ tasks:
     # ^ The same command and toolchain as ci.yml's Clippy job.
     - cargo +1.96.1 clippy --workspace --all-targets --locked -- -D warnings
     - cargo nextest run --workspace --locked
+    # ^ The lines ceiling of each area (docs/design/lean-structure.md "Keeping it from growing
+    # back"): a change that grows an area past it cuts, or raises the number with `--set`.
+    - python3 -B docs/design/lean-structure/budget.py
   checkTimeoutSeconds: 1200
   # ^ Every call reads the whole context again: rotating at 200k costs less than letting it grow
   # (docs/design/token-usage.md in git history). No long-context premium applies.

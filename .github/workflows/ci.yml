@@ -77,6 +77,11 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: python3 scripts/validate-release-workflow.py
 
+      # ^ The same check as wsx.config.yml's: docs/design/lean-structure.md "Keeping it from growing back".
+      - name: Check the lines ceilings
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B docs/design/lean-structure/budget.py
+
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked
 

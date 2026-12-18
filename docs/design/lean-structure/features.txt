@@ -1,0 +1,14 @@
+TUI chat mode = ^crates/(wsx/src/(home\.rs|task_chat|chat_view\.rs|chat_areas\.rs|keys\.rs|mentions\.rs|task_new_chat\.rs|attach\.rs|picture\.rs|hyperlink\.rs|open_file\.rs|follow\.rs|panel_view\.rs|ui/(home|task_chat|diagram)\.rs|ui/chat_)|wsx-mermaid/src/)
+Web session chat = ^crates/wsx-web/(src/(chat|queue|question|commands|shell)\.rs|web/(chat|asks|inbox|session|reply|interact)\.js)
+Web lead chat = ^crates/wsx-web/(src/tasks\.rs|web/(tasks|task|threads|thread-mark|thread-rows|task-api|task-words|story|home|home-line|usage|trays|places|deploy|routines)\.js)
+Task host = ^crates/wsx/src/task/host\.rs
+Chat host = ^crates/wsx/src/task/(chat_runner|notes|instructions)\.rs
+Repo host = ^crates/wsx/src/task/repo\.rs
+Agent adapters and broker = ^crates/wsx/src/task/(agent|claude|pi|limit|hosting|broker)\.rs
+Task and chat commands = ^crates/wsx/src/task/(cmd/|args\.rs|mod\.rs|ledger\.rs)
+Chat and task views in core = ^crates/wsx-core/src/task/(chat|thread|needs|status|view|ledger|feed|chats|chats_home|history|usage|chat_older|media)\.rs
+Secrets = ^crates/(wsx-core/src/secret/|wsx-daemon/src/secret|wsx-daemon/tests/secret|wsx/src/cli/secret\.rs|wsx-web/web/secrets\.js)
+Web media, compact copies, viewer, files = ^crates/(wsx-web/src/(compact|views|sandbox)\.rs|wsx-core/src/(media_store|task/media)\.rs|wsx-web/web/(media|viewer|files|reader)\.js)
+Private chats and the local floor = ^crates/(wsx-core/src/task/(private_copy|local)\.rs|wsx/src/task/(egress|floor)\.rs)
+Pi adapter = ^crates/wsx/src/task/pi\.rs
+One-time chat migrations = ^crates/wsx-core/(src/task/(chat_migrate|chat_topics)\.rs|tests/(chat_migrate|chat_migrate_waiting|chat_topics|chat_topic_migration)\.rs)
