@@ -63,13 +63,17 @@ fn launch_effort(fixture: &Fixture) -> Value {
 }
 
 fn ledger_effort(fixture: &Fixture, id: &str) -> Value {
+    ledger_agent(fixture, id)["effort"].clone()
+}
+
+fn ledger_agent(fixture: &Fixture, id: &str) -> Value {
     let ledger = fixture.json(&["chat", "ledger", "--json"]);
     ledger["open"]
         .as_array()
         .unwrap()
         .iter()
         .find(|row| row["id"].as_u64() == id.parse().ok())
-        .map(|row| row["agent"]["effort"].clone())
+        .map(|row| row["agent"].clone())
         .expect("the task in the ledger")
 }
 
@@ -263,10 +267,7 @@ fn a_plan_only_model_plans_and_the_worker_model_builds_in_the_same_session() {
     );
     assert_eq!(ran[0].2, ran[1].2, "the same conversation resumes");
     // ^ The shown agent is the current step's model.
-    assert_eq!(
-        fixture.json(&["task", "show", &id, "--json"])["agent"]["model"],
-        "fake-model"
-    );
+    assert_eq!(ledger_agent(&fixture, &id)["model"], "fake-model");
 
     // ^ An id of the model matches as the alias does; a task on sonnet never restarts.
     let by_id = new_id(&fixture, &["--model", "claude-fable-5-2", "NOOP"]);
