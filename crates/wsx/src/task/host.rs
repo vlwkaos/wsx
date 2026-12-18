@@ -4837,7 +4837,7 @@ impl Host {
         if loaded.is_empty() {
             return;
         }
-        let signature = pictures::signature(&look.say, &loaded);
+        let signature = pictures::signature(&loaded);
         let now = now_unix_ms();
         let mut kept = Vec::new();
         for (k, picture) in loaded.iter().enumerate() {

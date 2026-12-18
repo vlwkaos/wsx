@@ -122,12 +122,11 @@ pub fn names(parts: &[Part]) -> Vec<String> {
         .collect()
 }
 
-/// What a look is, for telling a repeat from a new look: the words and the bytes of each picture,
-/// so a picture written over the same path is a new look.
-pub fn signature(say: &str, loaded: &[Loaded]) -> u64 {
+/// What a look is, for telling a repeat from a new look: the bytes of each picture, so a picture
+/// written over the same path is a new look, and the same pictures with other words are a repeat.
+pub fn signature(loaded: &[Loaded]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    say.hash(&mut hasher);
     for picture in loaded {
         picture.bytes.hash(&mut hasher);
     }

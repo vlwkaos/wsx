@@ -192,18 +192,12 @@ fn a_look_asks_while_its_task_is_open_and_no_file_of_old_checks_is_read() {
     for refused in ["notes.txt", "link.png", "../out/b.png", "missing.png"] {
         assert!(load(refused).is_err(), "{refused}");
     }
-    // ^ A new picture written over the same path is a new look; the same bytes and words repeat it.
-    let same = pictures::signature("it changed", &[load("a.png").unwrap()]);
-    assert_eq!(same, pictures::signature("it changed", &[first]));
+    // ^ A new picture written over the same path is a new look; the same bytes repeat it,
+    // whatever the words.
+    let same = pictures::signature(&[load("a.png").unwrap()]);
+    assert_eq!(same, pictures::signature(&[first]));
     fs::write(copy.join("a.png"), [png.as_slice(), &[1]].concat()).unwrap();
-    assert_ne!(
-        same,
-        pictures::signature("it changed", &[load("a.png").unwrap()])
-    );
-    assert_ne!(
-        same,
-        pictures::signature("again", &[load("a.png").unwrap()])
-    );
+    assert_ne!(same, pictures::signature(&[load("a.png").unwrap()]));
 
     // ^ The media list marks a look's picture gone once its file is: this one is kept, the other task's is not.
     pictures::save(&open, 1, 0, &load("a.png").unwrap()).unwrap();
