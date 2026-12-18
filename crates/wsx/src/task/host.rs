@@ -32,6 +32,7 @@ use wsx_core::task::schedule;
 use wsx_core::task::skills;
 use wsx_core::task::status::{self, STOPPED_BY_REQUEST};
 use wsx_core::task::text::question;
+use wsx_core::task::turn_model::turn_model;
 use wsx_core::task::view::{checked_files, checked_title, short_commit};
 use wsx_core::task::{
     build, call_host,
@@ -285,6 +286,9 @@ struct Host {
     /// The running turn came through a deploy re-exec: its `result` logs it.
     carried: bool,
     stop_requested: bool,
+    /// The model the running agent was started on (`model`); a later step on another one starts
+    /// it again.
+    agent_model: String,
     /// `wsx task stop` ran and no add or steer came since: nothing else starts a turn.
     /// ref: docs/tasks.md "Host" (Stop)
     stopped: bool,
@@ -430,6 +434,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         notices: Vec::new(),
         carried: false,
         stop_requested: false,
+        agent_model: String::new(),
         checks_epoch: 0,
         last_result: None,
         last_denials: Vec::new(),
@@ -1771,6 +1776,16 @@ impl Host {
                 self.stop_agent();
             }
         }
+        // ^ A step that runs on another model (`turn_model`) starts the agent again on it,
+        // resuming the same conversation. Never inside a turn: a steer goes to that turn.
+        let model = self.model();
+        if self.agent.is_some() && self.turn.is_none() && self.agent_model != model {
+            self.say(&format!(
+                "agent {} moves from {} to {model}",
+                self.record.adapter, self.agent_model
+            ));
+            self.stop_agent();
+        }
         if self.agent.is_none() {
             let (session, resume) = match &self.record.agent_session {
                 Some(session) => (session.clone(), true),
@@ -1779,7 +1794,13 @@ impl Host {
             self.generation += 1;
             let generation = self.generation;
             self.stop_requested = false;
-            let launch = Launch::worker(&self.record, &self.dir.broker_path(), &self.dir.path)?;
+            let launch = Launch::worker(
+                &self.record,
+                &model,
+                &self.dir.broker_path(),
+                &self.dir.path,
+            )?;
+            self.agent_model.clone_from(&model);
             self.policy.set(launch.boundary.policy());
             self.agent = Some(Agent::spawn(
                 &self.record.adapter,
@@ -1795,7 +1816,7 @@ impl Host {
             .as_mut()
             .context("the agent is not running")?
             .send(text)?;
-        let agent = format!("{}/{}", self.record.adapter, self.record.model);
+        let agent = format!("{}/{}", self.record.adapter, self.agent_model);
         let quiet_ms = stall::turn_quiet_ms(self.settings().check_timeout_secs);
         self.turn = Some(stall::Turn::start(&self.dir.path, agent, quiet_ms));
         Ok(())
@@ -1997,7 +2018,7 @@ impl Host {
             let now = now_unix_ms();
             let (until_ms, problem) = agent::record_limit(
                 &self.record.adapter,
-                &self.record.model,
+                &self.model(),
                 limit,
                 self.limit_attempt,
                 now,
@@ -2016,7 +2037,7 @@ impl Host {
         if turn.is_error && agent::auth_failed(&turn.text) {
             let now = now_unix_ms();
             let (until_ms, problem) =
-                agent::record_sign_in_failed(&self.record.adapter, &self.record.model, now);
+                agent::record_sign_in_failed(&self.record.adapter, &self.model(), now);
             if let Some(message) = problem {
                 self.say(&message);
             }
@@ -2956,6 +2977,12 @@ impl Host {
         }
     }
 
+    /// The model this task's turn runs on now (`wsx_core::task::turn_model`): every launch,
+    /// limit, sign-in, spend and turn record asks it, none reads `record.model` itself.
+    fn model(&self) -> String {
+        turn_model(&self.record, &self.settings()).to_string()
+    }
+
     /// The settings of the project, as every turn reads them.
     fn settings(&self) -> wsx_core::model::workspace::TaskConfig {
         load_task_config(&self.record.project_path).unwrap_or_default()
@@ -2964,7 +2991,7 @@ impl Host {
     /// Where the task goes (`agent::next`, the one rule): asked before every turn and at every
     /// look of a wait. ref: docs/tasks.md "Agents"
     fn ask(&self, ask: Ask, now: u64) -> Next {
-        agent::next((&self.record.adapter, &self.record.model), ask, now)
+        agent::next((&self.record.adapter, &self.model()), ask, now)
     }
 
     /// Stop the agent process; its end is no lost turn.
@@ -3011,7 +3038,7 @@ impl Host {
 
     /// The account this task's turns run on.
     fn account(&self) -> String {
-        agent::account(&self.record.adapter, &self.record.model)
+        agent::account(&self.record.adapter, &self.model())
     }
 
     /// A turn with no line from the agent past its record's deadline ends: the agent is stopped and
@@ -5140,7 +5167,7 @@ impl Host {
     /// Count a turn's cost on this task's account and say what that did.
     fn spend(&self, micro_usd: u64, now_ms: u64) {
         if let Some(message) =
-            super::agent::note_spend(&self.record.adapter, &self.record.model, micro_usd, now_ms)
+            super::agent::note_spend(&self.record.adapter, &self.model(), micro_usd, now_ms)
         {
             self.say(&message);
         }

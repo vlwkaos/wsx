@@ -240,7 +240,7 @@ pub struct NewArgs {
     /// A short title in plain words (at most 60 characters); default: the prompt's first line
     #[arg(long)]
     pub(crate) title: Option<String>,
-    /// The worker's model; default: tasks.agent.model (opus), or tasks.agent.smallModel
+    /// The worker's model (a plan-only model runs the plan step only); default: tasks.agent.model (opus), or tasks.agent.smallModel
     /// (sonnet) with --size small
     #[arg(long, value_name = "NAME")]
     pub(crate) model: Option<String>,

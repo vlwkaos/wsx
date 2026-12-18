@@ -426,11 +426,12 @@ fn bracketed(lead: &str) -> Option<&str> {
     (!inner.is_empty()).then_some(inner)
 }
 
-/// The agent a task runs on. ref: docs/tasks.md "Agents"
-pub fn task_agent(record: &TaskRecord) -> Agent {
+/// The agent a task runs on now: its adapter and the model of its current step
+/// (`turn_model`). ref: docs/tasks.md "Agents"
+pub fn task_agent(record: &TaskRecord, settings: &TaskConfig) -> Agent {
     Agent {
         adapter: record.adapter.clone(),
-        model: record.model.clone(),
+        model: super::turn_model::turn_model(record, settings).to_string(),
         effort: record.effort.clone(),
     }
 }

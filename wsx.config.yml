@@ -24,6 +24,8 @@ tasks:
   # (docs/design/token-usage.md in git history). No long-context premium applies.
   # ^ A trial from 2026-11-04 for 8 landed tasks, judged on cost per landed task and reverts
   # against the 11-04 baseline ($2.38, 5.5 turns). The manager passes --model opus for large work.
+  # ^ planOnlyModels (default [fable]): a task asked for one of these (`task new --model fable`)
+  # plans on it; every later step runs on `model`, resuming the same conversation.
   agent: { rotateTokens: 200000, model: sonnet }
   # ^ The scenario scripts. After a done result the task host runs each one whose
   # `scenarioPaths` name a path the task's commits changed; a changed path that no scenario and no

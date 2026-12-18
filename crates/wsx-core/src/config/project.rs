@@ -317,6 +317,8 @@ struct TaskAgentFile {
     model: Option<String>,
     #[serde(rename = "smallModel", skip_serializing_if = "Option::is_none")]
     small_model: Option<String>,
+    #[serde(rename = "planOnlyModels", skip_serializing_if = "Option::is_none")]
+    plan_only_models: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     effort: Option<String>,
     #[serde(rename = "rotateTokens", skip_serializing_if = "Option::is_none")]
@@ -932,6 +934,20 @@ fn validate_task_agent(agent: TaskAgentFile, config: &mut TaskConfig) -> Result<
     }
     if let Some(model) = validate_word(agent.small_model, "tasks.agent.smallModel")? {
         config.small_model = model;
+    }
+    if let Some(models) = agent.plan_only_models {
+        if models.len() > MAX_TASK_LIST_ITEMS {
+            return Err(format!(
+                "tasks.agent.planOnlyModels has {} models; at most {MAX_TASK_LIST_ITEMS}",
+                models.len()
+            ));
+        }
+        config.plan_only_models = models
+            .into_iter()
+            .filter_map(|model| {
+                validate_word(Some(model), "tasks.agent.planOnlyModels").transpose()
+            })
+            .collect::<Result<_, _>>()?;
     }
     if let Some(effort) = validate_effort(agent.effort, "tasks.agent.effort")? {
         config.effort = effort;

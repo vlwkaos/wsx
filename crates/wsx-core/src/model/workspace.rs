@@ -84,6 +84,10 @@ pub struct TaskConfig {
     /// `tasks.agent.smallModel`: the model of a `task new --size small` task; empty is
     /// `sonnet` for the `claude` adapter, else `model`. ref: docs/tasks.md "Workflow"
     pub small_model: String,
+    /// `tasks.agent.planOnlyModels`: a task started on one of these runs only its plan step
+    /// on it; every later step runs on `model`. Default `[fable]`; `[]` turns it off.
+    /// ref: docs/tasks.md "Workflow"
+    pub plan_only_models: Vec<String>,
     /// `tasks.agent.effort` and `tasks.chats.effort`: passed to every launch as Claude's
     /// `--effort` or Pi's `--thinking`. Default `high` on every model; `medium` only by an
     /// explicit setting, for opus workers.
@@ -364,6 +368,7 @@ impl Default for TaskConfig {
             adapter: "claude".into(),
             model: "opus".into(),
             small_model: String::new(),
+            plan_only_models: vec!["fable".into()],
             effort: "high".into(),
             chats_effort: "high".into(),
             chats_stand_ins: Vec::new(),

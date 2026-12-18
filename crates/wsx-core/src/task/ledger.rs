@@ -175,6 +175,7 @@ fn build_with(
                 records: &records,
                 pending: &pending,
                 chains: &chains,
+                settings: &settings,
             },
             now,
         );
@@ -352,7 +353,8 @@ pub fn head_row(project_id: &str, id: u32) -> Option<Value> {
     let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
     let result = read_result(&dir);
     let mut row = closed_row(&record, &title, &result);
-    row["agent"] = json!(task_agent(&record));
+    let settings = load_task_config(&record.project_path).unwrap_or_default();
+    row["agent"] = json!(task_agent(&record, &settings));
     if record.state.is_open() {
         let facts = status::Facts::default();
         let now = super::now_unix_ms();
@@ -374,6 +376,7 @@ struct Around<'a> {
     records: &'a [&'a TaskRecord],
     pending: &'a [&'a ApprovalLine],
     chains: &'a Chains,
+    settings: &'a TaskConfig,
 }
 
 /// The row of an open task, with `result` as it read `result.json`.
@@ -389,6 +392,7 @@ fn open_row(
         records,
         pending,
         chains,
+        settings,
     } = *around;
     let waiters = status::waiters(records.iter().copied(), record.id);
     let facts = status::Facts {
@@ -402,7 +406,7 @@ fn open_row(
         "title": title,
         "state": record.state,
         "revision": record.revision,
-        "agent": task_agent(record),
+        "agent": task_agent(record, settings),
         "overlaps": overlaps(record, records, false),
         "pictures": result.as_ref().map_or(0, |r| r["result"]["look"]["pictures"].as_array().map_or(0, Vec::len)),
         "summary": result.as_ref().and_then(|r| r["result"]["summary"].as_str()).map(|s| clip(s, SUMMARY_CHARS)),

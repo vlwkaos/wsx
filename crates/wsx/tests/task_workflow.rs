@@ -215,6 +215,97 @@ fn each_step_is_its_own_turn_and_skip_leaves_a_step_out() {
 }
 
 // ref: docs/memory.md "Start set"
+/// The launches of the worker (model, resumed session), in order.
+fn launches(fixture: &Fixture) -> Vec<(Value, bool, Value)> {
+    fixture
+        .traces()
+        .iter()
+        .filter(|trace| trace["launch"] == true && trace["manager"] == false)
+        .filter(|trace| {
+            trace["schema_required"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|f| f == "status"))
+        })
+        .map(|trace| {
+            (
+                trace["model"].clone(),
+                trace["resume"] == true,
+                trace["session"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// A plan-only model (`tasks.agent.planOnlyModels`, default `fable`) runs the plan step only: the
+/// build step starts the agent again on `tasks.agent.model`, resuming the same session. A task on
+/// any other model keeps it for every step, and `[]` keeps a plan-only one too.
+#[test]
+fn a_plan_only_model_plans_and_the_worker_model_builds_in_the_same_session() {
+    let fixture =
+        Fixture::with_tasks_config("  agent: { model: sonnet }\n  checks: [\"test -f s.txt\"]\n");
+    owner_steps(&fixture, &[("plan", "PLAN only"), ("build", "WORK s.txt")]);
+    let id = new_id(&fixture, &["--model", "fable", "BGRESULT NOOP"]);
+    let done = ready(&fixture, &id);
+    assert_eq!(
+        done["record"]["model"], "fable",
+        "the record keeps what was asked"
+    );
+    let ran = launches(&fixture);
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    assert_eq!(
+        (&ran[0].0, ran[0].1),
+        (&Value::from("fable"), false),
+        "{ran:?}"
+    );
+    assert_eq!(
+        (&ran[1].0, ran[1].1),
+        (&Value::from("sonnet"), true),
+        "{ran:?}"
+    );
+    assert_eq!(ran[0].2, ran[1].2, "the same conversation resumes");
+    // ^ The shown agent is the current step's model.
+    assert_eq!(
+        fixture.json(&["task", "show", &id, "--json"])["agent"]["model"],
+        "sonnet"
+    );
+
+    // ^ An id of the model matches as the alias does; a task on sonnet never restarts.
+    let by_id = new_id(&fixture, &["--model", "claude-fable-5-2", "NOOP"]);
+    ready(&fixture, &by_id);
+    let plain = new_id(&fixture, &["--model", "sonnet", "NOOP"]);
+    ready(&fixture, &plain);
+    let ran = launches(&fixture);
+    assert_eq!(ran.len(), 5, "{ran:?}");
+    assert_eq!(
+        (&ran[2].0, ran[2].1),
+        (&Value::from("claude-fable-5-2"), false),
+        "{ran:?}"
+    );
+    assert_eq!(
+        (&ran[3].0, ran[3].1),
+        (&Value::from("sonnet"), true),
+        "{ran:?}"
+    );
+    assert_eq!(
+        (&ran[4].0, ran[4].1),
+        (&Value::from("sonnet"), false),
+        "{ran:?}"
+    );
+}
+
+#[test]
+fn an_empty_plan_only_list_keeps_the_asked_model_for_every_step() {
+    let fixture = Fixture::with_tasks_config(
+        "  agent: { model: sonnet, planOnlyModels: [] }\n  checks: [\"test -f s.txt\"]\n",
+    );
+    owner_steps(&fixture, &[("plan", "PLAN only"), ("build", "WORK s.txt")]);
+    let id = new_id(&fixture, &["--model", "fable", "NOOP"]);
+    ready(&fixture, &id);
+    let ran = launches(&fixture);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(ran[0].0, "fable");
+}
+
 #[test]
 fn context_and_memo_steps_fold_and_the_first_turn_opens_with_the_start_set() {
     let fixture = Fixture::with_tasks_config("  checks: [\"test -f s.txt\"]\n");

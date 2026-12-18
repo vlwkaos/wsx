@@ -70,6 +70,7 @@ pub mod store;
 pub mod task_saved;
 pub mod text;
 pub mod thread;
+pub mod turn_model;
 pub mod usage;
 pub mod view;
 

@@ -231,7 +231,8 @@ impl Launch {
     /// A worker edits its working copy and returns a result.
     /// `broker`: the task host's socket for `wsx task check-run` (broker.rs).
     /// `folder`: the task's folder, where the link to the owner's skills goes.
-    pub fn worker(record: &TaskRecord, broker: &Path, folder: &Path) -> Result<Self> {
+    /// `model`: what this turn runs on (`wsx_core::task::turn_model`).
+    pub fn worker(record: &TaskRecord, model: &str, broker: &Path, folder: &Path) -> Result<Self> {
         let settings = load_task_config(&record.project_path).map_err(anyhow::Error::msg)?;
         let root = config_root(&record.project_path)?;
         let skills = skills_link(folder, root.as_deref())?;
@@ -256,10 +257,10 @@ impl Launch {
             ])
             .chain(account_env(root.clone()))
             .collect();
-        let policy = super::agent::policy(Role::Worker, &record.adapter, &record.model, &env);
+        let policy = super::agent::policy(Role::Worker, &record.adapter, model, &env);
         let boundary = Boundary::worker(record, folder, policy)?
             .adapter(&record.adapter, root.as_deref())
-            .reach(&record.adapter, &record.model, &env)
+            .reach(&record.adapter, model, &env)
             .skills(root.as_deref())
             .broker(broker);
         let structured = record.adapter == "claude";
@@ -280,7 +281,7 @@ impl Launch {
                 worker_result_schema()
             ));
         }
-        let mut launch = Self::new(&record.working_copy, boundary, &record.model, instructions);
+        let mut launch = Self::new(&record.working_copy, boundary, model, instructions);
         launch.effort = record.effort.clone();
         launch.schema = structured.then(worker_result_schema);
         launch.env = env;

@@ -320,6 +320,7 @@ fn build_overview(
     let mut working = 0;
     let mut titles: HashMap<u32, String> = HashMap::new();
     let land_auto = settings.is_some_and(|settings| settings.land_auto);
+    let shown_settings = settings.cloned().unwrap_or_default();
     let chains = Chains::of(&tasks, land_auto);
     // ^ Task status words weigh every pending approval; the lists below are the viewing chat's own
     // (`chats::Viewer`): a task, or an approval shows in the chat that owns it only.
@@ -365,7 +366,10 @@ fn build_overview(
                 waiting: record.waiting.clone(),
                 status,
                 flow,
-                agent: record.state.is_open().then(|| view::task_agent(record)),
+                agent: record
+                    .state
+                    .is_open()
+                    .then(|| view::task_agent(record, &shown_settings)),
             },
         ));
         working += usize::from(record.state.is_open() && word == Word::InProgress);
@@ -682,7 +686,7 @@ pub fn detail(scope: &Scope, task: u32, can_act: bool) -> Outcome<TaskDetail> {
             Vec::new()
         },
         progress: progress(&dir, &record, &log, stuck.as_deref()),
-        agent: view::task_agent(&record),
+        agent: view::task_agent(&record, &settings.clone().unwrap_or_default()),
         stage: word,
         opens: wsx_core::task::thread::Opens::pick(
             false,
