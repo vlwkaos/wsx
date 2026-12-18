@@ -241,8 +241,7 @@ fn launches(fixture: &Fixture) -> Vec<(Value, bool, Value)> {
 /// any other model keeps it for every step, and `[]` keeps a plan-only one too.
 #[test]
 fn a_plan_only_model_plans_and_the_worker_model_builds_in_the_same_session() {
-    let fixture =
-        Fixture::with_tasks_config("  agent: { model: sonnet }\n  checks: [\"test -f s.txt\"]\n");
+    let fixture = Fixture::with_tasks_config("  checks: [\"test -f s.txt\"]\n");
     owner_steps(&fixture, &[("plan", "PLAN only"), ("build", "WORK s.txt")]);
     let id = new_id(&fixture, &["--model", "fable", "BGRESULT NOOP"]);
     let done = ready(&fixture, &id);
@@ -259,14 +258,14 @@ fn a_plan_only_model_plans_and_the_worker_model_builds_in_the_same_session() {
     );
     assert_eq!(
         (&ran[1].0, ran[1].1),
-        (&Value::from("sonnet"), true),
+        (&Value::from("fake-model"), true),
         "{ran:?}"
     );
     assert_eq!(ran[0].2, ran[1].2, "the same conversation resumes");
     // ^ The shown agent is the current step's model.
     assert_eq!(
         fixture.json(&["task", "show", &id, "--json"])["agent"]["model"],
-        "sonnet"
+        "fake-model"
     );
 
     // ^ An id of the model matches as the alias does; a task on sonnet never restarts.
@@ -283,7 +282,7 @@ fn a_plan_only_model_plans_and_the_worker_model_builds_in_the_same_session() {
     );
     assert_eq!(
         (&ran[3].0, ran[3].1),
-        (&Value::from("sonnet"), true),
+        (&Value::from("fake-model"), true),
         "{ran:?}"
     );
     assert_eq!(
@@ -295,9 +294,8 @@ fn a_plan_only_model_plans_and_the_worker_model_builds_in_the_same_session() {
 
 #[test]
 fn an_empty_plan_only_list_keeps_the_asked_model_for_every_step() {
-    let fixture = Fixture::with_tasks_config(
-        "  agent: { model: sonnet, planOnlyModels: [] }\n  checks: [\"test -f s.txt\"]\n",
-    );
+    let fixture =
+        Fixture::with_tasks_config("    planOnlyModels: []\n  checks: [\"test -f s.txt\"]\n");
     owner_steps(&fixture, &[("plan", "PLAN only"), ("build", "WORK s.txt")]);
     let id = new_id(&fixture, &["--model", "fable", "NOOP"]);
     ready(&fixture, &id);
