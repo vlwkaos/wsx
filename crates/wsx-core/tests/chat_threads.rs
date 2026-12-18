@@ -435,7 +435,13 @@ fn a_link_line_is_written_as_the_replys_thread() {
     one("Merged.\n> link message 2", 3, Some(Thread::Reply(1)));
     // ^ A main-chat message that roots no thread is no thread to point into.
     assert_eq!(write("> link message 3\nMerged.", 3).0[0].2, None);
-    assert_eq!(write("> link message 3\nMerged.", 3).1.len(), 1);
+    let notes = write("> link message 3\nMerged.", 3).1;
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].starts_with("message 3 roots no thread: link line dropped")
+            && notes[0].contains("names a message inside the thread"),
+        "{notes:?}"
+    );
     // ^ A link is of a main-chat answer: said from a thread it is dropped with a note.
     let (said, notes) = write("Merged.\n> link task 617", 4);
     assert_eq!(
@@ -443,6 +449,10 @@ fn a_link_line_is_written_as_the_replys_thread() {
         vec![("Merged.".to_string(), Some(Thread::Reply(5)), None)]
     );
     assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0].contains("link line dropped") && notes[0].contains("under the main-chat answer"),
+        "{notes:?}"
+    );
     assert_eq!(
         write("Merged.\n> link message 99", 3).1,
         ["no message 99 to link: line dropped"]
@@ -496,6 +506,21 @@ fn a_reply_in_a_thread_quotes_and_links_nothing_that_sits_right_above_it() {
         vec![(None, None, None), (Some(Thread::Reply(2475)), None, None)]
     );
     assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("message 2478 roots no thread: link line dropped"),
+        "{notes:?}"
+    );
+    // ^ A link to a message of a thread, said from a thread, is dropped.
+    let (said, notes) = write(
+        "> message 2479\nFrom the log.\n> link message 2479",
+        &[2479],
+        &log,
+    );
+    assert_eq!(said[0].2, None);
+    assert!(
+        notes.len() == 1 && notes[0].starts_with("a link said from a thread: link line dropped"),
+        "{notes:?}"
+    );
     // ^ Another item of the same place between: the answer quotes its message.
     let after = [log.clone(), later].concat();
     let (said, _) = write("> message 2479\nFrom the log.", &[2479], &after);

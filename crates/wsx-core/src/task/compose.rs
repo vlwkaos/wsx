@@ -88,6 +88,10 @@ enum Linked {
     Message(u64),
 }
 
+/// What a note says of a dropped link line.
+const LINK_DROPPED: &str =
+    "link line dropped: it goes under the main-chat answer and names a message inside the thread";
+
 /// A line that is only a marker, from the first column.
 fn marker(line: &str) -> Option<Marker> {
     let line = line.trim_end();
@@ -120,11 +124,12 @@ pub fn marked(words: &str) -> Vec<u64> {
 /// `words` cut at their marker lines (outside code fences), which are dropped. Words before the
 /// first marker join the first segment; markers with no words between them share the next
 /// words. A message marker `answerable` refuses is dropped and noted, and so is a link to a
-/// message `thread_at` does not find (a message that roots no thread has none). A link line opens no segment: it is of the words around it.
+/// message `thread_at` does not find: no message, or one that roots no thread. A link line opens
+/// no segment: it is of the words around it.
 fn segments(
     words: &str,
     answerable: impl Fn(u64) -> bool,
-    thread_at: impl Fn(u64) -> Option<Thread>,
+    thread_at: impl Fn(u64) -> Option<Option<Thread>>,
     topic_of: impl Fn(u32) -> Option<Thread>,
 ) -> (Vec<Segment>, Vec<String>) {
     let mut found: Vec<Segment> = Vec::new();
@@ -149,7 +154,10 @@ fn segments(
                     }
                 },
                 Linked::Message(id) => match thread_at(id) {
-                    Some(thread) => open.about = Some(thread),
+                    Some(Some(thread)) => open.about = Some(thread),
+                    Some(None) => {
+                        notes.push(format!("message {id} roots no thread: {LINK_DROPPED}"))
+                    }
                     None => notes.push(format!("no message {id} to link: line dropped")),
                 },
             }
@@ -240,7 +248,8 @@ pub fn compose_reply(
     let answerable = |id| {
         said(log, id).is_some_and(|said| matches!(said.from, Author::Owner | Author::Peer { .. }))
     };
-    // ^ The thread a message or reply is in, else the one it roots when something is in it.
+    // ^ None: no such message. Else the thread it is in, or the one it roots when something is
+    // in it; none when it roots no thread.
     let thread_at = |id| {
         let entry = log.iter().find(|entry| entry.id() == Some(id))?;
         let root = match entry.event {
@@ -248,9 +257,11 @@ pub fn compose_reply(
             ChatEvent::Reply { .. } => Thread::Reply(id),
             _ => return None,
         };
-        entry
-            .thread()
-            .or_else(|| log.iter().any(|e| e.thread() == Some(root)).then_some(root))
+        Some(
+            entry
+                .thread()
+                .or_else(|| log.iter().any(|e| e.thread() == Some(root)).then_some(root)),
+        )
     };
     let (segments, mut notes) = segments(words, answerable, thread_at, &topic_of);
     let swallowing = segments
@@ -262,7 +273,7 @@ pub fn compose_reply(
     for (entry, linked) in entries.iter().zip(linked) {
         if let ChatEvent::Reply { about: None, .. } = entry {
             if linked {
-                notes.push("a link line is dropped: it goes under the main-chat answer (`> main` or the message of the main chat) and names a message inside the thread".into());
+                notes.push(format!("a link said from a thread: {LINK_DROPPED}"));
             }
         }
     }
