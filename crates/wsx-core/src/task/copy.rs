@@ -335,7 +335,12 @@ pub fn seed(main: &Path, landed: &Path) -> Result<()> {
         return Err(error.context("the seed was not made"));
     }
     let _ = crate::fs_util::remove_tree(&seed);
-    fs::rename(&next, &seed).context("cannot put the seed in place")
+    // ^ Two hosts whose last checks pass at once both get here: the later rename meets the
+    // other's seed, and its own half-made one goes rather than wait for `drop_seed`'s hour.
+    fs::rename(&next, &seed).or_else(|error| {
+        let _ = crate::fs_util::remove_tree(&next);
+        Err(error).context("cannot put the seed in place")
+    })
 }
 
 fn clone_entries(entries: &[PathBuf], destination: &Path, copy_on_write: bool) -> Result<()> {
