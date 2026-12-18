@@ -535,13 +535,12 @@ fn each_answer_lands_in_its_messages_place_and_a_reply_quotes_the_one_picked() {
     // where it was answered.
     let go = fixture.root.join("go-again");
     held(&go);
-    say(json!({ "text": "QUOTE OWNER_SAID both are fine" }));
+    let marked = say(json!({ "text": "QUOTE OWNER_SAID both are fine" }));
     let unmarked = say(json!({ "text": "what about this?", "thread": root }));
     fs::write(&go, "").unwrap();
     let rows = settled(&|rows| rows.iter().any(says("both are fine")));
     let answer = row(&rows, &says("both are fine"));
-    // ^ Nothing of the main chat came after the message: no quote.
-    assert_eq!(answer["quoted_id"], Value::Null, "{rows:#?}");
+    assert_eq!(answer["quoted_id"], marked, "{rows:#?}");
     let pointer = row(&rows, &|row| {
         row["author"] == "manager" && row["quoted_id"] == answer["id"]
     });
