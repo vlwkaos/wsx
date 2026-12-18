@@ -1,7 +1,7 @@
 //! The pictures of a look (`Look`): a worker's images and short videos kept in the task's
 //! folder as `captures/`, which the chat's look message points at. ref: docs/tasks.md "Looks"
 
-use super::store::{create_private_dir, open_nofollow, read_bounded, TaskDir};
+use super::store::{create_private_dir, open_nofollow, read_bounded, TaskDir, HELD_LOOK_FILE};
 use super::view;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -120,6 +120,31 @@ pub fn names(parts: &[Part]) -> Vec<String> {
             Part::Text { .. } => None,
         })
         .collect()
+}
+
+/// The newest look of a round that the host has not posted yet: kept in the task's folder so a host
+/// that restarts in the middle of the round still posts it when the round ends.
+/// ref: docs/tasks.md "Looks"
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    pub signature: u64,
+    pub parts: Vec<Part>,
+}
+
+/// Keep `held` as the round's look, in place of an older one.
+pub fn hold(dir: &TaskDir, held: &Held) -> Result<()> {
+    dir.write_held_look(&serde_json::to_vec(held)?)
+}
+
+/// The held look a host that restarted finds; none when there is none or it does not parse.
+pub fn held(dir: &TaskDir) -> Option<Held> {
+    let bytes = dir.read_file(HELD_LOOK_FILE, 1 << 20).ok()??;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The held look is posted or dropped: forget it.
+pub fn release(dir: &TaskDir) {
+    let _ = std::fs::remove_file(dir.file(HELD_LOOK_FILE));
 }
 
 /// What a look is, for telling a repeat from a new look: the bytes of each picture, so a picture

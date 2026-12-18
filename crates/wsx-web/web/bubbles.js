@@ -392,7 +392,7 @@ export function TalkLine({ project, row, words: home, all = false }) {
   return html`
     <div class="fold talk" data-talk data-peer=${peer ? writerColor(project, peer) : null} data-key=${row.key} data-at=${row.at}>
       <div class="talk-bar">
-        <span class="talk-head"><span class="fold-count">${tag} · ${row.said.length} ${row.said.length === 1 ? "message" : "messages"}</span><span class="talk-time">${talkSpan(row.said)}</span></span>
+        <span class="talk-head"><span class="fold-count">${tag} · <span class="talk-count">${row.said.length} ${row.said.length === 1 ? "message" : "messages"}</span></span><span class="talk-time">${talkSpan(row.said)}</span></span>
         <span class="talk-open" aria-hidden="true"><${Icon} name="chevron" /></span>
         <button class="fold-toggle" type="button" aria-expanded=${open} aria-label=${`${open ? "Hide" : "Show"} the messages ${row.tag}`} onClick=${() => setOpen(!open)}>
           ${!open && html`<${TalkSaid} project=${project} said=${row.said.at(-1)} first />`}

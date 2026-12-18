@@ -21,6 +21,8 @@ shutil.rmtree(base, ignore_errors=True)
 out.mkdir(parents=True, exist_ok=True)
 git_as = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
 NAME = "demo"
+# ^ The other chat of the talk card: `WSX_PEER` sets a long title to see the card head wrap (`capture.mjs` audits it).
+PEER = os.environ.get("WSX_PEER", "wsx")
 
 work = base / "w"
 for sub in ("h", "w/config", "w/state", "t"):
@@ -75,9 +77,9 @@ entries = [
     at(6, kind="message", id=20, text="개선해줘", **{"from": "owner"}),
     at(6, kind="delivered", ids=[20]),
     at(5, kind="reply", id=21, answers=[20], text="#1로 화면을 개선하는 작업을 시작했습니다. 끝나면 알려드릴게요."),
-    at(4, kind="message", id=22, text="Beaver, wsx 7521 asks how iam-studio runs `wsx project deploy`.", **{"from": "chat:wsx"}),
+    at(4, kind="message", id=22, text="Beaver, wsx 7521 asks how iam-studio runs `wsx project deploy`.", **{"from": f"chat:{PEER}"}),
     at(4, kind="delivered", ids=[22]),
-    at(3, kind="sent", to="chat:wsx", text="It takes main's head, no commit flag."),
+    at(3, kind="sent", to=f"chat:{PEER}", text="It takes main's head, no commit flag."),
 ]
 (chat_dir / "log.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
 

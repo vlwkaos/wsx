@@ -3,7 +3,8 @@
 //! reads it back and writes it again, and the two must be the same JSON, so a renamed or removed
 //! field or variant fails there. ref: docs/saved-formats.md
 
-use super::store::{TaskDir, LOG_FILE, RECORD_FILE, RESULT_FILE};
+use super::pictures::Held;
+use super::store::{TaskDir, HELD_LOOK_FILE, LOG_FILE, RECORD_FILE, RESULT_FILE};
 use super::{
     Actor, AfterKind, LogEntry, MessageKind, ResultFile, ReviewVerdict, TaskState, TurnTrigger,
     WaitOn,
@@ -273,8 +274,32 @@ pub static RESULT: Saved = Saved {
     more: crate::saved::no_more,
 };
 
+fn held_look() -> Value {
+    json!({
+        "signature": 1_234_567_890_123_456_789u64,
+        "parts": [
+            {"kind": "text", "text": "it looks like this"},
+            {"kind": "picture", "name": "captures/l1700000000000-0.png"},
+        ],
+    })
+}
+
+pub static HELD_LOOK: Saved = Saved {
+    owner: OWNER,
+    file: HELD_LOOK_FILE,
+    sample: || serde_json::to_vec_pretty(&held_look()).expect("a held look serializes"),
+    open: |path| {
+        let file = path.join(HELD_LOOK_FILE);
+        serde_json::from_slice::<Held>(&std::fs::read(&file)?)
+            .map(drop)
+            .with_context(|| format!("cannot parse {}", file.display()))
+    },
+    write: PRIVATE,
+    more: crate::saved::no_more,
+};
+
 /// The rows of a task's folder.
-pub static ROWS: [&Saved; 3] = [&RECORD, &LOG, &RESULT];
+pub static ROWS: [&Saved; 4] = [&RECORD, &LOG, &RESULT, &HELD_LOOK];
 
 #[cfg(test)]
 mod tests {
@@ -294,6 +319,7 @@ mod tests {
             same::<TaskRecord>(serde_json::from_slice(&more).unwrap());
         }
         same::<ResultFile>(result());
+        same::<Held>(held_look());
         for line in lines() {
             let mut line = line;
             line["unix_ms"] = json!(1);

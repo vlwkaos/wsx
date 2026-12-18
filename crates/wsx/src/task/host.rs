@@ -343,8 +343,9 @@ struct Host {
     /// with the same picture bytes, whatever its words, posts nothing.
     looked: Option<u64>,
     /// The newest look of the round, its pictures kept: posted once when the round ends
-    /// (`post_held_look`), replaced by a newer result's.
-    held_look: Option<(u64, Vec<pictures::Part>)>,
+    /// (`post_held_look`), replaced by a newer result's. Also in the task's `held-look.json`, so a
+    /// host that restarts in the middle of the round posts it.
+    held_look: Option<pictures::Held>,
     /// The contract files this land adds to and changes no line of: the main chat hears of them
     /// once the land is done (`require_contracts_kept`).
     stricter_contracts: Vec<String>,
@@ -414,6 +415,8 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
     let brokered = hosting::bind(&broker_socket)?;
     record.pane_id = hosting::own_pane();
     let (events, receiver) = channel();
+    // ^ A look the round held before a restart is posted when the round ends.
+    let held = pictures::held(&dir);
     let mut host = Host {
         dir,
         stopped: record.stopped_by_request(),
@@ -432,7 +435,7 @@ pub fn run(project_id: &str, id: u32) -> Result<()> {
         last_denials: Vec::new(),
         check_retries: 0,
         looked: None,
-        held_look: None,
+        held_look: held,
         review: None,
         reviews: 0,
         result_asked: false,
@@ -4848,7 +4851,14 @@ impl Host {
         }
         if !kept.is_empty() {
             // ^ Where each picture sits among the words is fixed here, once (`pictures::parts`).
-            self.held_look = Some((signature, pictures::parts(&look.say, &kept)));
+            let held = pictures::Held {
+                signature,
+                parts: pictures::parts(&look.say, &kept),
+            };
+            if let Err(error) = pictures::hold(&self.dir, &held) {
+                self.say(&format!("look not held for a restart: {error:#}"));
+            }
+            self.held_look = Some(held);
         }
     }
 
@@ -4856,9 +4866,10 @@ impl Host {
     /// with the words the worker chose. A look that repeats the last posted one posts nothing.
     /// ref: docs/tasks.md "Looks"
     fn post_held_look(&mut self) {
-        let Some((signature, parts)) = self.held_look.take() else {
+        let Some(pictures::Held { signature, parts }) = self.held_look.take() else {
             return;
         };
+        pictures::release(&self.dir);
         if self.looked == Some(signature) {
             return;
         }

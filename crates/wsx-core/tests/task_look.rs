@@ -199,6 +199,17 @@ fn a_look_asks_while_its_task_is_open_and_no_file_of_old_checks_is_read() {
     fs::write(copy.join("a.png"), [png.as_slice(), &[1]].concat()).unwrap();
     assert_ne!(same, pictures::signature(&[load("a.png").unwrap()]));
 
+    // ^ A round's look is held in the task's folder until it posts, so a host that restarts finds it.
+    assert!(pictures::held(&open).is_none());
+    let held = pictures::Held {
+        signature: pictures::signature(&[load("a.png").unwrap()]),
+        parts: pictures::parts("it changed", &[("a.png".to_string(), kept.clone())]),
+    };
+    pictures::hold(&open, &held).unwrap();
+    assert_eq!(pictures::held(&open), Some(held));
+    pictures::release(&open);
+    assert!(pictures::held(&open).is_none());
+
     // ^ The media list marks a look's picture gone once its file is: this one is kept, the other task's is not.
     pictures::save(&open, 1, 0, &load("a.png").unwrap()).unwrap();
     let page = media::list(PROJECT, &media::Filter::default(), &copy).unwrap();

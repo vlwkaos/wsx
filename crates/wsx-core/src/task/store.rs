@@ -26,6 +26,8 @@ pub const RECORD_FILE: &str = "task.json";
 pub const LOG_FILE: &str = "log.jsonl";
 pub const RESULT_FILE: &str = "result.json";
 pub const REPORT_FILE: &str = "report.md";
+/// The newest look of the round the host has not posted yet (`pictures::Held`).
+pub const HELD_LOOK_FILE: &str = "held-look.json";
 /// The logical name of a task host's socket; the socket itself is in `socket_dir()`.
 const SOCKET_FILE: &str = "host.sock";
 const COUNTER_FILE: &str = "next";
@@ -962,6 +964,11 @@ impl TaskDir {
     /// `result.json`, through its row.
     pub fn write_result(&self, bytes: &[u8]) -> Result<()> {
         super::task_saved::RESULT.write(&self.file(RESULT_FILE), bytes)
+    }
+
+    /// `held-look.json`, through its row.
+    pub fn write_held_look(&self, bytes: &[u8]) -> Result<()> {
+        super::task_saved::HELD_LOOK.write(&self.file(HELD_LOOK_FILE), bytes)
     }
 
     pub fn read_file(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {

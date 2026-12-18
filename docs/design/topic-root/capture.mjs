@@ -1,5 +1,6 @@
 // The browser half of capture.py: `<site-url> <pairing code> <out dir> <name> <chat>` captures the main chat at 390 px (dark)
 // with the talk card folded, and prints what the chat shows: the rows of the main chat, the thread bars and the card head.
+import fs from "node:fs";
 import path from "node:path";
 import { launch, pair, pause } from "../../../scripts/web-cdp.mjs";
 
@@ -21,6 +22,11 @@ const seen = await page.evaluate(`(() => ({
 }))()`);
 console.log(name, JSON.stringify(seen, null, 1));
 await page.capture(`topic-root-${name}-390`);
+// ^ The phone audit (`scripts/mobile-audit.js`) over the card: nothing runs past the screen's edge.
+await page.evaluate("globalThis.MOBILE_AUDIT_GUTTER = 16");
+const audit = await page.evaluate(fs.readFileSync(new URL("../../../scripts/mobile-audit.js", import.meta.url), "utf8"));
+const head = await page.evaluate("(() => { const box = document.querySelector('.talk-head').getBoundingClientRect(); const card = document.querySelector('.talk').getBoundingClientRect(); return { head: [box.left, box.right], card: [card.left, card.right] }; })()");
+console.log(name, "mobile audit", JSON.stringify({ horizontalOverflow: audit.horizontalOverflow, head }));
 // ^ The Threads list, and the thread its one row opens.
 await page.go(`#/c/${chat}/threads`);
 await pause(1200);

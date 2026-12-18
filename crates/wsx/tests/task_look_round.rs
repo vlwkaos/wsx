@@ -59,9 +59,11 @@ fn three_steps_that_each_show_a_look_post_one_message_with_the_last() {
     assert!(words.contains("three.png"), "the last look: {after:?}");
 
     // ^ The pictures of every step stay with the task.
-    let captures = Path::new(task["log"].as_str().expect("the log"))
+    let folder = Path::new(task["log"].as_str().expect("the log"))
         .parent()
-        .expect("the task folder")
-        .join("captures");
+        .expect("the task folder");
+    let captures = folder.join("captures");
     assert_eq!(fs::read_dir(captures).unwrap().count(), 3);
+    // ^ Posted, the held look is let go: a restarted host would not post it again.
+    assert!(!folder.join("held-look.json").exists());
 }
