@@ -49,11 +49,6 @@ const OTHER: &[(&str, usize, &str)] = &[
         1,
         "a daemon lifecycle reason",
     ),
-    (
-        "wsx-core/src/task/chats.rs",
-        4,
-        "a chat's goal.md and closed mark",
-    ),
     // Typed files with no row yet: each needs a sample, a fixture and a read test.
     (
         "wsx-core/src/media_store.rs",
