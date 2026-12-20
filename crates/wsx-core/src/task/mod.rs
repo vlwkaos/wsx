@@ -39,8 +39,6 @@ pub const AGENT_ENV: &[&str] = &[
     "RUSTUP_HOME",
 ];
 pub mod chat_host;
-mod chat_older;
-pub mod feed;
 pub mod ledger;
 pub mod needs;
 pub mod owner;
