@@ -102,6 +102,20 @@ fn paths(repo: &Path, args: &[&str]) -> Result<Vec<String>> {
         .collect())
 }
 
+fn super_fork_point(repo: &Path, default_branch: &str) -> Result<String> {
+    let output = git_cmd(repo)
+        .args(["merge-base", "HEAD", default_branch])
+        .output()
+        .with_context(|| format!("cannot run git merge-base for {default_branch}"))?;
+    if !output.status.success() {
+        bail!(
+            "git merge-base failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 /// The profiles whose `detect` matches a tracked path of `repo`; none when git cannot list it.
 fn detect<'a>(repo: &Path, profiles: &'a BTreeMap<String, Profile>) -> Vec<(&'a str, &'a Profile)> {
     let Ok(tree) = paths(repo, &["ls-files", "-z"]) else {
@@ -289,7 +303,7 @@ pub fn scoped_lines(
     profiles: &BTreeMap<String, Profile>,
     default_branch: &str,
 ) -> Result<String> {
-    let base = crate::task::copy::fork_point(repo, "HEAD", default_branch)?;
+    let base = super_fork_point(repo, default_branch)?;
     let mut changed = paths(repo, &["diff", "--name-only", "-z", "--no-renames", &base])?;
     changed.extend(paths(
         repo,
