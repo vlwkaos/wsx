@@ -6,13 +6,20 @@ use super::chat_host::{
     first_line, says_nothing, ApprovalAction, ApprovalLine, Author, ChatEntry, ChatEvent, Level,
     Party, Quote, Short, Thread, STOPPED_BY_OWNER,
 };
-use super::compose;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
 use crate::pictures::Part;
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+
+/// A thread place in words: `in thread reply-7` or `in the main chat`.
+fn place_words(thread: Option<Thread>) -> String {
+    match thread {
+        Some(thread) => format!("in thread {thread}"),
+        None => "in the main chat".into(),
+    }
+}
 
 /// Most entries the chat shows at once.
 const CHAT_ENTRIES: usize = 200;
@@ -766,7 +773,7 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
             bail!("no message or reply {id} in this chat");
         };
         if entry.thread() == place {
-            bail!("{id} is already {}", compose::place_words(place));
+            bail!("{id} is already {}", place_words(place));
         }
         if matches!(place, Some(Thread::Message(root) | Thread::Reply(root)) if root == *id) {
             bail!("{id} cannot be moved into its own thread");
@@ -788,7 +795,7 @@ pub fn move_entries(dir: &ChatDir, ids: &[u64], to: &str, said: Option<u64>) -> 
         to: place,
         said,
     })?;
-    Ok(compose::place_words(place))
+    Ok(place_words(place))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
