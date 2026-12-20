@@ -463,7 +463,7 @@ fn held_names(except: &ChatDir) -> (HashSet<String>, HashSet<String>) {
 /// A word of `WORDS` at random that `held` has not, else one with a number (`Otter 2`).
 fn free_name(held: &HashSet<String>) -> String {
     use std::hash::{BuildHasher, Hasher};
-    let words = &super::lead_names::WORDS;
+    let words = &LEAD_NAMES;
     let start = std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish() as usize
@@ -1062,6 +1062,22 @@ pub struct ChatRow {
     pub message: Option<chats_home::RowMessage>,
 }
 
+const LEAD_NAMES: [&str; 128] = [
+    "Alder", "Aspen", "Birch", "Cedar", "Clover", "Fennel", "Fern", "Hazel", "Holly", "Iris",
+    "Ivy", "Juniper", "Larch", "Laurel", "Linden", "Maple", "Moss", "Myrtle", "Nettle", "Olive",
+    "Poppy", "Reed", "Rowan", "Sage", "Sorrel", "Tansy", "Thistle", "Thyme", "Willow", "Yarrow",
+    "Bramble", "Cypress", "Badger", "Beaver", "Bison", "Crane", "Curlew", "Dingo", "Egret",
+    "Falcon", "Ferret", "Finch", "Gecko", "Heron", "Ibis", "Jackal", "Kestrel", "Koala", "Lemur",
+    "Lynx", "Magpie", "Marten", "Newt", "Ocelot", "Orca", "Otter", "Panda", "Puffin", "Raven",
+    "Robin", "Swift", "Tapir", "Walrus", "Wren", "Agate", "Amber", "Basalt", "Beryl", "Cobalt",
+    "Copper", "Coral", "Flint", "Garnet", "Granite", "Jade", "Jasper", "Marble", "Mica", "Nickel",
+    "Onyx", "Opal", "Pearl", "Pumice", "Quartz", "Ruby", "Shale", "Slate", "Topaz", "Zircon",
+    "Ochre", "Cinder", "Pebble", "Chalk", "Silver", "Indigo", "Umber", "Aurora", "Bay", "Breeze",
+    "Brook", "Canyon", "Cloud", "Comet", "Cove", "Dawn", "Delta", "Dune", "Ember", "Fjord",
+    "Frost", "Glade", "Harbor", "Island", "Lagoon", "Meadow", "Mesa", "Mist", "Nova", "Orbit",
+    "Prairie", "Rain", "Ridge", "River", "Summit", "Tide", "Tundra", "Vale", "Zephyr",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1101,7 +1117,7 @@ mod tests {
 
     #[test]
     fn a_lead_name_is_a_free_word_and_a_number_when_every_word_is_taken() {
-        let words = super::super::lead_names::WORDS;
+        let words = super::LEAD_NAMES;
         assert_eq!(words.len(), 128);
         assert_eq!(
             words.iter().collect::<HashSet<_>>().len(),

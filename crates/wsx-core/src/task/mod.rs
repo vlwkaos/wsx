@@ -41,7 +41,6 @@ pub const AGENT_ENV: &[&str] = &[
 pub mod chat_host;
 mod chat_older;
 pub mod feed;
-mod lead_names;
 pub mod ledger;
 pub mod needs;
 pub mod owner;
@@ -52,7 +51,6 @@ pub mod stall;
 pub mod status;
 pub mod store;
 pub mod thread;
-pub mod turn_model;
 pub mod usage;
 pub mod view;
 
