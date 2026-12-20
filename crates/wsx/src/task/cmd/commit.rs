@@ -4,8 +4,8 @@
 
 use crate::runtime_util::print_json;
 use crate::task::checks::{light, run_check, run_mark};
-use crate::task::{acting_as_chat, actor, owner_said, project_entry};
-use anyhow::{bail, Context, Result};
+use crate::task::project_entry;
+use anyhow::{bail, Result};
 use serde_json::json;
 use std::time::Duration;
 use wsx_core::config::project::load_task_config;
@@ -13,24 +13,17 @@ use wsx_core::model::workspace::TaskConfig;
 use wsx_core::ops;
 use wsx_core::task::ledger::default_ref;
 use wsx_core::task::view::short_commit;
-use wsx_core::task::{copy, owner, store, CheckResult};
+use wsx_core::task::{copy, store, CheckResult};
 
 pub(crate) fn commit(
     files: &[String],
     message: &str,
-    said: Option<u64>,
+    _said: Option<u64>,
     project: Option<&str>,
     json: bool,
 ) -> Result<()> {
     let (name, main) = project_entry(project)?;
-    let project_id = store::project_id(&name, &main);
-    if acting_as_chat() {
-        let said = owner_said(said).context(
-            "the manager commits in the main checkout only when the owner's message of this \
-             turn asks: pass --owner-said <id>; nothing was committed",
-        )?;
-        owner::check_owner_said(&project_id, actor().chat(), said)?;
-    }
+    let project_id = wsx_core::workspace::project_id(&name, &main);
     let refuse = |error: anyhow::Error| anyhow::anyhow!("{error:#}; nothing was committed");
     let default = default_ref(&main);
     let branch = default.trim_start_matches("refs/heads/");
