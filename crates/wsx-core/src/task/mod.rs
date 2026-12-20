@@ -9,7 +9,6 @@ pub mod build;
 pub mod chains;
 pub mod chat;
 pub mod chats;
-pub mod chats_home;
 pub mod copy;
 
 /// The environment a Claude process keeps from wsx's own: the account, the shell basics, and the
