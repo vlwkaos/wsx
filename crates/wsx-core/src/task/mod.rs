@@ -7,7 +7,6 @@
 
 pub mod chat;
 pub mod chats;
-pub mod copy;
 
 /// The environment a Claude process keeps from wsx's own: the account, the shell basics, and the
 /// network and toolchain setup (a proxy, CA files) its calls and commands need.
@@ -36,11 +35,9 @@ pub const AGENT_ENV: &[&str] = &[
     "RUSTUP_HOME",
 ];
 pub mod chat_host;
-pub mod ledger;
 pub use ledger::usage;
 pub mod owner;
 pub mod store;
-pub mod view;
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -7520,6 +7517,4013 @@ pub mod stall {
             }
             None => format!("its last output {ago} ago"),
         }
+    }
+}
+
+#[allow(dead_code)]
+pub mod copy {
+    //! A task's working copy: its own git worktree holding a copy-on-write clone
+    //! of the main checkout's files, so builds start warm.
+    //! ref: docs/tasks.md "Working copy"
+
+    use super::view::short_commit;
+    use super::{now_unix_ms, Dropped, TaskRecord, TaskState};
+    use crate::config::project::load_task_config;
+    use crate::git::{git_cmd, run_clearing_stale_lock, worktree::list_worktrees, LockCleared};
+    use anyhow::{bail, Context, Result};
+    use serde::Serialize;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+    use std::time::SystemTime;
+
+    /// The scratch folder of a checkout (the owner's convention for temp and generated files).
+    pub const SCRATCH_DIR: &str = ".work";
+
+    #[derive(Debug, Clone)]
+    pub struct WorkingCopy {
+        pub path: PathBuf,
+        pub branch: String,
+        pub base: String,
+    }
+
+    fn branch_name(id: u32) -> String {
+        format!("wsx/t{id}")
+    }
+
+    /// `<parent>/<repo>-t<n>`: the main checkout's volume, so the clone shares blocks.
+    fn working_copy_path(main: &Path, id: u32) -> Result<PathBuf> {
+        working_copy_path_named(main, &format!("t{id}"))
+    }
+
+    /// `<parent>/<repo>-<suffix>` beside the main checkout.
+    pub fn working_copy_path_named(main: &Path, suffix: &str) -> Result<PathBuf> {
+        let parent = main
+            .parent()
+            .context("the main checkout has no parent folder")?;
+        let name = main
+            .file_name()
+            .context("the main checkout has no name")?
+            .to_string_lossy();
+        Ok(parent.join(format!("{name}-{suffix}")))
+    }
+
+    /// The main repository's git folder, as `git rev-parse --git-common-dir` names it.
+    pub fn git_common_dir(repo: &Path) -> Result<PathBuf> {
+        let text = git(
+            repo,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
+        Ok(PathBuf::from(text.trim()))
+    }
+
+    fn git(repo: &Path, args: &[&str]) -> Result<String> {
+        let output = git_cmd(repo)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .with_context(|| format!("cannot run git {}", args.join(" ")))?;
+        finished(args, output)
+    }
+
+    /// How long a read-only git call of the ledger and the land check waits.
+    pub const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// `git` that reads and gives up after `READ_TIMEOUT`: a git that hangs is an error (an
+    /// `io::Error` of kind `TimedOut` at the root), not a caller that waits for ever.
+    pub fn read(repo: &Path, args: &[&str]) -> Result<String> {
+        let output = crate::git::output_with_timeout(git_cmd(repo).args(args), READ_TIMEOUT)
+            .with_context(|| format!("cannot run git {}", args.join(" ")))?;
+        finished(args, output)
+    }
+
+    /// `git` for a step that takes the checkout's index lock; a stale one is cleared and the
+    /// step runs again. ref: docs/tasks.md "Landing"
+    fn git_clearing_lock(repo: &Path, args: &[&str]) -> Result<(String, Option<LockCleared>)> {
+        let (output, cleared) = run_clearing_stale_lock(repo, args)
+            .with_context(|| format!("cannot run git {}", args.join(" ")))?;
+        let text = finished(args, output).map_err(|error| match &cleared {
+            // ^ The caller never sees `cleared` of a step that failed: say it here.
+            Some(lock) => anyhow::anyhow!(
+                "{error:#}; wsx had removed the stale {} ({} s old) first",
+                lock.path.display(),
+                lock.age_s
+            ),
+            None => error,
+        })?;
+        Ok((text, cleared))
+    }
+
+    fn finished(args: &[&str], output: std::process::Output) -> Result<String> {
+        if !output.status.success() {
+            bail!(
+                "git {} exited {}: {}",
+                args.join(" "),
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    pub fn resolve_commit(repo: &Path, revision: &str) -> Result<String> {
+        git(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{revision}^{{commit}}"),
+            ],
+        )
+        .with_context(|| format!("{revision} is not a commit in {}", repo.display()))
+    }
+
+    pub fn tree(repo: &Path, revision: &str) -> Result<String> {
+        git(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{revision}^{{tree}}"),
+            ],
+        )
+        .with_context(|| format!("{revision} has no tree in {}", repo.display()))
+    }
+
+    /// HEAD's tree when the checkout has no change, untracked files included; otherwise `None`.
+    pub fn clean_tree(checkout: &Path) -> Result<Option<String>> {
+        if !git(
+            checkout,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )?
+        .is_empty()
+        {
+            return Ok(None);
+        }
+        tree(checkout, "HEAD").map(Some)
+    }
+
+    /// Create the working copy. On failure nothing is left: no folder, worktree or branch.
+    pub fn create(main: &Path, base_revision: &str, id: u32) -> Result<WorkingCopy> {
+        let path = working_copy_path(main, id)?;
+        let branch = branch_name(id);
+        if crate::git::worktree::branch_exists(main, &branch) {
+            bail!(
+                "branch {branch} already exists in {}; delete it first",
+                main.display()
+            );
+        }
+        let base = make(main, base_revision, &path, Some(&branch))?;
+        Ok(WorkingCopy { path, branch, base })
+    }
+
+    /// A working copy at `path` with no branch, for a run on one commit (a deploy, a release, a
+    /// commit's checks). It gets none of the main checkout's `.work`, so what its own holds is the
+    /// run's. Returns the commit.
+    pub fn create_detached(main: &Path, revision: &str, path: &Path) -> Result<String> {
+        make(main, revision, path, None)
+    }
+
+    /// Make the worktree at `path` and fill it. On failure nothing is left: no folder,
+    /// worktree or branch.
+    fn make(main: &Path, revision: &str, path: &Path, branch: Option<&str>) -> Result<String> {
+        if main.join(".gitmodules").exists() {
+            bail!(
+                "{} has submodules; task working copies do not support them yet",
+                main.display()
+            );
+        }
+        let base = resolve_commit(main, revision)?;
+        if fs::symlink_metadata(path).is_ok() {
+            bail!(
+                "{} already exists; remove it or close its task first",
+                path.display()
+            );
+        }
+        let path_text = path.to_string_lossy().to_string();
+        git(
+            main,
+            &[
+                "worktree",
+                "add",
+                "--no-checkout",
+                "--detach",
+                &path_text,
+                &base,
+            ],
+        )?;
+        if let Err(error) = fill(main, path, &base, branch) {
+            return match remove(main, path, branch) {
+                Ok(()) => Err(error.context("nothing was left behind")),
+                Err(cleanup) => Err(error.context(format!(
+                    "cleanup also failed, remove {} by hand: {cleanup:#}",
+                    path.display()
+                ))),
+            };
+        }
+        Ok(base)
+    }
+
+    fn fill(main: &Path, path: &Path, base: &str, branch: Option<&str>) -> Result<()> {
+        // ^ Best effort: a copy never fails for it; the land refuses a committed copy of a look picture anyway.
+        let _ = exclude_scratch(main);
+        let seed = super::build::seed_path(main).zip(super::build::seed_id(main));
+        let groups_of = |source: &Path| -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
+            let mut groups = if source == main {
+                super::build::clone_groups(main, path, |_| true)?
+            } else {
+                // ^ The seed has the landed copy's files and build output; what git ignores comes
+                // from main (a `.env`, an installed `node_modules`).
+                let ignored = ignored_entries(main);
+                let mut groups = super::build::clone_groups(source, path, |name| {
+                    name != super::build::SEED_MARK && !ignored.iter().any(|i| i == name)
+                })?;
+                let mut from_main: Vec<PathBuf> =
+                    ignored.iter().map(|name| main.join(name)).collect();
+                from_main.push(main.join(SCRATCH_DIR));
+                groups.push((from_main, path.to_path_buf()));
+                groups
+            };
+            if branch.is_none() {
+                let scratch = main.join(SCRATCH_DIR);
+                for (sources, _) in &mut groups {
+                    sources.retain(|source| *source != scratch);
+                }
+            }
+            for (sources, _) in &mut groups {
+                sources.retain(|source| fs::symlink_metadata(source).is_ok());
+            }
+            groups.retain(|(sources, _)| !sources.is_empty());
+            Ok(groups)
+        };
+        // ^ The seed first, then main, each by clone; a volume that cannot clone copies main plainly.
+        let from_seed = seed.as_ref().map(|(seed, _)| (seed.as_path(), true));
+        let attempts = from_seed.into_iter().chain([(main, true), (main, false)]);
+        let mut filled = Err(anyhow::anyhow!("nothing to copy"));
+        for (source, copy_on_write) in attempts {
+            filled = groups_of(source).and_then(|groups| clone_all(&groups, copy_on_write));
+            if filled.is_ok() {
+                if let Some((_, id)) = seed.as_ref().filter(|_| source != main) {
+                    super::build::mark_seeded(path, id);
+                }
+                break;
+            }
+            clear_except_git(path)?;
+        }
+        filled?;
+        // ^ A worktree nested in the main checkout keeps a `.git` file pointing at
+        // the main repository's admin folder. Its copy must not exist here.
+        for nested in list_worktrees(main)? {
+            if let Ok(relative) = nested.path.strip_prefix(main) {
+                if !relative.as_os_str().is_empty() {
+                    let _ = crate::fs_util::remove_tree(&path.join(relative));
+                }
+            }
+        }
+        // ^ Fill the empty index first: `reset --hard` on it rewrites every file with a new
+        // mtime, and cargo then rebuilds every workspace crate instead of reusing the clone.
+        git(path, &["reset", "--quiet", base])?;
+        git(path, &["reset", "--hard", "--quiet", base])?;
+        git(path, &["clean", "-fdq"])?;
+        if let Some(branch) = branch {
+            git(path, &["switch", "--quiet", "-c", branch])?;
+        }
+        Ok(())
+    }
+
+    /// Clone each group's entries into its destination.
+    pub(super) fn clone_all(groups: &[(Vec<PathBuf>, PathBuf)], copy_on_write: bool) -> Result<()> {
+        groups.iter().try_for_each(|(sources, destination)| {
+            clone_entries(sources, destination, copy_on_write)
+        })
+    }
+
+    /// The top-level entries of `main` that git ignores whole, but its build folder and scratch
+    /// folder: what a copy takes from main, not from the seed.
+    fn ignored_entries(main: &Path) -> Vec<String> {
+        let listed = read(
+            main,
+            &[
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+        )
+        .unwrap_or_default();
+        listed
+            .lines()
+            .map(|line| line.trim_end_matches('/'))
+            .filter(|name| !name.contains('/') && *name != "target" && *name != SCRATCH_DIR)
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Make the seed of `main`'s project from `landed`, a copy that just landed: its files and the
+    /// build output its checks made with the tasks' settings, without `.work`. A host that cannot
+    /// clone copy-on-write makes none. The old seed goes after the new one is whole. A copy whose
+    /// build folder is gone (`LogEvent::BuildRemoved`) leaves the seed as it is: one without build
+    /// output would take the place of a warm one.
+    pub fn seed(main: &Path, landed: &Path) -> Result<()> {
+        use super::build::SEED_MARK;
+        if fs::symlink_metadata(landed.join("target")).is_err() {
+            return Ok(());
+        }
+        let seed = super::build::seed_path(main).context("no place for the seed")?;
+        let next = working_copy_path_named(main, &format!("seed-new-{}", std::process::id()))?;
+        // ^ A folder of these names without the mark is not wsx's: it stays and there is no seed.
+        for folder in [&seed, &next] {
+            if folder.symlink_metadata().is_ok() && !folder.join(SEED_MARK).is_file() {
+                bail!("{} is not a seed, it stays", folder.display());
+            }
+        }
+        let _ = crate::fs_util::remove_tree(&next);
+        // ^ The identity goes in first, so a half-made seed is still known as one.
+        let id = format!(
+            "{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |at| at.as_nanos())
+        );
+        let built = fs::create_dir_all(&next)
+            .and_then(|()| fs::write(next.join(SEED_MARK), &id))
+            .map_err(anyhow::Error::from)
+            .and_then(|()| super::build::clone_groups(landed, &next, |name| name != SCRATCH_DIR))
+            .and_then(|groups| clone_all(&groups, true));
+        if let Err(error) = built {
+            let _ = crate::fs_util::remove_tree(&next);
+            return Err(error.context("the seed was not made"));
+        }
+        let _ = crate::fs_util::remove_tree(&seed);
+        // ^ Two hosts whose last checks pass at once both get here: the later rename meets the
+        // other's seed, and its own half-made one goes rather than wait for `drop_seed`'s hour.
+        fs::rename(&next, &seed).or_else(|error| {
+            let _ = crate::fs_util::remove_tree(&next);
+            Err(error).context("cannot put the seed in place")
+        })
+    }
+
+    fn clone_entries(entries: &[PathBuf], destination: &Path, copy_on_write: bool) -> Result<()> {
+        fs::create_dir_all(destination)
+            .with_context(|| format!("cannot make {}", destination.display()))?;
+        let mut command = Command::new("cp");
+        if copy_on_write {
+            command.arg(if cfg!(target_os = "macos") {
+                "-c"
+            } else {
+                "--reflink=always"
+            });
+        }
+        // ^ `-p` keeps the folders' mtimes: a build script that watches a folder reruns when it moves.
+        let output = command
+            .arg("-R")
+            .arg("-p")
+            .args(entries)
+            .arg(destination)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .context("cannot run cp")?;
+        if !output.status.success() {
+            bail!(
+                "cp exited {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+            );
+        }
+        Ok(())
+    }
+
+    fn clear_except_git(path: &Path) -> Result<()> {
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                crate::fs_util::remove_tree(&entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Remove the worktree at `path` and its branch, if it has one.
+    pub fn remove(main: &Path, path: &Path, branch: Option<&str>) -> Result<()> {
+        remove_folder(main, path)?;
+        branch.map_or(Ok(()), |branch| delete_branch(main, branch))
+    }
+
+    /// Remove a run copy ([`create_detached`]). With `keep`, for a run that failed or was killed,
+    /// what it left in `.work` (a scenario's diagnostics) first moves to
+    /// `<main>/.work/<copy's name>`, with `-<unix ms>` added when that is taken, which the scratch
+    /// sweep bounds; returns that folder.
+    /// ref: docs/tasks.md "Deploy and release"
+    pub fn remove_run(main: &Path, path: &Path, keep: bool) -> Result<Option<PathBuf>> {
+        let scratch = path.join(SCRATCH_DIR);
+        let left = keep && fs::read_dir(&scratch).is_ok_and(|mut entries| entries.next().is_some());
+        let kept = match path.file_name() {
+            Some(name) if left => {
+                let mut kept = main.join(SCRATCH_DIR).join(name);
+                // ^ A copy's name ends in a process id, which gets reused: an earlier run's folder
+                // may still have it.
+                if fs::symlink_metadata(&kept).is_ok() {
+                    kept.as_mut_os_string().push(format!("-{}", now_unix_ms()));
+                }
+                fs::create_dir_all(main.join(SCRATCH_DIR))
+                    .and_then(|()| fs::rename(&scratch, &kept))
+                    .with_context(|| {
+                        format!("cannot move {} to {}", scratch.display(), kept.display())
+                    })?;
+                Some(kept)
+            }
+            _ => None,
+        };
+        remove_folder(main, path)?;
+        Ok(kept)
+    }
+
+    /// Remove the worktree's folder, then let git forget it (`git worktree prune`): git forgets a
+    /// copy only once its folder is gone, so a folder that cannot go (a process wrote into it) stays
+    /// in `git worktree list` and the call fails. ref: docs/tasks.md "Close"
+    pub fn remove_folder(main: &Path, path: &Path) -> Result<()> {
+        if fs::symlink_metadata(path).is_ok() {
+            crate::fs_util::remove_tree(path)
+                .with_context(|| format!("cannot remove {}", path.display()))?;
+        }
+        crate::stale::crash_point("files");
+        git(main, &["worktree", "prune"])?;
+        Ok(())
+    }
+
+    /// Delete `branch` when it exists.
+    pub fn delete_branch(main: &Path, branch: &str) -> Result<()> {
+        if crate::git::worktree::branch_exists(main, branch) {
+            git(main, &["branch", "-D", branch])?;
+        }
+        Ok(())
+    }
+
+    /// Most paths a record keeps, and most bytes they may take together.
+    const MAX_PATHS: usize = 500;
+    const MAX_PATH_BYTES: usize = 32 * 1024;
+
+    /// Paths changed between two commits: the first ones that fit the caps, and the full count.
+    pub fn changed_paths(repo: &Path, from: &str, to: &str) -> Result<(Vec<String>, u32)> {
+        let output = crate::git::output_with_timeout_limit(
+            git_cmd(repo).args(["diff", "--name-only", "-z", "--no-renames", from, to]),
+            std::time::Duration::from_secs(60),
+            4 * 1024 * 1024,
+        )
+        .context("cannot run git diff")?;
+        if !output.status.success() {
+            bail!(
+                "git diff {from} {to} failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        let mut paths = Vec::new();
+        let (mut total, mut bytes) = (0u32, 0usize);
+        for path in output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+        {
+            total += 1;
+            bytes += path.len();
+            if paths.len() < MAX_PATHS && bytes <= MAX_PATH_BYTES {
+                paths.push(String::from_utf8_lossy(path).into_owned());
+            }
+        }
+        Ok((paths, total))
+    }
+
+    /// Whether the change of commit `head` since it left `default_branch` touches each scenario that
+    /// declares `paths`: a changed path a scenario's glob names touches it. A changed path that no
+    /// scenario and no `scenarioFree` glob names, or a list past the caps, touches every one. A
+    /// scenario without `paths` is not in the map: it runs only by name.
+    /// ref: docs/tasks.md "Scenarios"
+    pub fn touched_scenarios(
+        repo: &Path,
+        head: &str,
+        default_branch: &str,
+        config: &crate::model::workspace::TaskConfig,
+    ) -> Result<std::collections::BTreeMap<String, bool>> {
+        if config.scenarios.values().all(|s| s.paths.is_empty()) {
+            return Ok(Default::default());
+        }
+        let base = fork_point(repo, head, default_branch)?;
+        touched_since(repo, &base, head, config)
+    }
+
+    /// `touched_scenarios` for the change from `since` to `head`. A `since` git does not know (a
+    /// rewritten history) touches every scenario with paths.
+    pub fn touched_since(
+        repo: &Path,
+        since: &str,
+        head: &str,
+        config: &crate::model::workspace::TaskConfig,
+    ) -> Result<std::collections::BTreeMap<String, bool>> {
+        if resolve_commit(repo, &format!("{since}^{{commit}}")).is_err() {
+            return Ok(config
+                .scenarios
+                .iter()
+                .filter(|(_, scenario)| !scenario.paths.is_empty())
+                .map(|(name, _)| (name.clone(), true))
+                .collect());
+        }
+        let (paths, total) = changed_paths(repo, since, head)?;
+        let names =
+            |globs: &[String], path: &str| globs.iter().any(|glob| super::view::meet(glob, path));
+        let scenarios = config.scenarios.iter().filter(|(_, s)| !s.paths.is_empty());
+        let unknown = paths.len() < total as usize
+            || paths.iter().any(|path| {
+                !names(&config.scenario_free, path)
+                    && !config.scenarios.values().any(|s| names(&s.paths, path))
+            });
+        Ok(scenarios
+            .map(|(name, scenario)| {
+                let touched = unknown || paths.iter().any(|path| names(&scenario.paths, path));
+                (name.clone(), touched)
+            })
+            .collect())
+    }
+
+    /// What the change of `head` since it left `default_branch` does to the files `globs` name:
+    /// `changed`, the ones where a line went or changed (a binary file counts); `stricter`, the ones
+    /// that only gained lines. Both empty with no glob. ref: docs/tasks.md "Contracts"
+    pub fn contract_change(
+        repo: &Path,
+        head: &str,
+        default_branch: &str,
+        globs: &[String],
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        if globs.is_empty() {
+            return Ok(Default::default());
+        }
+        let base = fork_point(repo, head, default_branch)?;
+        // ^ `-z`: paths as they are, not quoted (a non-ASCII name would not meet its glob).
+        let text = read(
+            repo,
+            &["diff", "--numstat", "--no-renames", "-z", &base, head],
+        )?;
+        let (mut changed, mut stricter) = (Vec::new(), Vec::new());
+        for line in text.split('\0').filter(|line| !line.is_empty()) {
+            let mut fields = line.splitn(3, '\t');
+            let (Some(_added), Some(deleted), Some(path)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            if !globs.iter().any(|glob| super::view::meet(glob, path)) {
+                continue;
+            }
+            match deleted {
+                "0" => stricter.push(path.to_string()),
+                _ => changed.push(path.to_string()),
+            }
+        }
+        Ok((changed, stricter))
+    }
+
+    /// The files that any commit of `fork..head` adds, even one a later commit deletes, whose bytes
+    /// are one of `sent` (the pictures wsx sent the owner for the task: `pictures::files`), under
+    /// any name or path. Compared by git's own blob id, so no blob is read. Sorted.
+    /// ref: docs/tasks.md "Looks"
+    pub fn sent_pictures_added(
+        repo: &Path,
+        head: &str,
+        default_branch: &str,
+        sent: &[PathBuf],
+    ) -> Result<Vec<String>> {
+        if sent.is_empty() {
+            return Ok(Vec::new());
+        }
+        let files: Vec<&str> = sent.iter().filter_map(|file| file.to_str()).collect();
+        let mut args = vec!["hash-object", "--no-filters", "--"];
+        args.extend(&files);
+        let ids = read(repo, &args)?;
+        let ids: Vec<&str> = ids.lines().collect();
+        let range = format!("{}..{head}", fork_point(repo, head, default_branch)?);
+        let text = read(
+            repo,
+            &[
+                "log",
+                "--no-renames",
+                "--diff-filter=A",
+                "--raw",
+                "--no-abbrev",
+                "-z",
+                "--format=",
+                &range,
+            ],
+        )?;
+        // ^ `-z --raw`: `:<modes> <old id> <new id> A` then the path, each ended by NUL.
+        let mut found = Vec::new();
+        let mut fields = text.split('\0').map(|field| field.trim_matches('\n'));
+        while let Some(meta) = fields.next() {
+            let Some(path) = fields.next() else { break };
+            if meta.split(' ').nth(3).is_some_and(|id| ids.contains(&id)) {
+                found.push(path.to_string());
+            }
+        }
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
+    /// The folders where an agent keeps skills in a repository: a project's skills are wsx's own
+    /// data (`wsx_core::skill`), never the repository's.
+    const SKILL_FOLDERS: [&str; 2] = [".claude/skills/", ".agents/skills/"];
+
+    /// The files that any commit of `fork..head` adds under `SKILL_FOLDERS`, even one a later commit
+    /// deletes: a skill written there would go out with the code, around the skill store's content
+    /// check. Sorted. ref: docs/skills.md "Store"
+    pub fn project_skills_added(
+        repo: &Path,
+        head: &str,
+        default_branch: &str,
+    ) -> Result<Vec<String>> {
+        let range = format!("{}..{head}", fork_point(repo, head, default_branch)?);
+        let text = read(
+            repo,
+            &[
+                "log",
+                "--no-renames",
+                "--diff-filter=A",
+                "--name-only",
+                "-z",
+                "--format=",
+                &range,
+            ],
+        )?;
+        let mut found: Vec<String> = text
+            .split('\0')
+            .map(|path| path.trim_matches('\n'))
+            .filter(|path| SKILL_FOLDERS.iter().any(|folder| path.starts_with(folder)))
+            .map(str::to_string)
+            .collect();
+        found.sort();
+        found.dedup();
+        Ok(found)
+    }
+
+    /// Keep `.work` out of git in every copy and the main checkout (the common `info/exclude`), so
+    /// a worker's look pictures there are never committed or shown as changes. Idempotent.
+    fn exclude_scratch(main: &Path) -> Result<()> {
+        let file = git_common_dir(main)?.join("info/exclude");
+        let line = format!("/{SCRATCH_DIR}/");
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        if text.lines().any(|have| have == line) {
+            return Ok(());
+        }
+        let sep = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        fs::create_dir_all(file.parent().context("info/exclude has no folder")?)?;
+        fs::write(&file, format!("{text}{sep}{line}\n"))
+            .with_context(|| format!("cannot write {}", file.display()))
+    }
+
+    /// The commit where `head` left `target`.
+    fn merge_base(repo: &Path, head: &str, target: &str) -> Result<String> {
+        git(repo, &["merge-base", head, target])
+    }
+
+    /// Where `head` (a task's branch or commit) leaves its default branch now: `fork..head` is the
+    /// task's own work. A record's stored `base` is this as of its last revision or move.
+    pub fn fork_point(repo: &Path, head: &str, default_branch: &str) -> Result<String> {
+        merge_base(repo, head, &format!("refs/heads/{default_branch}"))
+    }
+
+    pub fn is_ancestor(repo: &Path, ancestor: &str, descendant: &str) -> Result<bool> {
+        let status = git_cmd(repo)
+            .args(["merge-base", "--is-ancestor", ancestor, descendant])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .context("cannot run git merge-base")?;
+        match status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => bail!("git merge-base --is-ancestor {ancestor} {descendant} failed"),
+        }
+    }
+
+    /// Tracked files with changes in a checkout (untracked files are left to git's own checks).
+    pub fn tracked_changes(checkout: &Path) -> Result<Vec<String>> {
+        // ^ Paths only: porcelain status columns would be cut by the helper's trim.
+        let changed = git(checkout, &["diff", "--name-only", "--no-renames", "HEAD"])?;
+        Ok(changed
+            .lines()
+            .take(MAX_LISTED_CHANGES)
+            .map(str::to_string)
+            .collect())
+    }
+
+    const MAX_LISTED_CHANGES: usize = 50;
+
+    pub enum Rebase {
+        Done,
+        /// The rebase was aborted; these paths conflicted.
+        Conflict(Vec<String>),
+    }
+
+    /// Rebase the checked-out branch of `working_copy` onto `onto`. A conflict is aborted,
+    /// so the branch is left as it was.
+    pub fn rebase(working_copy: &Path, onto: &str) -> Result<Rebase> {
+        let output = git_cmd(working_copy)
+            .args(["rebase", "--quiet", onto])
+            .env("GIT_EDITOR", "true")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .context("cannot run git rebase")?;
+        if output.status.success() {
+            return Ok(Rebase::Done);
+        }
+        let conflicted =
+            git(working_copy, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+        git(working_copy, &["rebase", "--abort"])
+            .context("git rebase failed and could not be aborted; finish it by hand")?;
+        if conflicted.is_empty() {
+            bail!(
+                "git rebase onto {onto} failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(Rebase::Conflict(
+            conflicted
+                .lines()
+                .take(MAX_LISTED_CHANGES)
+                .map(str::to_string)
+                .collect(),
+        ))
+    }
+
+    /// The worktree that has `branch` checked out, if one has.
+    fn checkout_of(main: &Path, branch: &str) -> Result<Option<PathBuf>> {
+        Ok(list_worktrees(main)?
+            .into_iter()
+            .find(|worktree| worktree.branch == branch)
+            .map(|worktree| worktree.path))
+    }
+
+    /// The files `checkout` has changed: tracked ones that differ from its HEAD, then new ones
+    /// git does not ignore, as paths from its top. ref: docs/tasks.md "Landing", "Lead"
+    pub fn uncommitted(checkout: &Path) -> Result<Vec<String>> {
+        let tracked = read(checkout, &["diff", "--name-only", "--no-renames", "HEAD"])?;
+        let new = read(
+            checkout,
+            &["ls-files", "--others", "--exclude-standard", "--full-name"],
+        )?;
+        Ok(tracked
+            .lines()
+            .chain(new.lines())
+            .map(str::to_string)
+            .collect())
+    }
+
+    /// Files `checkout` has changed (tracked or new) that `landing` (a `git diff` range from its
+    /// HEAD) changes too, as (those the move would overwrite, those that already have `commit`'s
+    /// content). Other changes stay as they are. ref: docs/tasks.md "Landing"
+    fn overlapping_changes(
+        checkout: &Path,
+        landing: &str,
+        commit: &str,
+    ) -> Result<(Vec<String>, Vec<String>)> {
+        let landing = read(checkout, &["diff", "--name-only", "--no-renames", landing])?;
+        let landing: std::collections::HashSet<&str> = landing.lines().collect();
+        let (mut blocked, mut same) = (Vec::new(), Vec::new());
+        for path in uncommitted(checkout)?
+            .iter()
+            .filter(|p| landing.contains(p.as_str()))
+        {
+            let list = if same_as_commit(checkout, commit, path)? {
+                &mut same
+            } else {
+                &mut blocked
+            };
+            if list.len() < MAX_LISTED_CHANGES {
+                list.push(path.to_string());
+            }
+        }
+        Ok((blocked, same))
+    }
+
+    /// Whether `path` in `checkout` has the content it has in `commit` (both absent counts).
+    fn same_as_commit(checkout: &Path, commit: &str, path: &str) -> Result<bool> {
+        let spec = format!("{commit}:{path}");
+        let committed = read(checkout, &["rev-parse", "--verify", "--quiet", &spec]).ok();
+        let on_disk = match checkout.join(path).is_file() {
+            true => Some(read(checkout, &["hash-object", "--", path])?),
+            false => None,
+        };
+        Ok(committed == on_disk)
+    }
+
+    /// What would stop `commit` from landing on `default_branch`: the checkout's changed files
+    /// it overlaps, or none when the branch is not checked out. ref: docs/tasks.md "Ledger"
+    pub fn land_blockers(main: &Path, default_branch: &str, commit: &str) -> Result<Vec<String>> {
+        match checkout_of(main, default_branch)? {
+            // ^ Three dots: from where `commit` left HEAD, so a task that still needs its rebase
+            // shows the files its own commits change.
+            Some(checkout) => overlapping_changes(&checkout, &format!("HEAD...{commit}"), commit)
+                .map(|(blocked, _)| blocked),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Refuse to move `branch` to `commit` (a `what`: land, push or sync) when its checkout has
+    /// changed files that differ between its HEAD and `commit`: the move would overwrite them.
+    /// Other changes stay, and so do files that already have `commit`'s content. Nothing to check
+    /// when the branch is not checked out.
+    pub fn check_move(main: &Path, branch: &str, commit: &str, what: &str) -> Result<()> {
+        checked_move(main, branch, commit, what).map(drop)
+    }
+
+    /// `check_move`, and the checkout with the files that already have `commit`'s content.
+    fn checked_move(
+        main: &Path,
+        branch: &str,
+        commit: &str,
+        what: &str,
+    ) -> Result<Option<(PathBuf, Vec<String>)>> {
+        let Some(checkout) = checkout_of(main, branch)? else {
+            return Ok(None);
+        };
+        let (blocked, same) = overlapping_changes(&checkout, &format!("HEAD..{commit}"), commit)?;
+        if !blocked.is_empty() {
+            // ^ Words first: a path at the start of the line lost its `/` when the owner
+            // copied the message from the page (2026-10-25).
+            bail!(
+            "{branch} has uncommitted changes in {} that this {what} changes too; commit or stash them in {}, then {what} again",
+            blocked.join(", "),
+            checkout.display(),
+        );
+        }
+        Ok(Some((checkout, same)))
+    }
+
+    /// Move `branch` from `old_tip` to `commit`: a fast-forward, or any commit with `force` (a
+    /// push that rewrites the default branch). Where the branch is checked out, its changed
+    /// files that the move also changes refuse it (`check_move`); other changes stay (`git merge
+    /// --ff-only` and `git reset --keep` keep them), and a file that has `commit`'s content is
+    /// staged first, which both steps need. Elsewhere the ref moves with `old_tip` as
+    /// guard, so a branch that moved meanwhile is never overwritten. Nothing stashes or commits
+    /// the owner's files. Gives back the stale index lock it cleared, if any.
+    /// ref: docs/tasks.md "Landing"
+    pub fn move_branch(
+        main: &Path,
+        branch: &str,
+        old_tip: &str,
+        commit: &str,
+        force: bool,
+    ) -> Result<Option<LockCleared>> {
+        move_as(
+            main,
+            branch,
+            old_tip,
+            commit,
+            force,
+            if force { "push" } else { "land" },
+        )
+    }
+
+    fn move_as(
+        main: &Path,
+        branch: &str,
+        old_tip: &str,
+        commit: &str,
+        force: bool,
+        what: &str,
+    ) -> Result<Option<LockCleared>> {
+        match checked_move(main, branch, commit, what)? {
+            Some((checkout, same)) => {
+                // ^ `reset --keep` has no guard of its own: a land that moved the branch since
+                // `old_tip` was read would be dropped by it.
+                if force && resolve_commit(main, &format!("refs/heads/{branch}"))? != old_tip {
+                    bail!("{branch} moved since {} was read", short_commit(old_tip));
+                }
+                if !same.is_empty() {
+                    let mut add = vec!["add", "--all", "--"];
+                    add.extend(same.iter().map(String::as_str));
+                    git_clearing_lock(&checkout, &add)?;
+                }
+                let step: &[&str] = if force {
+                    &["reset", "--keep", "--quiet", commit]
+                } else {
+                    &["merge", "--ff-only", "--quiet", commit]
+                };
+                git_clearing_lock(&checkout, step).map(|(_, cleared)| cleared)
+            }
+            None => git(
+                main,
+                &[
+                    "update-ref",
+                    &format!("refs/heads/{branch}"),
+                    commit,
+                    old_tip,
+                ],
+            )
+            .map(|_| None),
+        }
+    }
+
+    /// A commit of the main checkout's `files` as they are on disk, on top of `branch`'s tip,
+    /// which must be the checkout's HEAD; the checkout, its index and the branch stay as they are.
+    /// Gives back the commit and the tip it is on; `take_commit` moves the branch there.
+    /// ref: docs/tasks.md "Chat host"
+    pub fn commit_files(
+        main: &Path,
+        branch: &str,
+        files: &[String],
+        message: &str,
+    ) -> Result<(String, String)> {
+        let head = git(main, &["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
+        if head.trim() != format!("refs/heads/{branch}") {
+            bail!(
+                "{} has {} checked out, not {branch}",
+                main.display(),
+                head.trim().trim_start_matches("refs/heads/")
+            );
+        }
+        if let Some(bad) = files.iter().find(|file| {
+            let path = Path::new(file);
+            file.is_empty()
+                || path.is_absolute()
+                || path
+                    .components()
+                    .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        }) {
+            bail!("{bad:?} is not a path inside the checkout");
+        }
+        let tip = resolve_commit(main, "HEAD")?;
+        // ^ A private index, so the owner's staged changes stay out of the commit and in place.
+        let index = std::env::temp_dir().join(format!("wsx-commit-index-{}", std::process::id()));
+        let with_index = |args: &[&str]| git_on_index(main, &index, args);
+        let tree = (|| {
+            with_index(&["read-tree", &tip])?;
+            let mut add = vec!["update-index", "--add", "--remove", "--"];
+            add.extend(files.iter().map(String::as_str));
+            with_index(&add)?;
+            let changed = with_index(&[
+                "diff-index",
+                "--cached",
+                "--name-only",
+                "--no-renames",
+                &tip,
+            ])?;
+            let changed: std::collections::HashSet<&str> = changed.lines().collect();
+            let unchanged: Vec<&str> = files
+                .iter()
+                .map(String::as_str)
+                .filter(|file| !changed.contains(file))
+                .collect();
+            if !unchanged.is_empty() {
+                bail!("{} has no change to commit", unchanged.join(", "));
+            }
+            with_index(&["write-tree"])
+        })();
+        let _ = fs::remove_file(&index);
+        let tree = tree?;
+        let commit = git(
+            main,
+            &["commit-tree", tree.trim(), "-p", &tip, "-m", message],
+        )?;
+        Ok((commit.trim().to_string(), tip))
+    }
+
+    /// Move `branch`, checked out in `main`, from `tip` to `commit` of `commit_files` (refused when
+    /// the branch moved meanwhile), and match the index of `files` to it; the files on disk and
+    /// the owner's other staged changes stay.
+    pub fn take_commit(
+        main: &Path,
+        branch: &str,
+        tip: &str,
+        commit: &str,
+        files: &[String],
+    ) -> Result<()> {
+        let reflog = format!(
+            "commit: {}",
+            read(main, &["log", "-1", "--format=%s", commit])?.trim()
+        );
+        git(
+            main,
+            &[
+                "update-ref",
+                "-m",
+                &reflog,
+                &format!("refs/heads/{branch}"),
+                commit,
+                tip,
+            ],
+        )
+        .context("nothing was committed")?;
+        let mut reset = vec!["reset", "--quiet", commit, "--"];
+        reset.extend(files.iter().map(String::as_str));
+        git_clearing_lock(main, &reset)
+            .with_context(|| format!("{branch} is at {commit}, but the index of the files is not"))
+            .map(drop)
+    }
+
+    /// How long a call to the remote may take: `git_cmd`'s ssh never asks (BatchMode), but a
+    /// server can stall after it connects. ref: docs/tasks.md "Push"
+    const REMOTE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+    fn remote_git(main: &Path, args: &[&str]) -> Result<String> {
+        let (mut command, refused) = crate::git::remote_cmd(main);
+        let output = crate::git::output_with_timeout(command.args(args), REMOTE_TIMEOUT)
+            .with_context(|| {
+                format!(
+                    "git {} did not end within {} s",
+                    args.join(" "),
+                    REMOTE_TIMEOUT.as_secs()
+                )
+            })?;
+        // ^ OpenSSH's words when no offered key is taken: say which agent was asked, or none.
+        let keys_refused = !output.status.success()
+            && String::from_utf8_lossy(&output.stderr).contains("Permission denied (publickey");
+        finished(args, output).map_err(|error| match keys_refused {
+            true => anyhow::anyhow!("{error}; {refused}"),
+            false => error,
+        })
+    }
+
+    /// `branch`'s tip on `remote`, or none when the remote has no such branch.
+    pub fn remote_tip(main: &Path, remote: &str, branch: &str) -> Result<Option<String>> {
+        let text = remote_git(
+            main,
+            &[
+                "ls-remote",
+                "--heads",
+                remote,
+                &format!("refs/heads/{branch}"),
+            ],
+        )?;
+        Ok(text
+            .lines()
+            .find_map(|line| line.split_whitespace().next())
+            .map(str::to_string))
+    }
+
+    /// Push `commit` to `remote`'s `branch`. With `lease` the push may rewrite the branch, but
+    /// only while the remote still has that tip (empty: no such branch): `--force-with-lease`.
+    pub fn push(
+        main: &Path,
+        remote: &str,
+        branch: &str,
+        commit: &str,
+        lease: Option<&str>,
+    ) -> Result<()> {
+        let target = format!("refs/heads/{branch}");
+        let lease = lease.map(|tip| format!("--force-with-lease={target}:{tip}"));
+        let refspec = format!("{commit}:{target}");
+        let mut args = vec!["push", "--quiet"];
+        args.extend(lease.as_deref());
+        args.extend([remote, refspec.as_str()]);
+        remote_git(main, &args).map(|_| ())
+    }
+
+    /// Push `commit` to `remote`'s `branch` (only when the branch is not there, or holds `commit` or
+    /// a commit before it: another branch of the same name is never overwritten) and give the URL of the
+    /// pull request from `branch` into `base`: the open one GitHub has, else a new one with `title`
+    /// and `body` (`gh pr create`). `gh` runs in `main` and must be signed in; each step gives up
+    /// after a minute. A `land: pr` project's land. ref: docs/tasks.md "Landing"
+    pub fn open_pr(
+        main: &Path,
+        remote: &str,
+        (branch, base): (&str, &str),
+        commit: &str,
+        (title, body): (&str, &str),
+    ) -> Result<String> {
+        let tip = remote_tip(main, remote, branch)?;
+        if let Some(tip) = tip.as_deref() {
+            if tip != commit && !is_ancestor(main, tip, commit).unwrap_or(false) {
+                bail!(
+                "{remote} has a branch {branch} at {tip:.12} that this task's work does not contain: delete it there, then land again. Nothing was pushed"
+            );
+            }
+        }
+        push(
+            main,
+            remote,
+            branch,
+            commit,
+            Some(tip.as_deref().unwrap_or("")),
+        )?;
+        let gh = |args: &[&str]| -> Result<String> {
+            let mut command = std::process::Command::new("gh");
+            command.args(args).current_dir(main);
+            let run = crate::process::run_bounded(
+                &mut command,
+                &crate::process::Options {
+                    timeout: std::time::Duration::from_secs(60),
+                    stdout: crate::process::Bound::Tail(64 * 1024),
+                    stderr: crate::process::Stderr::Own(crate::process::Bound::Tail(8 * 1024)),
+                    reap: false,
+                },
+            )
+            .with_context(|| {
+                format!(
+                    "cannot run gh {}; is the GitHub CLI installed?",
+                    args[..2].join(" ")
+                )
+            })?;
+            let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+            if run.timed_out || !run.status.success() {
+                bail!(
+                    "gh {} failed{}: {}",
+                    args[..2].join(" "),
+                    if run.timed_out {
+                        " (after a minute)"
+                    } else {
+                        ""
+                    },
+                    said(&run.stderr)
+                );
+            }
+            Ok(said(&run.stdout))
+        };
+        let open = gh(&[
+            "pr", "list", "--head", branch, "--state", "open", "--json", "url", "--jq", ".[0].url",
+        ])?;
+        if open.starts_with("https://") {
+            return Ok(open);
+        }
+        let made = gh(&[
+            "pr", "create", "--base", base, "--head", branch, "--title", title, "--body", body,
+        ])?;
+        made.lines()
+            .rev()
+            .find(|line| line.starts_with("https://"))
+            .map(str::to_string)
+            .with_context(|| format!("gh pr create gave no URL: {made}"))
+    }
+
+    /// What `sync` did to the local branch.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Synced {
+        /// The local branch has the remote's tip already, or more.
+        Current,
+        Moved {
+            from: String,
+            to: String,
+        },
+    }
+
+    impl Synced {
+        /// What happened, in a line.
+        pub fn words(&self, branch: &str, remote: &str) -> String {
+            match self {
+                Self::Current => format!("{branch} has {remote}'s tip already"),
+                Self::Moved { from, to } => format!(
+                    "{branch} moved from {} to {}, {remote}'s tip; the old tip stays in the reflog",
+                    short_commit(from),
+                    short_commit(to)
+                ),
+            }
+        }
+    }
+
+    /// Fetch `remote`'s `branch` into its remote-tracking ref and give its tip.
+    pub fn fetch_tip(main: &Path, remote: &str, branch: &str) -> Result<String> {
+        let tracking = format!("refs/remotes/{remote}/{branch}");
+        let refspec = format!("+refs/heads/{branch}:{tracking}");
+        remote_git(main, &["fetch", "--quiet", remote, &refspec])?;
+        resolve_commit(main, &tracking)
+    }
+
+    /// Move the local `branch` to `target` (a fetched remote tip) when no work is lost: the
+    /// branch is behind it, or each of its own commits is on `target` already (`git cherry`: a
+    /// rebase merge) or its files equal `target`'s (a squash merge); and the checkout has no
+    /// changed file that the move would overwrite with other content. Else refuse and name the
+    /// commits or files. Takes no approval and no `--force`. ref: docs/tasks.md "Sync"
+    pub fn sync(main: &Path, branch: &str, target: &str) -> Result<Synced> {
+        let from = resolve_commit(main, &format!("refs/heads/{branch}"))?;
+        if is_ancestor(main, target, &from)? {
+            return Ok(Synced::Current);
+        }
+        let fast_forward = is_ancestor(main, &from, target)?;
+        if !fast_forward {
+            let lost = unmerged_work(main, &from, target)?;
+            if !lost.is_empty() {
+                bail!(
+                    "local {branch} ({}) has work that {} lacks: {}; nothing was moved",
+                    short_commit(&from),
+                    short_commit(target),
+                    lost.join("; ")
+                );
+            }
+        }
+        move_as(main, branch, &from, target, !fast_forward, "sync")?;
+        Ok(Synced::Moved {
+            from,
+            to: target.to_string(),
+        })
+    }
+
+    /// The work of `local` that `target` lacks, one line each: its commits that are not patch
+    /// equivalent on `target`, when files they changed differ there. None when `target` has it all.
+    fn unmerged_work(main: &Path, local: &str, target: &str) -> Result<Vec<String>> {
+        let cherry = read(main, &["cherry", target, local])?;
+        let ahead: Vec<&str> = cherry
+            .lines()
+            .filter_map(|l| l.strip_prefix("+ "))
+            .collect();
+        if ahead.is_empty() {
+            return Ok(Vec::new());
+        }
+        let base = merge_base(main, local, target)?;
+        let changed = read(main, &["diff", "--name-only", "--no-renames", &base, local])?;
+        let differ = read(
+            main,
+            &["diff", "--name-only", "--no-renames", local, target],
+        )?;
+        let differ: std::collections::HashSet<&str> = differ.lines().collect();
+        let files: Vec<&str> = changed
+            .lines()
+            .filter(|path| differ.contains(path))
+            .collect();
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut lost: Vec<String> = Vec::new();
+        for commit in ahead.iter().take(MAX_LISTED_CHANGES) {
+            let line = read(main, &["log", "-1", "--format=%h %s", commit])?;
+            lost.push(line);
+        }
+        lost.push(format!(
+            "differing files: {}",
+            files
+                .iter()
+                .take(MAX_LISTED_CHANGES)
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        Ok(lost)
+    }
+
+    /// The refs that keep what closes dropped.
+    const DROPPED_REFS: &str = "refs/wsx/dropped/";
+
+    /// Keep what a close of the task drops under `refs/wsx/dropped/<id>/<unix ms>`: the copy's
+    /// changed and new files (as a commit), its HEAD, the task's branch and its last revision.
+    /// None when the default branch has all of it, and for a plain close of a landed task. The
+    /// copy and its index stay as they are; a copy git no longer knows gives its branch and
+    /// revision. ref: docs/tasks.md "Close"
+    pub fn keep_dropped(record: &TaskRecord, discard: bool) -> Result<Option<Dropped>> {
+        if !discard && record.state == TaskState::Landed {
+            return Ok(None);
+        }
+        let main = &record.project_path;
+        let copy = &record.working_copy;
+        let head = copy
+            .join(".git")
+            .exists()
+            .then(|| resolve_commit(copy, "HEAD").ok())
+            .flatten();
+        let mut tips: Vec<String> = Vec::new();
+        let branch = format!("refs/heads/{}", record.branch);
+        let revision = format!("refs/wsx/task/{}/r{}", record.id, record.revision);
+        for tip in head
+            .clone()
+            .into_iter()
+            .chain(resolve_commit(main, &branch).ok())
+            .chain(resolve_commit(main, &revision).ok())
+        {
+            if !tips.contains(&tip) {
+                tips.push(tip);
+            }
+        }
+        let Some(first) = tips.first().cloned() else {
+            return Ok(None);
+        };
+        let changed = match &head {
+            Some(_) if !uncommitted(copy)?.is_empty() => Some(tree_of_files(copy)?),
+            _ => None,
+        };
+        let default = resolve_commit(main, &format!("refs/heads/{}", record.default_branch))
+            .unwrap_or_else(|_| record.base.clone());
+        let mut count = vec!["rev-list", "--count"];
+        count.extend(tips.iter().map(String::as_str));
+        count.extend(["--not", default.as_str()]);
+        let commits: u32 = git(main, &count)?
+            .parse()
+            .context("git rev-list returned no count")?;
+        if commits == 0 && changed.is_none() {
+            return Ok(None);
+        }
+        let mut parents = vec![first.clone()];
+        for tip in &tips[1..] {
+            if !is_ancestor(main, tip, &first)? {
+                parents.push(tip.clone());
+            }
+        }
+        let kept = match (changed, parents.len()) {
+            (None, 1) => first,
+            (changed, _) => {
+                let tree = match changed {
+                    Some(tree) => tree,
+                    None => tree(main, &first)?,
+                };
+                let mut args = vec!["commit-tree", tree.as_str()];
+                for parent in &parents {
+                    args.extend(["-p", parent.as_str()]);
+                }
+                let message = format!("wsx: what the close of task t{} dropped", record.id);
+                args.extend(["-m", message.as_str()]);
+                // ^ wsx's own commit, on no branch: it must not fail where git has no identity.
+                let output = git_cmd(main)
+                    .envs(["AUTHOR", "COMMITTER"].into_iter().flat_map(|who| {
+                        [
+                            (format!("GIT_{who}_NAME"), "wsx"),
+                            (format!("GIT_{who}_EMAIL"), "wsx@localhost"),
+                        ]
+                    }))
+                    .args(&args)
+                    .output()
+                    .context("cannot run git commit-tree")?;
+                finished(&args, output)?
+            }
+        };
+        let base = merge_base(main, &kept, &default).unwrap_or(default);
+        let differ = git(main, &["diff", "--name-only", "--no-renames", &base, &kept])?;
+        let reference = format!("{DROPPED_REFS}{}/{}", record.id, now_unix_ms());
+        git(main, &["update-ref", &reference, &kept])?;
+        let settings = load_task_config(main).unwrap_or_default();
+        Ok(Some(Dropped {
+            reference,
+            commits,
+            files_total: differ.lines().count() as u32,
+            files: differ
+                .lines()
+                .take(NAMED_DROPPED)
+                .map(str::to_string)
+                .collect(),
+            kept_secs: settings.prune_dropped_secs,
+        }))
+    }
+
+    const NAMED_DROPPED: usize = 3;
+    const ADD_TRIES: usize = 5;
+
+    /// The tree of the checkout's files as they are, new ones included, ignored ones not, built
+    /// in a copy of its index.
+    fn tree_of_files(checkout: &Path) -> Result<String> {
+        let index = PathBuf::from(git(
+            checkout,
+            &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+        )?);
+        let spare = index.with_extension(format!("wsx-dropped-{}", std::process::id()));
+        let built = (|| {
+            fs::copy(&index, &spare).context("cannot copy the index")?;
+            // ^ A file rewritten while git reads it fails the whole add ("short read"), and a
+            // process the task left may still write its copy: read again.
+            let add = || git_on_index(checkout, &spare, &["add", "-A"]);
+            (1..ADD_TRIES).fold(add(), |added, _| added.or_else(|_| add()))?;
+            git_on_index(checkout, &spare, &["write-tree"])
+        })();
+        let _ = fs::remove_file(&spare);
+        built
+    }
+
+    /// Run git in `repo` with `index` as its index: the checkout's own stays as it is.
+    fn git_on_index(repo: &Path, index: &Path, args: &[&str]) -> Result<String> {
+        let output = git_cmd(repo)
+            .env("GIT_INDEX_FILE", index)
+            .args(args)
+            .output()
+            .with_context(|| format!("cannot run git {}", args.join(" ")))?;
+        finished(args, output)
+    }
+
+    /// Delete the refs of closes kept longer than `keep_ms`.
+    pub fn expire_dropped(main: &Path, keep_ms: u64) -> Result<()> {
+        let listed = read(main, &["for-each-ref", "--format=%(refname)", DROPPED_REFS])?;
+        let now = now_unix_ms();
+        for reference in listed.lines() {
+            let kept_since = reference.rsplit('/').next().and_then(|ms| ms.parse().ok());
+            if kept_since.is_some_and(|since: u64| now.saturating_sub(since) > keep_ms) {
+                git(main, &["update-ref", "-d", reference])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Commits on `branch` that `target` does not have.
+    pub fn unlanded_commits(main: &Path, branch: &str, target: &str) -> Result<u32> {
+        commits_after(main, Some(target), branch)
+    }
+
+    /// Commits in `from..to`, or all of `to` when `from` is none.
+    pub fn commits_after(main: &Path, from: Option<&str>, to: &str) -> Result<u32> {
+        let count = git(main, &["rev-list", "--count", &commit_range(from, to)])?;
+        count
+            .parse()
+            .with_context(|| format!("git rev-list returned {count:?}"))
+    }
+
+    /// The commits in `from..to` (all of `to` when `from` is none), newest first, full ids.
+    pub fn commits_in(main: &Path, from: Option<&str>, to: &str) -> Result<Vec<String>> {
+        let list = git(main, &["rev-list", &commit_range(from, to)])?;
+        Ok(list.lines().map(str::to_string).collect())
+    }
+
+    /// How many commits `commit_lines` lists.
+    const MAX_LISTED_COMMITS: usize = 50;
+
+    /// The commits in `from..to` (all of `to` when `from` is none), newest first, as `(short id,
+    /// subject)`: at most `MAX_LISTED_COMMITS`, and whether there were more.
+    pub fn commit_lines(
+        main: &Path,
+        from: Option<&str>,
+        to: &str,
+    ) -> Result<(Vec<(String, String)>, bool)> {
+        let max = format!("--max-count={}", MAX_LISTED_COMMITS + 1);
+        let list = read(
+            main,
+            &["log", &max, "--format=%h%x09%s", &commit_range(from, to)],
+        )?;
+        let mut lines: Vec<(String, String)> = list
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .map(|(id, subject)| (id.to_string(), subject.to_string()))
+            .collect();
+        let more = lines.len() > MAX_LISTED_COMMITS;
+        lines.truncate(MAX_LISTED_COMMITS);
+        Ok((lines, more))
+    }
+
+    /// What a deploy's end note opens onto (`GET api/tasks/<project>/deploy`): the commits it
+    /// shipped, `since..commit`, newest first, and a failed run's output from its record.
+    #[derive(Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct DeployView {
+        pub commits: Vec<DeployCommit>,
+        /// More commits than `commits` lists.
+        pub more: bool,
+        pub output: Option<String>,
+    }
+
+    #[derive(Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct DeployCommit {
+        pub id: String,
+        pub subject: String,
+    }
+
+    /// What a deploy's end note shows (`GET api/tasks/<project>/deploy`, the TUI's Deploy sheet):
+    /// `since..commit` of `main`, and a failed run's output from the record of `project_id` whose
+    /// `unix_ms` is `at` (0 when the note has none). A commit git no longer has lists nothing.
+    pub fn deploy_view(
+        main: &Path,
+        project_id: &str,
+        commit: &str,
+        since: Option<&str>,
+        at: u64,
+    ) -> Result<DeployView> {
+        let (lines, more) = commit_lines(main, since, commit).unwrap_or_default();
+        let output = match at {
+            0 => None,
+            at => super::store::read_deploys(project_id)?
+                .into_iter()
+                .find(|record| record.unix_ms == at)
+                .and_then(|record| record.output),
+        };
+        Ok(DeployView {
+            commits: lines
+                .into_iter()
+                .map(|(id, subject)| DeployCommit { id, subject })
+                .collect(),
+            more,
+            output,
+        })
+    }
+
+    fn commit_range(from: Option<&str>, to: &str) -> String {
+        from.map_or_else(|| to.to_string(), |from| format!("{from}..{to}"))
+    }
+}
+
+#[allow(dead_code)]
+pub mod ledger {
+    //! The ledger: the bounded project state the lead reads before it acts, and the web
+    //! client's project brief. ref: docs/tasks.md "Ledger"
+
+    use super::chains::Chains;
+    use super::chat_host::ApprovalLine;
+    use super::store::TaskDir;
+    use super::view::{
+        check_outcomes, clip, overlaps, project_tasks, read_result, task_agent, task_summary,
+    };
+    use super::{copy, status, store, DeployKind, DeployRecord, TaskRecord, TaskState};
+    use crate::config::project::load_task_config;
+    use crate::model::workspace::TaskConfig;
+    use crate::{ops, runtime, stale};
+    use anyhow::Result;
+    use serde_json::{json, Value};
+    use std::path::{Path, PathBuf};
+
+    /// The whole ledger fits in this many bytes of JSON.
+    const MAX_LEDGER_BYTES: usize = 16 * 1024;
+    const RECENT_TASKS: usize = 10;
+    const SUMMARY_CHARS: usize = 240;
+    const TITLE_CHARS: usize = 80;
+    pub const MEMO_CHARS: usize = 600;
+    const STRAY_WORKTREES: usize = 20;
+
+    /// The ledger's git calls, each bounded. A folder whose git timed out is not asked again in
+    /// this build, and the timeout is a note on the ledger, so a hung git costs one wait and a
+    /// line, not a list that stops updating.
+    #[derive(Default)]
+    struct Git {
+        hung: Vec<PathBuf>,
+        notes: Vec<String>,
+    }
+
+    impl Git {
+        /// `args` in `dir`: its stdout when git succeeded, else none.
+        fn run(&mut self, dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+            if self.hung.iter().any(|hung| hung == dir) {
+                return None;
+            }
+            match crate::git::output_with_timeout(
+                crate::git::git_cmd(dir).args(args),
+                copy::READ_TIMEOUT,
+            ) {
+                Ok(output) => output.status.success().then_some(output.stdout),
+                Err(error) => {
+                    self.timed_out(dir, &error);
+                    None
+                }
+            }
+        }
+
+        /// Note a timeout of git in `dir`; any other error is not one.
+        fn timed_out(&mut self, dir: &Path, error: &std::io::Error) {
+            if error.kind() == std::io::ErrorKind::TimedOut {
+                self.hung.push(dir.to_path_buf());
+                self.notes.push(format!(
+                    "git did not answer in {} s in {}; its facts are left out",
+                    copy::READ_TIMEOUT.as_secs(),
+                    dir.display()
+                ));
+            }
+        }
+    }
+
+    /// The census's items the ledger names; `total` and `by_kind` count them all.
+    const CENSUS_ITEMS: usize = 10;
+
+    /// The ledger of one project. ref: docs/tasks.md "Ledger"
+    pub fn build(project_name: &str, main: &Path) -> Result<Value> {
+        build_with(project_name, main, true, false)
+    }
+
+    /// `build` with the census of this Mac (`leftovers`), for `wsx chat ledger` alone: the census
+    /// reads every project's git, wsxd and every process, too much for the web's brief, which is
+    /// read every 2 s. ref: docs/tasks.md "Close"
+    pub fn build_with_census(project_name: &str, main: &Path) -> Result<Value> {
+        build_with(project_name, main, true, true)
+    }
+
+    /// The ledger as an agent reads it (`wsx chat ledger`): a private chat is its name and a mark,
+    /// and what waits in it for the owner keeps its kind but not its words
+    /// (`chats::hide_private`).
+    pub fn for_agent(mut ledger: Value) -> Value {
+        let private: Vec<String> = ledger["chats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["private"] == true)
+            .filter_map(|row| row["name"].as_str().map(str::to_string))
+            .collect();
+        if let Some(rows) = ledger["chats"].as_array_mut() {
+            super::chats::hide_private(rows);
+        }
+        for item in ledger["for_you"].as_array_mut().into_iter().flatten() {
+            if item["chat"]
+                .as_str()
+                .is_some_and(|chat| private.iter().any(|name| name == chat))
+            {
+                for words in ["line", "title", "text", "check"] {
+                    if let Some(value) = item.get_mut(words) {
+                        *value = "".into();
+                    }
+                }
+                if let Some(options) = item.get_mut("options") {
+                    *options = Value::Array(Vec::new());
+                }
+            }
+        }
+        ledger
+    }
+
+    /// The ledger without its `usage`, for the TUI, which sums the spend on its own timer: the sum
+    /// parses each changed chat log whole, and the TUI's ledger is read again on every change, so a
+    /// new message in a 7.5 MiB chat parsed it all (2026-11-28).
+    pub fn build_without_usage(project_name: &str, main: &Path) -> Result<Value> {
+        build_with(project_name, main, false, false)
+    }
+
+    fn build_with(
+        project_name: &str,
+        main: &Path,
+        with_usage: bool,
+        with_census: bool,
+    ) -> Result<Value> {
+        let settings = load_task_config(main).map_err(|error| anyhow::anyhow!(error))?;
+        let project_id = super::store::project_id(project_name, main);
+        let tasks = project_tasks(&project_id)?;
+        let records: Vec<&TaskRecord> = tasks
+            .iter()
+            .filter_map(|(_, record)| record.as_ref().ok())
+            .collect();
+        let approvals = super::store::read_approvals(&project_id).unwrap_or_default();
+        let pending = super::chat_host::pending_approvals(&approvals);
+        let waiting = super::chat_host::waiting_approvals(&approvals);
+        let now = super::now_unix_ms();
+        let chains = Chains::of(&tasks, settings.land_auto);
+        let mut git = Git::default();
+        // ^ The chat each open task belongs to (`chats::owner`): the TUI's chat shows its own tasks.
+        let (open_chats, main_chat) = (
+            super::chats::open_names(),
+            super::store::main_chat(&project_id),
+        );
+        let mut open = Vec::new();
+        let mut recent = Vec::new();
+        let mut broken = Vec::new();
+        for (dir, record) in &tasks {
+            let record = match record {
+                Ok(record) => record,
+                // ^ A record that does not parse stays on the ledger: one bad file hides no task.
+                Err(error) => {
+                    broken.push(json!({
+                        "id": dir.id,
+                        "path": dir.file(store::RECORD_FILE),
+                        "error": error.root_cause().to_string(),
+                    }));
+                    continue;
+                }
+            };
+            if !record.state.is_open() {
+                // ^ Its title and result are read after the cut: only the `RECENT_TASKS` kept need them.
+                recent.push((record.updated_unix_ms, dir, record));
+                continue;
+            }
+            let summary = task_summary(dir, record);
+            let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
+            // ^ Read once; the memo, the counts and the status all come from it.
+            let result = read_result(dir);
+            let mut row = open_row(
+                dir,
+                record,
+                &title,
+                &result,
+                &Around {
+                    records: &records,
+                    pending: &pending,
+                    chains: &chains,
+                    settings: &settings,
+                },
+                now,
+            );
+            row["chat"] = json!(super::chats::owner(
+                record.owner_chat(),
+                &open_chats,
+                main_chat.as_deref()
+            ));
+            // ^ The main checkout's changed files this land would overwrite: pressing
+            // Land refuses until they are committed or stashed (docs/tasks.md "Ledger").
+            if record.state == TaskState::Ready {
+                row["land_blocked_by"] = json!(land_blockers_noted(record, &mut git));
+            }
+            open.push((
+                chains.order().iter().position(|id| *id == record.id),
+                record.id,
+                row,
+            ));
+        }
+        // ^ Chain order, the one rule of every list (`chains::Chains`).
+        open.sort_by_key(|(order, id, _)| (*order, *id));
+        recent.sort_by_key(|(updated, _, _)| std::cmp::Reverse(*updated));
+        recent.truncate(RECENT_TASKS);
+        let recent: Vec<Value> = recent
+            .into_iter()
+            .map(|(_, dir, record)| {
+                let summary = task_summary(dir, record);
+                let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
+                let mut row = closed_row(record, &title, &read_result(dir));
+                row["usage"] = json!(usage::task(dir));
+                row
+            })
+            .collect();
+        let copies: Vec<&Path> = records
+            .iter()
+            .filter(|record| record.state.is_open())
+            .map(|record| record.working_copy.as_path())
+            .collect();
+        let main_checkout = main_checkout(main, &mut git);
+        let (strays, stray_omitted) = stray_worktrees(main, &copies, &mut git);
+        // ^ Open chats with their pill counts (`chats::open_rows`), the main chat is marked (`main`): the
+        // TUI's chat rows mark them as the web's Home rows do. A closed chat is history
+        // (docs/tasks.md "Chats").
+        let attention = super::needs::Attention::read(&project_id, settings.land_auto);
+        let chats: Vec<Value> = super::chats::open_rows(&project_id, &attention)
+            .into_iter()
+            .map(|(_, row)| json!(row))
+            .collect();
+        let mut ledger = json!({
+            "project": project_name,
+            // ^ A ready task lands by itself unless this is false (docs/tasks.md "Landing").
+            "auto_land": settings.land_auto,
+            // ^ Everything that waits for the owner in the project's chats (the TUI's For you list).
+            "for_you": super::needs::rows(&attention.asks),
+            // ^ Spend today and in 7 days, workers and lead apart (docs/tasks.md "Usage").
+            "usage": if with_usage { json!(usage::project(&project_id, now)) } else { Value::Null },
+            "main": main_checkout,
+            "stray_worktrees": strays,
+            "stray_worktrees_omitted": stray_omitted,
+            "deploys": deploy_status(project_name, main, &settings).unwrap_or(Value::Null),
+            "routines": routines(main),
+            // ^ Where the story of a closed task lives; the ledger keeps none (docs/tasks.md "Search").
+            "history": "wsx chat search --task <n> | <words>",
+            "recent": recent,
+            "open": open.iter().map(|(_, _, row)| row.clone()).collect::<Vec<_>>(),
+            "open_omitted": 0,
+            // ^ Each request in words, as the web and the TUI show it ("Approve push #319 (2 commits)");
+            // one the owner approved in the chat that waits for a land reads "release after #382,
+            // approved by the owner" (docs/tasks.md "Approvals").
+            "approvals": pending
+                .iter()
+                .map(|line| (line, super::owner::approval_label(line)))
+                .chain(waiting.iter().map(|line| (line, super::owner::waiting_label(line))))
+                .map(|(line, label)| {
+                    let mut row = json!(line);
+                    row["label"] = json!(label);
+                    row
+                })
+                .collect::<Vec<_>>(),
+            // ^ Open chats; a closed one is history (docs/tasks.md "Chats").
+            "chats": chats,
+        });
+        // ^ Set after `fit_size` counted the rest, and kept: a few short lines.
+        if !git.notes.is_empty() {
+            ledger["notes"] = json!(git.notes);
+        }
+        if !broken.is_empty() {
+            ledger["broken"] = json!(broken);
+        }
+        if with_census {
+            ledger["leftovers"] = census();
+        }
+        fit_size(&mut ledger)?;
+        Ok(ledger)
+    }
+
+    /// The census of every project on this Mac (`stale::census`): the count of what wsx made that
+    /// no live owner needs, by kind, and the first `CENSUS_ITEMS`. ref: docs/tasks.md "Close"
+    fn census() -> Value {
+        let projects: Vec<(String, PathBuf)> = crate::config::global::GlobalConfig::load()
+            .map(|(config, _)| config.projects)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|project| (project.name, project.path))
+            .collect();
+        let found = crate::stale::census(&projects);
+        let mut by_kind = std::collections::BTreeMap::new();
+        for (_, leftover) in &found {
+            *by_kind.entry(leftover.kind).or_insert(0usize) += 1;
+        }
+        json!({
+            "total": found.len(),
+            "by_kind": by_kind,
+            "items": found
+                .iter()
+                .take(CENSUS_ITEMS)
+                .map(|(project, leftover)| {
+                    let mut row = json!(leftover);
+                    row["project"] = json!(project);
+                    row
+                })
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    /// The most lines of a landed row's `changed` and `left_open`.
+    const REPORT_LINES: usize = 4;
+
+    /// The row of a landed or closed task; its usage is added once the row stays.
+    fn closed_row(record: &TaskRecord, title: &str, result: &Option<Value>) -> Value {
+        let mut row = json!({ "id": record.id, "title": title, "state": record.state, "revision": record.revision });
+        // ^ The worker's memo, also in its land or close event (docs/tasks.md "Memo").
+        if let Some(memo) = result
+            .as_ref()
+            .and_then(|r| r["result"]["memo"].as_str().map(str::trim))
+            .filter(|memo| !memo.is_empty())
+        {
+            row["memo"] = json!(clip_lines(memo, MEMO_CHARS));
+        }
+        // ^ A landed task's report in the TUI: what changed, what proves it and what is left.
+        let Some(result) = result
+            .as_ref()
+            .filter(|_| record.state == TaskState::Landed)
+        else {
+            return row;
+        };
+        let lines = |values: &Value, field: Option<&str>, most: usize| -> Vec<String> {
+            values
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| field.map_or(value, |field| &value[field]).as_str())
+                .take(most)
+                .map(|line| clip(line, SUMMARY_CHARS))
+                .collect()
+        };
+        row["changed"] = json!(lines(&result["result"]["changed"], None, REPORT_LINES));
+        row["evidence"] = json!(lines(&result["result"]["evidence"], Some("check"), 2));
+        row["left_open"] = json!(lines(&result["result"]["left_open"], None, REPORT_LINES));
+        row["checks"] = check_outcomes(result)
+            .into_iter()
+            .map(|(command, outcome)| json!({ "command": command, "outcome": outcome }))
+            .collect();
+        row
+    }
+
+    /// The row of one task for the head of its thread (`wsx chat`'s TUI), read from its own folder:
+    /// the ledger caps its size and drops rows, a thread's head must not depend on that. A landed
+    /// task has its report's lists; an open one has its status as the ledger's row has it, without
+    /// what only the whole project knows (approvals, waiters, chains).
+    pub fn head_row(project_id: &str, id: u32) -> Option<Value> {
+        let dir = TaskDir::open(project_id, id).ok()?;
+        let record = dir.read_record().ok()?;
+        let summary = task_summary(&dir, &record);
+        let title = clip(summary.title.as_deref().unwrap_or_default(), TITLE_CHARS);
+        let result = read_result(&dir);
+        let mut row = closed_row(&record, &title, &result);
+        let settings = load_task_config(&record.project_path).unwrap_or_default();
+        row["agent"] = json!(task_agent(&record, &settings));
+        if record.state.is_open() {
+            let facts = status::Facts::default();
+            let now = super::now_unix_ms();
+            row["status"] = json!(status::status_with_result(
+                &dir,
+                &record,
+                &facts,
+                Some(&result),
+                now
+            ));
+        }
+        Some(row)
+    }
+
+    /// What an open row reads of the other tasks: the project's records, the pending approvals and
+    /// the chains (`chains::Chains`).
+    #[derive(Clone, Copy)]
+    struct Around<'a> {
+        records: &'a [&'a TaskRecord],
+        pending: &'a [&'a ApprovalLine],
+        chains: &'a Chains,
+        settings: &'a TaskConfig,
+    }
+
+    /// The row of an open task, with `result` as it read `result.json`.
+    fn open_row(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        title: &str,
+        result: &Option<Value>,
+        around: &Around,
+        now: u64,
+    ) -> Value {
+        let Around {
+            records,
+            pending,
+            chains,
+            settings,
+        } = *around;
+        let waiters = status::waiters(records.iter().copied(), record.id);
+        let facts = status::Facts {
+            approvals: pending,
+            waiters: &waiters,
+            ..Default::default()
+        };
+        let status = status::status_with_result(dir, record, &facts, Some(result), now);
+        let mut row = json!({
+            "id": record.id,
+            "title": title,
+            "state": record.state,
+            "revision": record.revision,
+            "agent": task_agent(record, settings),
+            "overlaps": overlaps(record, records, false),
+            "pictures": result.as_ref().map_or(0, |r| r["result"]["look"]["pictures"].as_array().map_or(0, Vec::len)),
+            "summary": result.as_ref().and_then(|r| r["result"]["summary"].as_str()).map(|s| clip(s, SUMMARY_CHARS)),
+            // ^ What the host ran; it outranks the worker's summary (docs/tasks.md "Ledger").
+            // ^ With each check's run time and its run's wait for the check slot, in ms.
+            "checks": result.as_ref().map(|result| check_outcomes(result).into_iter()
+                .zip(result["checks"].as_array().into_iter().flatten())
+                .map(|((command, outcome), check)| json!({
+                    "command": command, "outcome": outcome,
+                    "ms": check["ms"].as_u64().unwrap_or(0),
+                    "queued_ms": check["queued_ms"].as_u64().unwrap_or(0),
+                }))
+                .collect::<Vec<_>>()).unwrap_or_default(),
+            // ^ What a waiting task waits for: the owner, disk, the check slot or a person's hands.
+            "waiting": record.waiting,
+            // ^ The same words as every other view (docs/tasks.md "Status").
+            "status": status,
+            // ^ Held for the owner to try before it lands (docs/tasks.md "Hold").
+            "hold": record.hold,
+            // ^ Its deliverable is a pull request: the owner's land only ends it (docs/tasks.md "Ready").
+            "pull_request": record.pull_request,
+            "after": record.after,
+            // ^ Held, after, parent, children and where it goes, in the words of every view.
+            "flow": super::view::flow(record, records, &status, chains),
+            "usage": usage::task(dir),
+        });
+        // ^ A parent task and its open children (docs/tasks.md "Parent tasks").
+        if let Some(parent) = record.parent {
+            row["parent"] = json!(parent);
+        }
+        let children = records
+            .iter()
+            .filter(|other| other.parent == Some(record.id) && other.state.is_open())
+            .count();
+        if children > 0 {
+            row["children"] = json!(children);
+        }
+        row
+    }
+
+    /// ^ Memos go first, then the least urgent open tasks, when the ledger is over its size.
+    fn fit_size(ledger: &mut Value) -> Result<()> {
+        if serde_json::to_vec(&*ledger)?.len() > MAX_LEDGER_BYTES {
+            for row in ledger["recent"].as_array_mut().into_iter().flatten() {
+                row.as_object_mut().map(|fields| fields.remove("memo"));
+            }
+        }
+        let mut omitted = 0;
+        while serde_json::to_vec(&*ledger)?.len() > MAX_LEDGER_BYTES {
+            if ledger["open"].as_array_mut().and_then(Vec::pop).is_none() {
+                ledger["recent"] = json!([]);
+                break;
+            }
+            omitted += 1;
+            ledger["open_omitted"] = json!(omitted);
+        }
+        Ok(())
+    }
+
+    /// The main checkout's changed files that landing `record`'s revision would overwrite;
+    /// none when that cannot be told. ref: docs/tasks.md "Landing"
+    pub fn land_blockers(record: &TaskRecord) -> Vec<String> {
+        land_blockers_noted(record, &mut Git::default())
+    }
+
+    fn land_blockers_noted(record: &TaskRecord, git: &mut Git) -> Vec<String> {
+        if git.hung.contains(&record.project_path) {
+            return Vec::new();
+        }
+        copy::resolve_commit(&record.working_copy, "HEAD")
+            .and_then(|head| {
+                copy::land_blockers(&record.project_path, &record.default_branch, &head)
+            })
+            .unwrap_or_else(|error| {
+                if let Some(io) = error.root_cause().downcast_ref::<std::io::Error>() {
+                    git.timed_out(&record.project_path, io);
+                }
+                Vec::new()
+            })
+    }
+
+    /// At most `chars` characters of `text`, its lines kept.
+    fn clip_lines(text: &str, chars: usize) -> String {
+        match text.char_indices().nth(chars) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text.to_string(),
+        }
+    }
+
+    /// The main checkout's branch and how many files it has changed (tracked or new).
+    fn main_checkout(main: &Path, git: &mut Git) -> Value {
+        let mut text = |args: &[&str]| {
+            git.run(main, args)
+                .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
+        };
+        json!({
+            "path": main,
+            "branch": text(&["rev-parse", "--abbrev-ref", "HEAD"]).map(|branch| branch.trim().to_string()),
+            "changed_files": text(&["status", "--porcelain"]).map(|status| status.lines().count()),
+        })
+    }
+
+    /// The project's worktrees, from git and wsxd, that are neither the main checkout nor an
+    /// open task's working copy: the owner's cleanup candidates. Nothing here deletes one.
+    /// ref: docs/tasks.md "Ledger"
+    fn stray_worktrees(main: &Path, copies: &[&Path], git: &mut Git) -> (Vec<Value>, usize) {
+        let same = crate::fs_util::same_folder;
+        let mut found: Vec<(PathBuf, String)> = crate::git::worktree::list_worktrees(main)
+            .unwrap_or_else(|error| {
+                if let Some(io) = error.root_cause().downcast_ref::<std::io::Error>() {
+                    git.timed_out(main, io);
+                }
+                Vec::new()
+            })
+            .into_iter()
+            .map(|entry| (entry.path, entry.branch))
+            .collect();
+        // ^ wsxd keeps a worktree it knows with its sessions, also after git forgot it.
+        let snapshot = runtime::Client::new(runtime::default_socket_path())
+            .call(&runtime::Request::Snapshot)
+            .ok()
+            .and_then(|response| match response {
+                runtime::Response::Snapshot(snapshot) => Some(snapshot),
+                _ => None,
+            });
+        if let Some(snapshot) = &snapshot {
+            let project = snapshot
+                .projects
+                .iter()
+                .find(|project| same(&project.path, main));
+            for worktree in snapshot
+                .worktrees
+                .iter()
+                .filter(|worktree| project.is_some_and(|project| project.id == worktree.project_id))
+            {
+                if !found.iter().any(|(path, _)| same(path, &worktree.path)) {
+                    found.push((worktree.path.clone(), worktree.branch.clone()));
+                }
+            }
+        }
+        found.retain(|(path, _)| !same(path, main) && !copies.iter().any(|copy| same(path, copy)));
+        found.sort();
+        let omitted = found.len().saturating_sub(STRAY_WORKTREES);
+        let rows = found
+            .into_iter()
+            .take(STRAY_WORKTREES)
+            .map(|(path, branch)| {
+                let missing = !path.is_dir();
+                // ^ The sweep's rule (`stale::loss`) with this ledger's git runs, which keep their
+                // timeout notes. Git silent: dirty and unmerged are null.
+                let loss = stale::loss_with(main, &path, &branch, &mut |dir, args| {
+                    git.run(dir, args)
+                        .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
+                });
+                let sessions = snapshot.as_ref().map_or(0, |snapshot| {
+                    snapshot
+                        .worktrees
+                        .iter()
+                        .filter(|worktree| same(&worktree.path, &path))
+                        .map(|worktree| {
+                            snapshot
+                                .sessions
+                                .iter()
+                                .filter(|session| session.worktree_id == worktree.id)
+                                .count()
+                        })
+                        .sum::<usize>()
+                });
+                json!({
+                    "path": path,
+                    "branch": branch,
+                    "dirty": loss.as_ref().map(|loss| loss.dirty_total),
+                    "unmerged": loss.as_ref().map(|loss| loss.unmerged),
+                    "missing": missing,
+                    "sessions": sessions,
+                })
+            })
+            .collect();
+        (rows, omitted)
+    }
+
+    /// The ref a deploy defaults to and `behind` counts against: the local default branch.
+    pub fn default_ref(main: &Path) -> String {
+        format!("refs/heads/{}", ops::detect_default_branch(main))
+    }
+
+    pub fn kind_name(kind: DeployKind) -> &'static str {
+        match kind {
+            DeployKind::Deploy => "deploy",
+            DeployKind::Release => "release",
+        }
+    }
+
+    /// The routines `routine_rows` lists, or why it cannot: an `error` when the scheduler does not
+    /// answer and the project has routines.
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(untagged)]
+    pub enum RoutineList {
+        Rows(Vec<RoutineRow>),
+        Failed { error: String },
+    }
+
+    /// One routine as the scheduler lists it. `command` and the last run's `finished_unix_ms` come
+    /// with `full`, its `message` with a `chat`.
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct RoutineRow {
+        pub name: String,
+        pub enabled: bool,
+        pub post: bool,
+        pub trigger: String,
+        pub next_run_unix_ms: Option<i64>,
+        pub running: bool,
+        pub last: Option<RoutineLast>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub findings_exit: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub command: Option<Vec<String>>,
+    }
+
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct RoutineLast {
+        pub status: crate::routine::RunStatus,
+        pub exit: Option<i32>,
+        pub unix_ms: i64,
+        pub duration_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub finished_unix_ms: Option<i64>,
+        /// The id of the events message that told of the run's end.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub message: Option<u64>,
+    }
+
+    /// The ledger lists at most this many routines.
+    const ROUTINES: usize = 20;
+
+    /// A full row's command keeps this many words, each cut to this many characters.
+    const ARGV_WORDS: usize = 40;
+    const ARGV_CHARS: usize = 200;
+
+    /// The project's routines as wsxd's scheduler lists them, without starting it: name, trigger,
+    /// next run and the last run; `{error}` when the scheduler does not answer and the project
+    /// has routines. ref: docs/tasks.md "Routines"
+    pub fn routines(main: &Path) -> Value {
+        json!(routine_rows(main, ROUTINES, false, None).0)
+    }
+
+    /// The counts of the project's routines (`routine::Counts`), zero when the scheduler does not
+    /// answer. ref: docs/web-client-tasks.md "Home"
+    pub fn routine_counts(main: &Path) -> crate::routine::Counts {
+        routine_rows(main, 0, false, None).1
+    }
+
+    /// `routines` for at most `limit` routines; `full` adds each row's `command` (clipped) and the
+    /// last run's `finished_unix_ms`; `chat` adds its `message`, the id of the events message that
+    /// told of its end (`chat::run_messages`, null for none). The web client's routine list reads
+    /// it that way; the agent's ledger does not, so the id costs no tokens. The counts are those of
+    /// all the routines, not only the rows shown.
+    pub fn routine_rows(
+        main: &Path,
+        limit: usize,
+        full: bool,
+        chat: Option<&super::store::ChatDir>,
+    ) -> (RoutineList, crate::routine::Counts) {
+        let none = crate::routine::Counts::default();
+        use crate::routine::{request, store, Action, Response};
+        let listed = request(&crate::runtime::Client::local(), main, Action::List);
+        let views = match listed {
+            Ok(Response::Routines { routines, .. }) => routines,
+            Ok(other) => {
+                return (
+                    RoutineList::Failed {
+                        error: format!("unexpected answer: {other:?}"),
+                    },
+                    none,
+                )
+            }
+            Err(error) => {
+                // ^ No routine file: nothing to schedule, so a stopped scheduler is not news.
+                let defined = store::canonical_project(main)
+                    .is_ok_and(|project| store::project_file(&store::root(), &project).exists());
+                return match defined {
+                    true => (
+                        RoutineList::Failed {
+                            error: format!("the routine scheduler does not answer: {error}"),
+                        },
+                        none,
+                    ),
+                    false => (RoutineList::Rows(Vec::new()), none),
+                };
+            }
+        };
+        let shown: Vec<&crate::routine::RoutineView> = views.iter().take(limit).collect();
+        let messages = chat.map(|dir| {
+            let runs: Vec<_> = shown
+                .iter()
+                .filter_map(|view| view.latest_run.as_ref())
+                .collect();
+            let found = super::chat::run_messages(dir, &runs);
+            let mut found = found.into_iter();
+            shown
+                .iter()
+                .map(|view| {
+                    view.latest_run
+                        .as_ref()
+                        .and_then(|_| found.next().flatten())
+                })
+                .collect::<Vec<_>>()
+        });
+        let rows: Vec<RoutineRow> = shown
+            .iter()
+            .enumerate()
+            .map(|(at, view)| RoutineRow {
+                name: view.routine.name.clone(),
+                enabled: view.routine.enabled,
+                post: view.routine.post,
+                trigger: crate::routine::local::trigger_text(&view.routine.trigger),
+                next_run_unix_ms: view.next_run_epoch.map(|epoch| epoch * 1000),
+                running: view.running,
+                last: view.latest_run.as_ref().map(|run| RoutineLast {
+                    status: run.status,
+                    exit: run.exit_code,
+                    unix_ms: run.started_epoch * 1000,
+                    duration_ms: run
+                        .finished_epoch
+                        .map(|end| (end - run.started_epoch) * 1000),
+                    finished_unix_ms: run
+                        .finished_epoch
+                        .filter(|_| full)
+                        .map(|epoch| epoch * 1000),
+                    message: messages.as_ref().and_then(|messages| messages[at]),
+                }),
+                findings_exit: view.routine.findings_exit.clone(),
+                command: full.then(|| {
+                    view.routine
+                        .command
+                        .iter()
+                        .take(ARGV_WORDS)
+                        .map(|word| word.chars().take(ARGV_CHARS).collect())
+                        .collect()
+                }),
+            })
+            .collect();
+        (RoutineList::Rows(rows), crate::routine::Counts::of(&views))
+    }
+
+    /// The ledger's `deploys` show this many last lines of a failed attempt's output.
+    const FAILED_LINES: usize = 40;
+
+    /// ... and at most this many bytes of them, so the ledger stays small.
+    const FAILED_BYTES: usize = 4 * 1024;
+
+    /// The last `lines` lines of `text`.
+    pub fn tail_lines(text: &str, lines: usize) -> String {
+        let all: Vec<&str> = text.trim_end().lines().collect();
+        all[all.len().saturating_sub(lines)..].join("\n")
+    }
+
+    /// The end of a failed attempt's output as the ledger shows it.
+    fn failed_tail(text: &str) -> String {
+        let tail = tail_lines(text, FAILED_LINES);
+        let mut start = tail.len().saturating_sub(FAILED_BYTES);
+        while !tail.is_char_boundary(start) {
+            start += 1;
+        }
+        tail[start..].to_string()
+    }
+
+    /// The commit of the newest successful run of `kind` among `records`: where what the next run
+    /// ships begins.
+    pub fn previous_success(records: &[DeployRecord], kind: DeployKind) -> Option<&str> {
+        records
+            .iter()
+            .rev()
+            .find(|record| record.kind == kind && record.exit == Some(0))
+            .map(|record| record.commit.as_str())
+    }
+
+    /// The landed tasks a deploy or release of `commit` puts live: those whose landed commit it
+    /// holds and the previous success of its kind did not. `records`: the ones before this run. None
+    /// when git cannot list them. ref: docs/tasks.md "Deploy and release"
+    pub fn made_live(
+        _project_id: &str,
+        main: &Path,
+        records: &[DeployRecord],
+        kind: DeployKind,
+        commit: &str,
+    ) -> Option<Vec<u32>> {
+        let previous = previous_success(records, kind);
+        let _ = copy::commits_in(main, previous, commit).ok()?;
+        Some(Vec::new())
+    }
+
+    /// The deploy or release that runs now, as `{kind, commit, since_unix_ms}`, or `null`.
+    pub fn running_deploy(project_id: &str) -> Option<RunningNow> {
+        store::running_deploy(project_id).map(|run| RunningNow {
+            kind: run.kind,
+            commit: run.commit,
+            since_unix_ms: run.since_unix_ms,
+        })
+    }
+
+    /// The deploy or release that runs now.
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct RunningNow {
+        pub kind: DeployKind,
+        pub commit: String,
+        pub since_unix_ms: u64,
+    }
+
+    /// The last successful deploy and release, how far each is behind the default branch,
+    /// how many attempts failed since, and what runs now.
+    pub fn deploy_status(
+        project_name: &str,
+        main: &Path,
+        settings: &TaskConfig,
+    ) -> Result<serde_json::Value> {
+        let project_id = store::project_id(project_name, main);
+        let records = store::read_deploys(&project_id)?;
+        let default = default_ref(main);
+        let tip = copy::resolve_commit(main, &default).ok();
+        let running = running_deploy(&project_id);
+        let mut out = json!({ "default_branch": default, "tip": tip, "running": running });
+        for kind in [DeployKind::Deploy, DeployKind::Release] {
+            let configured = match kind {
+                DeployKind::Deploy => settings.deploy_command.is_some(),
+                DeployKind::Release => settings.release_command.is_some(),
+            };
+            // ^ Newest first: attempts that failed until the last success of this kind.
+            let (mut last, mut failed_since, mut failed) = (None, 0, None);
+            for record in records.iter().rev().filter(|record| record.kind == kind) {
+                if record.exit == Some(0) {
+                    last = Some(record);
+                    break;
+                }
+                failed_since += 1;
+                failed = failed.or(Some(record));
+            }
+            let name = kind_name(kind);
+            out[name] = match last {
+                None => {
+                    json!({ "commit": null, "failed_since": failed_since, "configured": configured })
+                }
+                Some(record) => json!({
+                    "commit": record.commit,
+                    "unix_ms": record.unix_ms,
+                    "behind": tip
+                        .as_deref()
+                        .and_then(|tip| copy::unlanded_commits(main, tip, &record.commit).ok()),
+                    "failed_since": failed_since,
+                    "configured": configured,
+                }),
+            };
+            // ^ What the newest failed attempt ended with: the end of its output.
+            if let Some(failed) = failed {
+                out[name]["failed"] = json!({
+                    "commit": failed.commit,
+                    "exit": failed.exit,
+                    "unix_ms": failed.unix_ms,
+                    "output": failed.output.as_deref().map(failed_tail),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    #[allow(dead_code)]
+    pub mod usage {
+        //! Token use and cost summed from the task and lead logs' `usage`, for `task show`, the
+        //! ledger, the TUI and the web client. ref: docs/tasks.md "Usage"
+
+        use crate::task::chat_host::{ChatEntry, ChatEvent};
+        use crate::task::store::{self, ChatDir, TaskDir};
+        use crate::task::view::project_tasks;
+        use crate::task::{LogEvent, TurnUsage};
+        use serde::{Deserialize, Serialize};
+        use serde_json::Value;
+        use std::collections::{BTreeSet, HashMap};
+        use std::path::PathBuf;
+        use std::sync::{Arc, Mutex};
+        use std::time::{Instant, SystemTime};
+
+        const DAY_MS: u64 = 24 * 3_600_000;
+
+        /// What some turns cost: the sum of their `usage`.
+        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        #[serde(default)]
+        pub struct Usage {
+            pub cost_micro_usd: u64,
+            pub input_tokens: u64,
+            pub cache_read_tokens: u64,
+            pub cache_creation_tokens: u64,
+            pub output_tokens: u64,
+            pub turns: u64,
+            /// Of `turns`, the keep-warm pings (docs/tasks.md "Context rotation").
+            pub pings: u64,
+        }
+
+        impl Usage {
+            fn add(&mut self, other: &Usage) {
+                self.cost_micro_usd += other.cost_micro_usd;
+                self.input_tokens += other.input_tokens;
+                self.cache_read_tokens += other.cache_read_tokens;
+                self.cache_creation_tokens += other.cache_creation_tokens;
+                self.output_tokens += other.output_tokens;
+                self.turns += other.turns;
+                self.pings += other.pings;
+            }
+
+            /// "$3.42 · in 12k · cache 1.2M read / 80k write · out 9k · 14 turns".
+            pub fn line(&self) -> String {
+                format!(
+                    "{} · in {} · cache {} read / {} write · out {} · {} turn{}",
+                    usd(self.cost_micro_usd),
+                    tokens(self.input_tokens),
+                    tokens(self.cache_read_tokens),
+                    tokens(self.cache_creation_tokens),
+                    tokens(self.output_tokens),
+                    self.turns,
+                    if self.turns == 1 { "" } else { "s" }
+                )
+            }
+
+            /// The turns of `turns` at or after `since` (unix ms).
+            pub fn since(turns: &[Turn], since: u64) -> Usage {
+                let mut sum = Usage::default();
+                for turn in turns.iter().filter(|turn| turn.unix_ms >= since) {
+                    sum.add(&turn.usage);
+                }
+                sum
+            }
+        }
+
+        /// What a project's spend is split into per day: the usual workflow steps, any other worker
+        /// turn, and the lead. The web client gives each one fixed color. ref: docs/tasks.md "Usage"
+        const PARTS: [&str; 7] = [
+            "build", "plan", "context", "review", "memo", "other", "manager",
+        ];
+        const PART_REVIEW: usize = 3;
+        const PART_OTHER: usize = 5;
+        const PART_MANAGER: usize = 6;
+
+        /// One model turn: when, of which part, on which agent, and what it cost.
+        #[derive(Debug, Clone)]
+        pub struct Turn {
+            pub unix_ms: u64,
+            part: usize,
+            /// `adapter/model`, or `unknown` for a turn whose adapter no record names.
+            agent: Arc<str>,
+            pub usage: Usage,
+        }
+
+        /// Who ran a turn: a task's worker or the project's lead.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "lowercase")]
+        pub enum Who {
+            Workers,
+            Manager,
+        }
+
+        /// The turns a spend's days and total count: since this machine's midnight, the 7 days, or
+        /// since the start of Claude's current limit window of that kind (`limits`).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum Period {
+            Today,
+            Week,
+            FiveHour,
+            SevenDay,
+        }
+
+        /// Which turns a spend counts (docs/web-client-tasks.md "Usage"). The default counts all of
+        /// the 7 days.
+        #[derive(Debug, Clone, Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        pub struct Filter {
+            pub period: Option<Period>,
+            pub who: Option<Who>,
+            /// An adapter (`claude`) or one model of it (`claude/claude-opus-5-5`).
+            pub agent: Option<String>,
+        }
+
+        impl Filter {
+            /// A turn of this agent and of these hands; the period is `start`'s.
+            fn takes(&self, turn: &Turn) -> bool {
+                let who = match self.who {
+                    Some(Who::Workers) => turn.part != PART_MANAGER,
+                    Some(Who::Manager) => turn.part == PART_MANAGER,
+                    None => true,
+                };
+                who && self.agent.as_deref().is_none_or(|agent| {
+                    *turn.agent == *agent
+                        || turn
+                            .agent
+                            .strip_prefix(agent)
+                            .is_some_and(|model| model.starts_with('/'))
+                })
+            }
+        }
+
+        /// `adapter/model` of a turn: its own adapter, else `adapter` (its task's, from task.json).
+        /// A turn with neither is `unknown`; one with no model is `<adapter>/unknown`.
+        fn agent_of(usage: Option<&TurnUsage>, adapter: &str) -> Arc<str> {
+            let own = usage.map_or("", |usage| usage.adapter.as_str());
+            let adapter = if own.is_empty() { adapter } else { own };
+            let model = usage.map_or("", |usage| usage.model.as_str());
+            match (adapter, model) {
+                ("", _) => "unknown".into(),
+                (adapter, "") => format!("{adapter}/unknown").into(),
+                (adapter, model) => format!("{adapter}/{model}").into(),
+            }
+        }
+
+        /// "$3.42".
+        pub fn usd(micro: u64) -> String {
+            format!("${:.2}", micro as f64 / 1e6)
+        }
+
+        /// "950", "12k", "1.2M".
+        pub fn tokens(count: u64) -> String {
+            match count {
+                0..1_000 => count.to_string(),
+                1_000..1_000_000 => format!("{}k", count / 1_000),
+                _ => format!("{:.1}M", count as f64 / 1e6),
+            }
+        }
+
+        /// Each turn with its time. A line written before `session_cost_micro_usd` existed (commit
+        /// 94f0b26) has it 0 and `cost_micro_usd` holding the session's running total, so its
+        /// turn's part is the difference from the previous such line, as `scripts/usage-report.py`
+        /// counts it.
+        fn turns<'a>(
+            lines: impl Iterator<Item = (u64, usize, Option<&'a TurnUsage>, bool)>,
+            adapter: &str,
+        ) -> Vec<Turn> {
+            let mut running = 0;
+            lines
+                .map(|(unix_ms, part, usage, ping)| {
+                    let agent = agent_of(usage, adapter);
+                    let legacy = usage.is_some_and(|usage| usage.session_cost_micro_usd == 0);
+                    let usage = usage.cloned().unwrap_or_default();
+                    let mut cost = usage.cost_micro_usd;
+                    if legacy {
+                        cost = cost.checked_sub(running).unwrap_or(cost);
+                        running = usage.cost_micro_usd;
+                    }
+                    Turn {
+                        unix_ms,
+                        part,
+                        agent,
+                        usage: Usage {
+                            cost_micro_usd: cost,
+                            input_tokens: usage.input_tokens,
+                            cache_read_tokens: usage.cache_read_tokens,
+                            cache_creation_tokens: usage.cache_creation_tokens,
+                            output_tokens: usage.output_tokens,
+                            turns: 1,
+                            pings: u64::from(ping),
+                        },
+                    }
+                })
+                .collect()
+        }
+
+        type Stamp = Vec<Option<(u64, SystemTime)>>;
+        type Turns = Arc<Vec<Turn>>;
+
+        /// A cached log not asked for in this long is dropped at the next read of a log.
+        const CACHE_IDLE: std::time::Duration = std::time::Duration::from_secs(600);
+
+        struct Entry {
+            stamp: Stamp,
+            turns: Turns,
+            used: Instant,
+        }
+
+        /// ^ Each log's turns, read again only when one of its files changed size or mtime: the web
+        /// server and the TUI ask for them on every poll. A log that nobody asked for in
+        /// `CACHE_IDLE` (a task or project that is gone, a project the view left) leaves it, so a
+        /// long session over many projects does not keep every log it ever saw.
+        static CACHE: Mutex<Option<HashMap<PathBuf, Entry>>> = Mutex::new(None);
+
+        /// The cache, also after a panic while it was held: an entry is whole or absent.
+        fn cache() -> std::sync::MutexGuard<'static, Option<HashMap<PathBuf, Entry>>> {
+            CACHE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+
+        fn cached(files: &[PathBuf], read: impl FnOnce() -> Vec<Turn>) -> Turns {
+            let stamp: Stamp = files
+                .iter()
+                .map(|path| {
+                    let meta = std::fs::metadata(path).ok()?;
+                    Some((meta.len(), meta.modified().ok()?))
+                })
+                .collect();
+            let key = files[files.len() - 1].clone();
+            if let Some(entry) = cache().get_or_insert_default().get_mut(&key) {
+                if entry.stamp == stamp {
+                    entry.used = Instant::now();
+                    return entry.turns.clone();
+                }
+            }
+            let turns = Arc::new(read());
+            let mut cache = cache();
+            let map = cache.get_or_insert_default();
+            map.retain(|_, entry| entry.used.elapsed() < CACHE_IDLE);
+            map.insert(
+                key,
+                Entry {
+                    stamp,
+                    turns: turns.clone(),
+                    used: Instant::now(),
+                },
+            );
+            turns
+        }
+
+        /// The worker turns of a task: its log's `result`, `ping` and `review` lines. A line from before
+        /// `adapter` counts under the task's adapter. ref: docs/tasks.md "Usage"
+        fn task_turns(dir: &TaskDir) -> Turns {
+            cached(&[dir.file(store::LOG_FILE)], || {
+                let log = dir.read_log().unwrap_or_default();
+                let adapter = dir
+                    .read_record()
+                    .map(|record| record.adapter)
+                    .unwrap_or_default();
+                let lines = log.iter().filter_map(|entry| match &entry.event {
+                    LogEvent::Result { usage, step, .. } => {
+                        let part = step
+                            .as_deref()
+                            .and_then(|step| {
+                                PARTS[..PART_OTHER].iter().position(|part| *part == step)
+                            })
+                            .unwrap_or(PART_OTHER);
+                        Some((entry.unix_ms, part, usage.as_ref(), false))
+                    }
+                    // ^ A keep-warm ping is no step's work. ref: docs/tasks.md "Context rotation"
+                    LogEvent::Ping { usage } => {
+                        Some((entry.unix_ms, PART_OTHER, usage.as_ref(), true))
+                    }
+                    // ^ The review job's call. ref: docs/tasks.md "Review"
+                    LogEvent::Review { usage, .. } => {
+                        Some((entry.unix_ms, PART_REVIEW, usage.as_ref(), false))
+                    }
+                    _ => None,
+                });
+                turns(lines, &adapter)
+            })
+        }
+
+        /// A task's whole usage.
+        pub fn task(dir: &TaskDir) -> Usage {
+            Usage::since(&task_turns(dir), 0)
+        }
+
+        /// The lead's turns: its replies and pings in both log files. A line from before `adapter`
+        /// is `unknown`: no record tells which agent the lead ran then.
+        fn chat_turns(dir: &ChatDir) -> Turns {
+            cached(&dir.log_files(), || {
+                chat_log_turns(&dir.read_log().unwrap_or_default())
+            })
+        }
+
+        fn chat_log_turns(log: &[ChatEntry]) -> Vec<Turn> {
+            let lines = log.iter().filter_map(|entry| match &entry.event {
+                ChatEvent::Reply { usage, .. } => {
+                    Some((entry.unix_ms, PART_MANAGER, usage.as_ref(), false))
+                }
+                ChatEvent::Ping { usage } => {
+                    Some((entry.unix_ms, PART_MANAGER, usage.as_ref(), true))
+                }
+                _ => None,
+            });
+            turns(lines, "")
+        }
+
+        /// How many days the project's usage covers, today included.
+        const DAYS: usize = 7;
+        /// The earliest a period reaches back: a 7-day limit window can start before the 7 days'
+        /// first midnight.
+        const SINCE_MAX_MS: u64 = 8 * DAY_MS;
+
+        /// The local midnight that starts the 7 days, today included.
+        fn week_start(now_ms: u64) -> u64 {
+            let mut week = local_midnight_ms(now_ms);
+            for _ in 1..DAYS {
+                week = local_midnight_ms(week.saturating_sub(1));
+            }
+            week
+        }
+
+        /// When `filter`'s period starts. A limit window not in `limits` has reset and its next one
+        /// starts with Claude's next turn, so it holds none yet.
+        fn start(filter: &Filter, now_ms: u64, limits: &[LimitState]) -> u64 {
+            let window = |kind: &str| {
+                limits
+                    .iter()
+                    .flat_map(|limit| &limit.windows)
+                    .find(|window| window.kind == kind)
+                    .and_then(|window| window.start_ms)
+                    .unwrap_or(now_ms)
+            };
+            let since = match filter.period {
+                None | Some(Period::Week) => week_start(now_ms),
+                Some(Period::Today) => local_midnight_ms(now_ms),
+                Some(Period::FiveHour) => window("five_hour"),
+                Some(Period::SevenDay) => window("seven_day"),
+            };
+            since.max(now_ms.saturating_sub(SINCE_MAX_MS))
+        }
+
+        /// Workers and lead apart, over one window.
+        #[derive(Debug, Clone, Copy, Default, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct Window {
+            workers: Usage,
+            manager: Usage,
+        }
+
+        /// One day: its cost per `PARTS` and its token use.
+        #[derive(Debug, Clone, Copy, Default)]
+        struct Day {
+            day_ms: u64,
+            costs: [u64; PARTS.len()],
+            usage: Usage,
+        }
+
+        /// What `project` and `all` sum: the windows, the days from the filter's start (newest
+        /// first), the filter's whole slice, and the agents of the 7 days.
+        #[derive(Debug, Clone, Default)]
+        struct Spend {
+            today: Window,
+            week: Window,
+            days: Vec<Day>,
+            total: Usage,
+            agents: BTreeSet<String>,
+        }
+
+        impl Spend {
+            fn add(&mut self, other: &Spend) {
+                for (mine, theirs) in [
+                    (&mut self.today, &other.today),
+                    (&mut self.week, &other.week),
+                ] {
+                    mine.workers.add(&theirs.workers);
+                    mine.manager.add(&theirs.manager);
+                }
+                self.days.resize(other.days.len(), Day::default());
+                for (mine, theirs) in self.days.iter_mut().zip(&other.days) {
+                    mine.day_ms = theirs.day_ms;
+                    for (cost, other) in mine.costs.iter_mut().zip(theirs.costs) {
+                        *cost += other;
+                    }
+                    mine.usage.add(&theirs.usage);
+                }
+                self.total.add(&other.total);
+                self.agents.extend(other.agents.iter().cloned());
+            }
+
+            fn report(&self) -> SpendReport {
+                SpendReport {
+                    today: self.today,
+                    week: self.week,
+                    days: self
+                        .days
+                        .iter()
+                        .map(|day| DayReport {
+                            day_ms: day.day_ms,
+                            parts: PARTS
+                                .iter()
+                                .zip(day.costs)
+                                .filter(|(_, cost)| *cost > 0)
+                                .map(|(part, cost)| (part.to_string(), cost))
+                                .collect(),
+                            usage: day.usage,
+                        })
+                        .collect(),
+                }
+            }
+        }
+
+        /// A spend: today's and the week's windows, and each day's.
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct SpendReport {
+            pub today: Window,
+            pub week: Window,
+            pub days: Vec<DayReport>,
+        }
+
+        /// One day: the cost of each part (workers, lead, ...) that spent, and the day's usage.
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct DayReport {
+            pub day_ms: u64,
+            pub parts: std::collections::BTreeMap<String, u64>,
+            pub usage: Usage,
+        }
+
+        /// The granted projects' spend of a filter (`all`).
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct AllReport {
+            #[serde(flatten)]
+            pub spend: SpendReport,
+            pub total: Usage,
+            pub agents: BTreeSet<String>,
+            pub projects: Vec<ProjectCost>,
+            pub limits: Vec<LimitState>,
+        }
+
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct ProjectCost {
+            pub name: String,
+            pub cost_micro_usd: u64,
+        }
+
+        /// Claude's limit state (`limits`).
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct LimitState {
+            pub agent: &'static str,
+            pub as_of_ms: Option<u64>,
+            pub status: String,
+            pub windows: Vec<LimitWindow>,
+        }
+
+        #[derive(Debug, Clone, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct LimitWindow {
+            pub kind: String,
+            pub status: String,
+            /// 0 to 1, when known.
+            pub utilization: Option<f64>,
+            pub resets_ms: u64,
+            pub start_ms: Option<u64>,
+        }
+
+        /// The project's spend: see `Spend`. The windows follow the filter's agent and hands; the
+        /// days and the total also `since`, the period's `start`. A task not updated since then had
+        /// no turn in them and is not read.
+        fn spend(project_id: &str, now_ms: u64, filter: &Filter, since: u64) -> Spend {
+            let today = local_midnight_ms(now_ms);
+            let week = week_start(now_ms);
+            let mut starts = vec![today];
+            while starts[starts.len() - 1] > since {
+                starts.push(local_midnight_ms(
+                    starts[starts.len() - 1].saturating_sub(1),
+                ));
+            }
+            let mut sum = Spend {
+                days: starts
+                    .iter()
+                    .map(|day_ms| Day {
+                        day_ms: *day_ms,
+                        ..Day::default()
+                    })
+                    .collect(),
+                ..Spend::default()
+            };
+            let add = |sum: &mut Spend, turns: &[Turn]| {
+                let (mut on_today, mut on_week) = (Usage::default(), Usage::default());
+                for turn in turns {
+                    if turn.unix_ms >= week && !sum.agents.contains(&*turn.agent) {
+                        if let Some((adapter, _)) = turn.agent.split_once('/') {
+                            sum.agents.insert(adapter.to_string());
+                        }
+                        sum.agents.insert(turn.agent.to_string());
+                    }
+                    if !filter.takes(turn) {
+                        continue;
+                    }
+                    if turn.unix_ms >= today {
+                        on_today.add(&turn.usage);
+                    }
+                    if turn.unix_ms >= week {
+                        on_week.add(&turn.usage);
+                    }
+                    if turn.unix_ms >= since {
+                        if let Some(day) = starts.iter().position(|start| turn.unix_ms >= *start) {
+                            sum.days[day].costs[turn.part] += turn.usage.cost_micro_usd;
+                            sum.days[day].usage.add(&turn.usage);
+                        }
+                        sum.total.add(&turn.usage);
+                    }
+                }
+                (on_today, on_week)
+            };
+            for (dir, record) in project_tasks(project_id).unwrap_or_default() {
+                if record.is_ok_and(|record| record.updated_unix_ms >= since.min(week)) {
+                    let (today, week) = add(&mut sum, &task_turns(&dir));
+                    sum.today.workers.add(&today);
+                    sum.week.workers.add(&week);
+                }
+            }
+            let manager = ChatDir::main(project_id)
+                .ok()
+                .flatten()
+                .map(|dir| chat_turns(&dir))
+                .unwrap_or_default();
+            (sum.today.manager, sum.week.manager) = add(&mut sum, &manager);
+            sum
+        }
+
+        /// The project's spend today (since local midnight) and in the last 7 days from a local
+        /// midnight, workers and lead apart, and per day (newest first) by `PARTS`.
+        pub fn project(project_id: &str, now_ms: u64) -> SpendReport {
+            spend(project_id, now_ms, &Filter::default(), week_start(now_ms)).report()
+        }
+
+        /// `project`'s spend of `filter` summed over `projects` (name, task store id), plus `total`
+        /// (the filter's slice), `agents` (each adapter and `adapter/model` of the 7 days, for the
+        /// agent choice), `projects` (each one's cost in the slice, the dearest first; one that spent
+        /// nothing has no row) and `limits` (see `limits`). ref: docs/web-client-tasks.md "Usage"
+        pub fn all(projects: &[(String, String)], now_ms: u64, filter: &Filter) -> AllReport {
+            let mut sum = Spend::default();
+            let mut rows: Vec<(String, u64)> = Vec::new();
+            let limits = limits(now_ms);
+            let since = start(filter, now_ms, &limits);
+            for (name, store) in projects {
+                let each = spend(store, now_ms, filter, since);
+                sum.add(&each);
+                if each.total.cost_micro_usd > 0 {
+                    rows.push((name.clone(), each.total.cost_micro_usd));
+                }
+            }
+            rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            AllReport {
+                spend: sum.report(),
+                total: sum.total,
+                agents: sum.agents,
+                projects: rows
+                    .into_iter()
+                    .map(|(name, cost_micro_usd)| ProjectCost {
+                        name,
+                        cost_micro_usd,
+                    })
+                    .collect(),
+                limits,
+            }
+        }
+
+        /// How long each of Claude's limit windows lasts, by the kind `rate_limit_info` names.
+        const WINDOWS: [(&str, u64); 2] = [("five_hour", 5 * 3_600_000), ("seven_day", 7 * DAY_MS)];
+
+        /// Claude's newest limit state (`store::rate_limit` of the `claude` account; Pi reports none):
+        /// `[{agent, as_of_ms, status, windows}]`, each window `{kind, status, utilization,
+        /// resets_ms, start_ms}` that has not reset yet. `utilization` (0 to 1) and `start_ms`
+        /// (`resets_ms` less the window's length) only when known. Empty with no record or none left.
+        /// ref: docs/tasks.md "Usage"
+        pub fn limits(now_ms: u64) -> Vec<LimitState> {
+            let Some(record) = store::rate_limit("claude", now_ms) else {
+                return Vec::new();
+            };
+            let info = &record["info"];
+            let window = |kind: &str, each: &Value| {
+                let resets_ms = each["resetsAt"].as_u64()?.checked_mul(1000)?;
+                (resets_ms > now_ms).then(|| {
+                    let length = WINDOWS.iter().find(|(name, _)| *name == kind);
+                    LimitWindow {
+                        kind: kind.to_string(),
+                        status: each["status"].as_str().unwrap_or("").to_string(),
+                        utilization: each["utilization"].as_f64(),
+                        resets_ms,
+                        start_ms: length.map(|(_, length)| resets_ms.saturating_sub(*length)),
+                    }
+                })
+            };
+            // ^ Claude Code 2.1.316 names each window in `unifiedWindows`; an older line names one.
+            let windows: Vec<LimitWindow> = match info["unifiedWindows"].as_object() {
+                Some(each) => each
+                    .iter()
+                    .filter_map(|(kind, each)| window(kind, each))
+                    .collect(),
+                None => info["rateLimitType"]
+                    .as_str()
+                    .and_then(|kind| window(kind, info))
+                    .into_iter()
+                    .collect(),
+            };
+            if windows.is_empty() {
+                return Vec::new();
+            }
+            vec![LimitState {
+                agent: "claude",
+                as_of_ms: record["unix_ms"].as_u64(),
+                status: info["status"].as_str().unwrap_or("").to_string(),
+                windows,
+            }]
+        }
+
+        /// The start of `now_ms`'s day in this machine's zone; 24 hours back when that cannot be told.
+        pub fn local_midnight_ms(now_ms: u64) -> u64 {
+            let fallback = now_ms.saturating_sub(DAY_MS);
+            let Some(mut tm) = i64::try_from(now_ms / 1000)
+                .ok()
+                .and_then(crate::routine::local::local_tm)
+            else {
+                return fallback;
+            };
+            (tm.tm_hour, tm.tm_min, tm.tm_sec) = (0, 0, 0);
+            tm.tm_isdst = -1;
+            // SAFETY: tm is a valid, filled struct.
+            let midnight = unsafe { libc::mktime(&mut tm) };
+            u64::try_from(midnight).map_or(fallback, |secs| secs * 1000)
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub mod view {
+    //! Read-side views of a project's tasks, shared by `wsx task` and the web client.
+    //! ref: docs/tasks.md "Ledger", docs/web-client-tasks.md
+
+    use super::chains::Chains;
+    use super::store::{self, TaskDir, RESULT_FILE};
+    use super::{DeployKind, TaskRecord, TaskState, WaitOn};
+    use crate::model::workspace::TaskConfig;
+    use anyhow::Result;
+    use serde_json::Value;
+
+    pub const MAX_RESULT_READ_BYTES: u64 = 1024 * 1024;
+    /// Paths shown per overlapping task in `show`.
+    const OVERLAP_PATHS_SHOWN: usize = 20;
+    const TITLE_CHARS: usize = 120;
+    /// A hold's reason in a row's few words.
+    const FLOW_REASON_CHARS: usize = 40;
+
+    /// `#4 Fix the login: <what>`, the title cut at 60 characters and the line at 160.
+    fn task_line(task: u32, title: &str, what: &str) -> String {
+        let title = clip(title.trim(), MAX_TITLE_CHARS);
+        let line = if title.is_empty() {
+            format!("#{task} {what}")
+        } else {
+            format!("#{task} {title}: {what}")
+        };
+        clip(&line, NOTICE_CHARS)
+    }
+    const NOTICE_CHARS: usize = 160;
+
+    /// The states a task is reported in: the routine digest and the web's "Since you left" line
+    /// list each task that entered one. `Landed` is the last.
+    const REPORTED_STATES: [TaskState; 3] =
+        [TaskState::Ready, TaskState::Failed, TaskState::Landed];
+
+    /// Task states the lead hears about: the reported ones, a closed task and a task that waits
+    /// for anyone but the owner's hand (not a task the owner works on by hand).
+    pub fn is_event(record: &TaskRecord) -> bool {
+        match record.state {
+            TaskState::Waiting => !record.waits_on(WaitOn::Hand),
+            TaskState::Closed => true,
+            state => REPORTED_STATES.contains(&state),
+        }
+    }
+
+    /// What a project's digest says since `after_ms`: each task that became ready, failed or
+    /// landed, in its latest state (`failed` names the first check that did not pass), and the
+    /// last deploy and release (docs/tasks.md "Routines").
+    pub fn digest_lines(project_id: &str, after_ms: u64) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (dir, record) in project_tasks(project_id).unwrap_or_default() {
+            let Ok(record) = record else { continue };
+            if record.updated_unix_ms <= after_ms || !REPORTED_STATES.contains(&record.state) {
+                continue;
+            }
+            let what = match record.state {
+                TaskState::Failed => read_result(&dir)
+                    .and_then(|result| {
+                        check_outcomes(&result)
+                            .into_iter()
+                            .find(|(_, outcome)| *outcome != "passed")
+                            .map(|(command, outcome)| format!("failed: {command} {outcome}"))
+                    })
+                    .unwrap_or_else(|| "failed".into()),
+                TaskState::Ready => "ready for review".into(),
+                _ => "landed".into(),
+            };
+            let title = readable_title(&dir, &record).unwrap_or_default();
+            lines.push(task_line(record.id, &title, &what));
+        }
+        let deploys = store::read_deploys(project_id).unwrap_or_default();
+        for (kind, word) in [
+            (DeployKind::Deploy, "deployed"),
+            (DeployKind::Release, "released"),
+        ] {
+            if let Some(deploy) = deploys.iter().rev().find(|deploy| {
+                deploy.kind == kind && deploy.exit == Some(0) && deploy.unix_ms > after_ms
+            }) {
+                lines.push(format!("{word} {}", short_commit(&deploy.commit)));
+            }
+        }
+        lines
+    }
+
+    /// A commit's first 12 characters, as every answer and row names it.
+    pub fn short_commit(commit: &str) -> &str {
+        commit.get(..12).unwrap_or(commit)
+    }
+
+    /// The first line of `text`, at most `chars` characters in all: a longer line keeps
+    /// `chars - 1` of them, without trailing space, and an ellipsis.
+    pub fn clip(text: &str, chars: usize) -> String {
+        let line = text.lines().next().unwrap_or_default();
+        match line.chars().count() <= chars {
+            true => line.to_string(),
+            false if chars == 0 => String::new(),
+            false => {
+                let cut: String = line.chars().take(chars - 1).collect();
+                format!("{}…", cut.trim_end())
+            }
+        }
+    }
+
+    /// A task's `result.json` as the file holds it: none when it is missing or unreadable.
+    pub fn read_result_file(dir: &TaskDir) -> Option<super::ResultFile> {
+        dir.read_file(RESULT_FILE, MAX_RESULT_READ_BYTES)
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    }
+
+    /// A task's `result.json`, or none when it is missing or unreadable.
+    pub fn read_result(dir: &TaskDir) -> Option<Value> {
+        dir.read_file(RESULT_FILE, MAX_RESULT_READ_BYTES)
+            .ok()
+            .flatten()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    }
+
+    /// What wsx ran on the task's latest revision, each check as `passed`, `failed` or
+    /// `timed out`: the lead states these, not the worker's words (docs/tasks.md "Ledger").
+    /// A task whose work resolves a landing conflict: its last conflict came after its last
+    /// revision. ref: docs/tasks.md "Landing"
+    pub fn resolving_conflict(dir: &TaskDir) -> bool {
+        dir.last_event(|event| match event {
+            super::LogEvent::Conflict { .. } => Some(true),
+            super::LogEvent::Revision { .. } => Some(false),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(false)
+    }
+
+    pub fn check_outcomes(result: &Value) -> Vec<(String, &'static str)> {
+        result["checks"]
+            .as_array()
+            .map(|checks| {
+                checks
+                    .iter()
+                    .map(|check| {
+                        let outcome = if check["timed_out"].as_bool() == Some(true) {
+                            "timed out"
+                        } else if check["exit"].as_i64() == Some(0) {
+                            "passed"
+                        } else {
+                            "failed"
+                        };
+                        (
+                            clip(check["command"].as_str().unwrap_or_default(), 120),
+                            outcome,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The longest `task new --title`. ref: docs/tasks.md "Store"
+    pub const MAX_TITLE_CHARS: usize = 60;
+    const MAX_MODEL_BYTES: usize = 256;
+
+    /// A `--title` as given, trimmed; refused when empty, too long or with control characters.
+    const MAX_HOLD_CHARS: usize = 240;
+
+    /// Why a task is held: one line in plain words. ref: docs/tasks.md "Hold"
+    pub fn checked_hold(reason: &str) -> Result<String> {
+        let reason = reason.trim();
+        if reason.is_empty()
+            || reason.chars().count() > MAX_HOLD_CHARS
+            || reason.chars().any(char::is_control)
+        {
+            anyhow::bail!("a hold reason is one line of 1 to {MAX_HOLD_CHARS} characters");
+        }
+        Ok(reason.to_string())
+    }
+
+    /// The thread a task belongs to (`task new --thread`): a topic's key, `reply-<id>` or `message-<id>`.
+    pub fn checked_topic(key: &str) -> Result<super::chat_host::Thread> {
+        key.parse::<super::chat_host::Thread>()
+            .map_err(|_| anyhow::anyhow!("a thread is `reply-<id>` or `message-<id>`, not {key}"))
+    }
+
+    /// The thread whose root is, or holds, the message or reply `key` names in `dir`'s log: the lead
+    /// names the reply it is at, which may be one inside a thread, and the task belongs to that thread.
+    pub fn topic_root(dir: &store::ChatDir, key: &str) -> Result<super::chat_host::Thread> {
+        let (super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id)) =
+            checked_topic(key)?;
+        topic_in(&dir.read_holding(store::FIRST_READ_BYTES, &[id])?, key)
+    }
+
+    fn topic_in(
+        log: &[super::chat_host::ChatEntry],
+        key: &str,
+    ) -> Result<super::chat_host::Thread> {
+        let root = checked_topic(key)?;
+        let (super::chat_host::Thread::Message(id) | super::chat_host::Thread::Reply(id)) = root;
+        let Some(entry) = log.iter().find(|entry| entry.id() == Some(id)) else {
+            anyhow::bail!("{key} is not in this chat");
+        };
+        Ok(entry.thread().unwrap_or(root))
+    }
+
+    /// The thread a task made now belongs to without `--thread`, by the lead's running turn:
+    /// - the owner's messages name it, when all are in one thread (the main chat's messages are each a
+    ///   thread's root); messages in several threads are refused, since only the lead knows which one
+    ///   the task is for;
+    /// - else the one task the turn's events are all about names it: that task's topic;
+    /// - else none: the lead's reply that announces the task roots its topic, and files it there when
+    ///   it is written (`chat::file_tasks`).
+    ///
+    /// ref: docs/tasks.md "Chat host"
+    pub fn default_topic(dir: &store::ChatDir) -> Result<Option<super::chat_host::Thread>> {
+        let project = &dir.project_id;
+        topic_of_turn(&dir.read_log()?, |task| {
+            store::TaskDir::open(project, task)
+                .ok()?
+                .read_record()
+                .ok()?
+                .topic
+        })
+    }
+
+    /// The topic of the turn that runs at the end of `log` (`default_topic`; the migration reads the
+    /// log up to a task's creation). `topic_of`: the topic of a task by its number.
+    pub fn topic_of_turn(
+        log: &[super::chat_host::ChatEntry],
+        topic_of: impl Fn(u32) -> Option<super::chat_host::Thread>,
+    ) -> Result<Option<super::chat_host::Thread>> {
+        let mut places: Vec<super::chat_host::Thread> = Vec::new();
+        for place in turn_places(log) {
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+        match places.as_slice() {
+        [] => Ok(match super::chat_host::event_tasks_of_turn(log).as_slice() {
+            [task] => topic_of(*task),
+            _ => None,
+        }),
+        [place] => Ok(Some(*place)),
+        _ => anyhow::bail!(
+            "this turn answers messages in {}: name the thread the task is for with `--thread <reply-id|message-id>`; no task was created",
+            places.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+        ),
+    }
+    }
+
+    /// The thread a task the owner makes by hand belongs to: where the owner wrote newest, in the
+    /// main chat's log up to now (no lead's turn names one). None before the owner wrote anything.
+    pub fn home_topic(log: &[super::chat_host::ChatEntry]) -> Option<super::chat_host::Thread> {
+        use super::chat_host::{Author, ChatEvent};
+        let newest = log.iter().rev().find_map(|entry| match &entry.event {
+            ChatEvent::Message {
+                id,
+                from: Author::Owner,
+                ..
+            } => Some(*id),
+            _ => None,
+        })?;
+        topic_in(log, &format!("message-{newest}")).ok()
+    }
+
+    /// The thread each owner message of the turn that runs at the end of `log` is in, oldest message
+    /// first. The last is where the owner wrote newest (the migration's choice among several).
+    pub fn turn_places(log: &[super::chat_host::ChatEntry]) -> Vec<super::chat_host::Thread> {
+        super::chat_host::owner_messages_of_turn(log)
+            .into_iter()
+            .filter_map(|id| topic_in(log, &format!("message-{id}")).ok())
+            .collect()
+    }
+
+    /// At most this many expected path globs per task, each at most this many bytes.
+    pub const MAX_FILES: usize = 64;
+    const MAX_FILE_BYTES: usize = 256;
+
+    /// `globs` added to `kept`: each relative to the checkout, without `..`, a valid glob.
+    /// ref: docs/tasks.md "Store"
+    pub fn checked_files(kept: &[String], globs: &[String]) -> Result<Vec<String>> {
+        let mut files = kept.to_vec();
+        for glob in globs {
+            let glob = glob.trim().trim_start_matches("./");
+            if glob.is_empty() || glob.len() > MAX_FILE_BYTES {
+                anyhow::bail!("--files '{glob}' is empty or longer than {MAX_FILE_BYTES} bytes");
+            }
+            if glob.starts_with('/') || glob.split('/').any(|part| part == "..") {
+                anyhow::bail!("--files '{glob}' is not relative to the checkout or has '..'");
+            }
+            if glob.chars().any(char::is_control) {
+                anyhow::bail!("--files '{glob}' has control characters");
+            }
+            glob::Pattern::new(glob)
+                .map_err(|error| anyhow::anyhow!("--files '{glob}': {error}"))?;
+            if !files.iter().any(|kept| kept == glob) {
+                files.push(glob.to_string());
+            }
+        }
+        if files.len() > MAX_FILES {
+            anyhow::bail!("a task has at most {MAX_FILES} --files globs");
+        }
+        Ok(files)
+    }
+
+    pub fn checked_title(title: &str) -> Result<String> {
+        let title = title.trim();
+        if title.is_empty() {
+            anyhow::bail!("the title is empty");
+        }
+        if title.chars().count() > MAX_TITLE_CHARS {
+            anyhow::bail!("the title is longer than {MAX_TITLE_CHARS} characters");
+        }
+        if title.chars().any(char::is_control) {
+            anyhow::bail!("the title has control characters");
+        }
+        Ok(title.to_string())
+    }
+
+    /// The name the web shows: the `--title`, else the first sentence of the worker's latest
+    /// summary, else `title` (docs/web-client-tasks.md). Events, the ledger and a pull request
+    /// keep `title`, which a worker's words never change.
+    pub fn readable_title(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
+        if record.title.is_some() {
+            return title(dir, record);
+        }
+        summary_sentence(dir).or_else(|| title(dir, record))
+    }
+
+    /// The first sentence of the worker's latest summary, at most 120 characters.
+    fn summary_sentence(dir: &TaskDir) -> Option<String> {
+        let summary = read_result(dir)
+            .and_then(|file| Some(file.get("result")?.get("summary")?.as_str()?.to_string()))?;
+        Some(first_sentence(&summary))
+            .filter(|sentence| !sentence.is_empty())
+            .map(|sentence| clip(&sentence, TITLE_CHARS))
+    }
+
+    /// A worker model named by `task new --model`: one word of at most 256 bytes, as
+    /// `tasks.agent.model` allows. ref: docs/tasks.md "Config"
+    pub fn checked_model(model: &str) -> Result<String> {
+        if model.is_empty() {
+            anyhow::bail!("the model is empty");
+        }
+        if model.len() > MAX_MODEL_BYTES {
+            anyhow::bail!("the model is longer than {MAX_MODEL_BYTES} bytes");
+        }
+        if model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            anyhow::bail!("the model must be one word");
+        }
+        // ^ It becomes the value of claude's `--model`; a leading dash would read as an option.
+        if model.starts_with('-') {
+            anyhow::bail!("the model must not start with '-'");
+        }
+        Ok(model.to_string())
+    }
+
+    /// The task's title: its `--title`, else the first line of its prompt (at most 120 characters),
+    /// shown without a leading `Owner <words>:`, which is how the lead's prompts open. Only the
+    /// shown title changes; the record and the prompt keep what was written. ref: docs/tasks.md "Store"
+    pub fn title(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
+        if let Some(title) = &record.title {
+            return Some(match owner_lead(title) {
+                Some((_, rest)) if !rest.is_empty() => rest.to_string(),
+                _ => title.clone(),
+            });
+        }
+        dir.prompt().ok().flatten().map(|prompt| {
+            let mut lines = prompt
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty());
+            let first = lines.next().unwrap_or_default();
+            let line = match owner_lead(first) {
+                Some((_, rest)) if !rest.is_empty() => rest,
+                // ^ A bare `Owner report (what it is about):` names its subject in the brackets.
+                Some((lead, _)) => bracketed(lead).or_else(|| lines.next()).unwrap_or(first),
+                None => first,
+            };
+            line.chars().take(TITLE_CHARS).collect()
+        })
+    }
+
+    /// The first sentence of the first line of `text`: up to a `.`, `!` or `?` followed by a
+    /// space or the end ("Did x. Then y" → "Did x."): a title.
+    fn first_sentence(text: &str) -> String {
+        let line = text.trim().lines().next().unwrap_or_default().trim();
+        let end = line.char_indices().find(|&(index, mark)| {
+            matches!(mark, '.' | '!' | '?')
+                && line[index + mark.len_utf8()..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+        });
+        end.map_or(line, |(index, mark)| &line[..index + mark.len_utf8()])
+            .to_string()
+    }
+
+    /// The longest lead-in before the colon, as in `Owner report (UX failures in how a task asks):`.
+    const OWNER_LEAD_CHARS: usize = 80;
+
+    /// A line opening `Owner <words>:` as its words and the text after the colon (maybe empty);
+    /// `None` for anything else, such as `Owner: Alice's tool`. A colon inside brackets, or one
+    /// without a space after it (`http://`), is part of the words.
+    fn owner_lead(line: &str) -> Option<(&str, &str)> {
+        let rest = line.strip_prefix("Owner ")?;
+        let mut depth = 0i32;
+        let colon = rest.char_indices().find_map(|(at, char)| {
+            match char {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ':' if depth <= 0
+                    && rest[at + 1..]
+                        .chars()
+                        .next()
+                        .is_none_or(char::is_whitespace) =>
+                {
+                    return Some(at)
+                }
+                _ => {}
+            }
+            None
+        })?;
+        let lead = rest[..colon].trim();
+        if !lead.starts_with(char::is_alphanumeric) || lead.chars().count() > OWNER_LEAD_CHARS {
+            return None;
+        }
+        Some((lead, rest[colon + 1..].trim()))
+    }
+
+    /// `report (UX failures)` → `UX failures`.
+    fn bracketed(lead: &str) -> Option<&str> {
+        let inner = lead[lead.find('(')? + 1..].strip_suffix(')')?.trim();
+        (!inner.is_empty()).then_some(inner)
+    }
+
+    /// The agent a task runs on now: its adapter and the model of its current step
+    /// (`turn_model`). ref: docs/tasks.md "Agents"
+    pub fn task_agent(record: &TaskRecord, settings: &TaskConfig) -> Agent {
+        Agent {
+            adapter: record.adapter.clone(),
+            model: turn_model(record, settings).to_string(),
+            effort: record.effort.clone(),
+        }
+    }
+
+    /// An agent: the adapter, the model and the effort it runs on.
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Agent {
+        pub adapter: String,
+        pub model: String,
+        pub effort: String,
+    }
+
+    /// The agent the lead's turns run on: `chats::runs_on`. ref: docs/tasks.md "Agents"
+    pub fn chat_agent(dir: &store::ChatDir, settings: &TaskConfig) -> Agent {
+        let runs = super::chats::runs_on(dir, settings);
+        Agent {
+            adapter: runs.adapter,
+            model: runs.model,
+            effort: settings.chats_effort.clone(),
+        }
+    }
+
+    /// The agent a project's chats run on unless they name their own: the lead's, as the
+    /// New chat form's Default.
+    pub fn default_agent(settings: &TaskConfig) -> Agent {
+        Agent {
+            adapter: settings.chats_adapter.clone(),
+            model: settings.chats_model.clone(),
+            effort: settings.chats_effort.clone(),
+        }
+    }
+
+    /// An `agent` field in few words: `sonnet high`, `pi/qwen high`. The web client writes the
+    /// same (`agentWords` in `web/task-words.js`).
+    pub fn agent_label(agent: &Value) -> Option<String> {
+        let model = agent["model"].as_str().filter(|model| !model.is_empty())?;
+        let adapter = agent["adapter"].as_str().unwrap_or_default();
+        let label = match adapter {
+            "claude" => model.to_string(),
+            _ => format!("{adapter}/{model}"),
+        };
+        Some(
+            match agent["effort"].as_str().filter(|effort| !effort.is_empty()) {
+                Some(effort) => format!("{label} {effort}"),
+                None => label,
+            },
+        )
+    }
+
+    /// The owner's actions on a task that its state allows; the web's buttons and the TUI's keys
+    /// read this and no client makes its own rule. The host still decides; this only picks what
+    /// is offered. `status_kind` is the status's `kind`.
+    /// - `land`: a ready task with no pending approval of its own.
+    /// - `hand`, `handback`: take a build over in its working copy and give it back
+    ///   (docs/tasks.md "By hand").
+    /// - `answer`: the owner talks to the lead: a wait for the owner or a failure.
+    ///
+    /// Hold stays a command for the lead: the owner's message to the worker goes
+    /// through the lead (docs/web-client-tasks.md "Task in its topic").
+    pub fn owner_actions(
+        state: TaskState,
+        waiting: Option<WaitOn>,
+        status_kind: Option<&str>,
+    ) -> Vec<&'static str> {
+        let mut actions = Vec::new();
+        if (matches!(waiting, Some(WaitOn::Owner)) && status_kind != Some("after"))
+            || state == TaskState::Failed
+        {
+            actions.push("answer");
+        }
+        match (state, waiting) {
+            (TaskState::Waiting, Some(WaitOn::Hand)) => actions.push("handback"),
+            (TaskState::Ready, _) => {
+                // ^ A pending approval of this task is the owner's deed to decide: no second
+                // button for the same land beside Approve.
+                if status_kind != Some("approval") {
+                    // ^ A ready task that changed nothing ends with a plain close.
+                    actions.push(match status_kind {
+                        Some("unchanged") => "close",
+                        _ => "land",
+                    });
+                }
+                actions.push("hand");
+            }
+            (TaskState::Working | TaskState::Waiting | TaskState::Failed, _) => {
+                actions.push("hand")
+            }
+            (TaskState::Checking | TaskState::Landed | TaskState::Closed, _) => {}
+        }
+        actions
+    }
+
+    /// The `wsx task` argv that runs owner action `action` on task `task`, for the actions that run
+    /// as a command (`hand`, `handback`); the web and the TUI both use it.
+    pub fn action_argv(action: &str, task: u64) -> Vec<String> {
+        let mut argv = vec!["task".to_string(), action.to_string(), task.to_string()];
+        if action == "handback" {
+            argv[1] = "hand".into();
+            argv.push("--back".into());
+        }
+        argv
+    }
+
+    pub fn task_summary(dir: &TaskDir, record: &TaskRecord) -> TaskSummary {
+        TaskSummary {
+            id: record.id,
+            state: record.state,
+            title: title(dir, record),
+            branch: record.branch.clone(),
+            revision: record.revision,
+            parent: record.parent,
+            updated_unix_ms: record.updated_unix_ms,
+        }
+    }
+
+    /// A task in few fields: what every list and a task's own page start from.
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct TaskSummary {
+        pub id: u32,
+        pub state: TaskState,
+        pub title: Option<String>,
+        pub branch: String,
+        pub revision: u32,
+        pub parent: Option<u32>,
+        pub updated_unix_ms: u64,
+    }
+
+    /// Every task of a project with its record, or the error that hid it. A task whose folder
+    /// is removed while the list is read is left out.
+    pub fn project_tasks(project_id: &str) -> Result<Vec<(TaskDir, Result<TaskRecord>)>> {
+        let root = store::project_dir(project_id)?;
+        let mut tasks = Vec::new();
+        for id in store::task_numbers(project_id)? {
+            let dir = match TaskDir::open(project_id, id) {
+                Ok(dir) => dir,
+                Err(_) if !root.join(id.to_string()).exists() => continue,
+                Err(error) => return Err(error),
+            };
+            let record = dir.read_record();
+            if record.is_err() && !dir.path.exists() {
+                continue;
+            }
+            tasks.push((dir, record));
+        }
+        Ok(tasks)
+    }
+
+    /// The tasks that name `parent` with `task new --into`, in number order.
+    /// ref: docs/tasks.md "Parent tasks"
+    pub fn children(project_id: &str, parent: u32) -> Result<Vec<(TaskDir, TaskRecord)>> {
+        Ok(project_tasks(project_id)?
+            .into_iter()
+            .filter_map(|(dir, record)| record.ok().map(|record| (dir, record)))
+            .filter(|(_, record)| record.parent == Some(parent))
+            .collect())
+    }
+
+    /// Where a task stands among the others and where it goes, the one read every view shows:
+    /// `held` (the reason), `after` (`{task, because}`), `parent`, `into` (while open, the branch it
+    /// lands into: the default branch or `#<parent>`), `step` (`{name, at, of}` while it works on a
+    /// workflow step), `place` (`chains::Place`: root, under, depth, holds, band, sibling; the
+    /// order of every list) and `phrase`, the row's few words that the status label (`status`) does
+    /// not say already: "build 2/3 · frees #482", "after #453", "held: deploy freeze",
+    /// "2/4 landed, 1 working", "queued 12 min". Empty for a finished task.
+    /// `records` are the project's tasks. ref: docs/tasks.md "Where a task goes"
+    pub fn flow(
+        record: &TaskRecord,
+        records: &[&TaskRecord],
+        status: &super::status::Status,
+        chains: &Chains,
+    ) -> Flow {
+        let place = chains.place(record.id);
+        let open = record.state.is_open();
+        let children: Vec<&TaskRecord> = records
+            .iter()
+            .copied()
+            .filter(|other| other.parent == Some(record.id))
+            .collect();
+        let into = open.then(|| {
+            record.parent.map_or_else(
+                || record.default_branch.clone(),
+                |parent| format!("#{parent}"),
+            )
+        });
+        let hold = record.hold.as_deref().filter(|_| open);
+        let after = record.after.as_ref().filter(|_| open);
+        let step = record
+            .steps
+            .get(record.step as usize)
+            .filter(|_| record.state == TaskState::Working);
+        let mut phrase: Vec<String> = Vec::new();
+        if let Some(hold) = hold {
+            let reason = clip(hold.trim_end_matches('.'), FLOW_REASON_CHARS);
+            // ^ The label "Held" says the word already.
+            phrase.push(match status.kind {
+                "held" => reason,
+                _ => format!("held: {reason}"),
+            });
+        }
+        if let Some(after) = after {
+            // ^ The label "Waiting for #m to land" names the task; the reason is what the row adds.
+            phrase.push(match status.kind {
+                "after" => super::status::kind_words(after.because).to_string(),
+                _ => format!("after #{}", after.task),
+            });
+        }
+        // ^ How long its checks have waited in the queue (`Holder::Queue`); the label names the queue.
+        if let Some(on) = status
+            .waits_on
+            .filter(|on| on.kind == super::status::Holder::Queue)
+        {
+            phrase.push(format!(
+                "queued {}",
+                super::status::span(super::now_unix_ms().saturating_sub(on.since_unix_ms))
+            ));
+        }
+        // ^ A working task's label already names its step (`status::working`): said once.
+        if let Some(step) = step.filter(|_| record.state != TaskState::Working) {
+            phrase.push(format!(
+                "{} {}/{}",
+                step.name,
+                record.step + 1,
+                record.steps.len()
+            ));
+        }
+        // ^ What lands when this does: the tasks that wait for it, and how many more behind them.
+        if open && !status.waited_by.is_empty() {
+            let direct = status.waited_by.len() as u32;
+            let mut frees = match direct {
+                1..=2 => format!(
+                    "frees {}",
+                    task_list_plain(status.waited_by.iter().map(|w| w.task))
+                ),
+                _ => format!("frees {direct} tasks"),
+            };
+            if let Some(later) = place
+                .map(|place| place.holds)
+                .filter(|holds| *holds > direct)
+            {
+                frees.push_str(&format!(" +{} later", later - direct));
+            }
+            phrase.push(frees);
+        }
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        for child in children
+            .iter()
+            .filter(|child| open && child.state.is_open())
+        {
+            let word = child.state.as_str();
+            match counts.iter_mut().find(|(state, _)| *state == word) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((word, 1)),
+            }
+        }
+        if open && !children.is_empty() {
+            let total = children
+                .iter()
+                .filter(|child| child.state != TaskState::Closed)
+                .count();
+            let landed = children
+                .iter()
+                .filter(|child| child.state == TaskState::Landed)
+                .count();
+            let mut words = vec![format!("{landed}/{total} landed")];
+            words.extend(
+                counts
+                    .iter()
+                    .map(|(state, count)| format!("{count} {state}")),
+            );
+            phrase.push(words.join(", "));
+        }
+        // ^ A child says which of its parent's parts it is; the parent's number is the branch it lands into.
+        match (place.and_then(|place| place.sibling), into.as_ref()) {
+            (Some(sibling), Some(into)) => {
+                phrase.push(format!("step {}/{} of {into}", sibling.at, sibling.of))
+            }
+            (None, Some(into))
+                if record.parent.is_some()
+                    || matches!(record.state, TaskState::Working | TaskState::Checking) =>
+            {
+                phrase.push(format!("into {into}"))
+            }
+            _ => {}
+        }
+        Flow {
+            held: hold.map(str::to_owned),
+            after: after.map(|after| FlowAfter {
+                task: after.task,
+                because: super::status::kind_words(after.because),
+            }),
+            parent: record.parent,
+            into,
+            step: step.map(|step| FlowStep {
+                name: step.name.clone(),
+                at: record.step + 1,
+                of: record.steps.len(),
+            }),
+            place: place.copied(),
+            // ^ Who it waits on (`status::waits_on`): clients group and word by it, never derive it.
+            waits_on: status.waits_on,
+            phrase: phrase.join(" · "),
+        }
+    }
+
+    /// Where a task stands among the others and where it goes (`flow`).
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Flow {
+        pub held: Option<String>,
+        pub after: Option<FlowAfter>,
+        pub parent: Option<u32>,
+        pub into: Option<String>,
+        pub step: Option<FlowStep>,
+        pub place: Option<super::chains::Place>,
+        pub waits_on: Option<super::status::WaitsOn>,
+        pub phrase: String,
+    }
+
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct FlowAfter {
+        pub task: u32,
+        pub because: &'static str,
+    }
+
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct FlowStep {
+        pub name: String,
+        pub at: u32,
+        pub of: usize,
+    }
+
+    /// Refuse to `act` on a task while it has open children, naming them.
+    pub fn refuse_open_children(project_id: &str, parent: u32, act: &str) -> Result<()> {
+        let open: Vec<u32> = children(project_id, parent)?
+            .into_iter()
+            .filter(|(_, record)| record.state.is_open())
+            .map(|(_, record)| record.id)
+            .collect();
+        if !open.is_empty() {
+            anyhow::bail!(
+                "task t{parent} has open child tasks {}; land or close them before you {act} it",
+                task_list(open)
+            );
+        }
+        Ok(())
+    }
+
+    /// `#a #b`: task numbers in a row's few words.
+    fn task_list_plain(ids: impl IntoIterator<Item = u32>) -> String {
+        ids.into_iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// `#a, #b` for an error or a chat line that names tasks. At most `TASK_LIST_SHOWN` numbers show:
+    /// a longer list reads `#a, #b, #c … #y, #z (297 tasks)`, so a release that lands hundreds of
+    /// tasks is one short line.
+    pub fn task_list(ids: impl IntoIterator<Item = u32>) -> String {
+        const TASK_LIST_SHOWN: usize = 6;
+        let named: Vec<String> = ids.into_iter().map(|id| format!("#{id}")).collect();
+        if named.len() <= TASK_LIST_SHOWN {
+            return named.join(", ");
+        }
+        format!(
+            "{} … {} ({} tasks)",
+            named[..3].join(", "),
+            named[named.len() - 2..].join(", "),
+            named.len()
+        )
+    }
+
+    /// The other open tasks whose paths meet this task's. A task's paths are the ones its
+    /// revisions changed plus its declared `files` globs; `declared` marks a meeting found only
+    /// through a glob. Changed paths are capped per record, so `complete` is false when either
+    /// side kept fewer paths than it changed. ref: docs/tasks.md "Store"
+    pub fn overlaps(record: &TaskRecord, others: &[&TaskRecord], with_paths: bool) -> Vec<Overlap> {
+        let mine: std::collections::HashSet<&str> =
+            record.paths.iter().map(String::as_str).collect();
+        let rows: Vec<Overlap> = others
+            .iter()
+            // ^ A parent and its children always share paths: not an overlap.
+            .filter(|other| {
+                other.id != record.id
+                    && other.state.is_open()
+                    && record.parent != Some(other.id)
+                    && other.parent != Some(record.id)
+            })
+            .filter_map(|other| {
+                let mut common: Vec<&str> = other
+                    .paths
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|path| mine.contains(path))
+                    .collect();
+                let declared = common.is_empty();
+                if declared {
+                    common = declared_meetings(&record.files, &record.paths, other);
+                }
+                if common.is_empty() {
+                    return None;
+                }
+                let complete = record.paths.len() as u32 == record.paths_total
+                    && other.paths.len() as u32 == other.paths_total;
+                Some(Overlap {
+                    id: other.id,
+                    count: common.len(),
+                    complete,
+                    declared,
+                    paths: with_paths.then(|| {
+                        common
+                            .iter()
+                            .take(OVERLAP_PATHS_SHOWN)
+                            .map(|path| path.to_string())
+                            .collect()
+                    }),
+                })
+            })
+            .collect();
+        rows
+    }
+
+    /// An open task that meets this one's paths (`overlaps`).
+    #[derive(Debug, Clone, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Overlap {
+        pub id: u32,
+        pub count: usize,
+        pub complete: bool,
+        /// The meeting is by declared files, not by changed paths.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub declared: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub paths: Option<Vec<String>>,
+    }
+
+    /// The globs of `files`, a task not made yet, that meet `other`'s files or changed paths, by
+    /// the rule of `overlaps`. ref: docs/tasks.md "Lead"
+    pub fn meetings<'a>(files: &'a [String], other: &TaskRecord) -> Vec<&'a str> {
+        declared_meetings(files, &[], other)
+    }
+
+    /// The globs `files` and paths `paths` of a task that meet one of `other`'s through a
+    /// declared glob.
+    fn declared_meetings<'a>(
+        files: &'a [String],
+        paths: &'a [String],
+        other: &TaskRecord,
+    ) -> Vec<&'a str> {
+        fn entries<'b>(
+            files: &'b [String],
+            paths: &'b [String],
+        ) -> impl Iterator<Item = (&'b str, bool)> {
+            let globs = files.iter().map(|glob| (glob.as_str(), true));
+            globs.chain(paths.iter().map(|path| (path.as_str(), false)))
+        }
+        entries(files, paths)
+            .filter(|&(mine, my_glob)| {
+                entries(&other.files, &other.paths)
+                    .any(|(their, their_glob)| (my_glob || their_glob) && meet(mine, their))
+            })
+            .map(|(mine, _)| mine)
+            .collect()
+    }
+
+    /// Whether two path globs can name a common path. A literal also covers what is under it
+    /// (`docs` meets `docs/tasks.md`); two wildcard globs meet when their literal heads and
+    /// tails agree, which can report a meeting that no real path makes.
+    pub fn meet(a: &str, b: &str) -> bool {
+        const WILD: [char; 3] = ['*', '?', '['];
+        let under = |path: &str, dir: &str| {
+            path == dir
+                || path
+                    .strip_prefix(dir)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let matches = |glob: &str, path: &str| {
+            let options = glob::MatchOptions {
+                require_literal_separator: true,
+                ..Default::default()
+            };
+            let head = &glob[..glob.find(WILD).unwrap_or(glob.len())];
+            glob::Pattern::new(glob).is_ok_and(|pattern| {
+                std::iter::successors(Some(path), |path| path.rsplit_once('/').map(|(dir, _)| dir))
+                    .any(|path| pattern.matches_with(path, options))
+            }) || under(head.trim_end_matches('/'), path)
+        };
+        match (a.contains(WILD), b.contains(WILD)) {
+            (false, false) => under(a, b) || under(b, a),
+            (true, false) => matches(a, b),
+            (false, true) => matches(b, a),
+            (true, true) => {
+                let (head_a, head_b) = (&a[..a.find(WILD).unwrap()], &b[..b.find(WILD).unwrap()]);
+                let (tail_a, tail_b) = (
+                    &a[a.rfind(WILD).unwrap() + 1..],
+                    &b[b.rfind(WILD).unwrap() + 1..],
+                );
+                (head_a.starts_with(head_b) || head_b.starts_with(head_a))
+                    && (tail_a.ends_with(tail_b) || tail_b.ends_with(tail_a))
+            }
+        }
+    }
+
+    /// The model a turn of `record` runs on. The plan turn (a task with no steps, or the step named
+    /// `plan`) runs on the model the task was asked for (`record.model`). A later turn runs on
+    /// `tasks.agent.model` when that model is one of `tasks.agent.planOnlyModels`; the setting
+    /// belongs to its adapter, so another adapter's task keeps its own model.
+    pub fn turn_model<'a>(record: &'a TaskRecord, settings: &'a TaskConfig) -> &'a str {
+        let plan_turn = record
+            .steps
+            .get(record.step as usize)
+            .is_none_or(|step| step.name == "plan");
+        let moves = !plan_turn
+            && record.adapter == settings.adapter
+            && settings
+                .plan_only_models
+                .iter()
+                .any(|name| is_model(&record.model, name));
+        match moves {
+            true => &settings.model,
+            false => &record.model,
+        }
+    }
+
+    /// Whether `model` is `name`, as an alias (`fable`) or an id (`claude-fable-5-2`, `fable-5`),
+    /// whatever the case.
+    pub fn is_model(model: &str, name: &str) -> bool {
+        let model = model.to_ascii_lowercase();
+        let model = model.strip_prefix("claude-").unwrap_or(&model);
+        let name = name.to_ascii_lowercase();
+        model
+            .strip_prefix(&name)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
     }
 }
 

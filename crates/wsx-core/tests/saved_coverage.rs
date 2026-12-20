@@ -54,11 +54,6 @@ const OTHER: &[(&str, usize, &str)] = &[
         4,
         "a chat's goal.md and closed mark",
     ),
-    (
-        "wsx-core/src/task/copy.rs",
-        2,
-        "a copy's seed mark and a text log",
-    ),
     // Typed files with no row yet: each needs a sample, a fixture and a read test.
     (
         "wsx-core/src/media_store.rs",
