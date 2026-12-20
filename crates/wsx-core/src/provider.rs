@@ -149,6 +149,53 @@ pub fn is_remote(adapter: &str, model: &str) -> bool {
     for_model(adapter, model).is_some_and(|provider| !provider.local)
 }
 
+/// What switching a conversation's adapter/model does to its cached prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheImpact {
+    /// True only when the exact adapter/model pair is unchanged, so a resumed conversation's
+    /// provider cache prefix stays valid.
+    pub preserves_cache: bool,
+    /// Plain-language explanation of why the cache survives or will be rebuilt.
+    pub reason: String,
+}
+
+/// Whether a model may run a private workstream. Named providers carry their locality; the
+/// built-in local-model floor uses the `llama-wsx/` namespace.
+pub fn is_local(adapter: &str, model: &str) -> bool {
+    for_model(adapter, model).is_some_and(|provider| provider.local)
+        || (adapter == "pi" && model.starts_with("llama-wsx/"))
+}
+
+/// The context impact of switching from one adapter/model to another.
+pub fn switch_impact(
+    from_adapter: &str,
+    from_model: &str,
+    to_adapter: &str,
+    to_model: &str,
+) -> CacheImpact {
+    if from_adapter == to_adapter && from_model == to_model {
+        return CacheImpact {
+            preserves_cache: true,
+            reason: "same adapter and model; the cached conversation is kept".into(),
+        };
+    }
+    let from_provider = id_of(from_adapter, from_model);
+    let to_provider = id_of(to_adapter, to_model);
+    let reason = if from_adapter == to_adapter && from_provider == to_provider {
+        format!(
+            "model changed from {from_model} to {to_model} within provider {to_provider}; provider prompt caches are keyed by model, so the cached prefix will be rebuilt"
+        )
+    } else {
+        format!(
+            "provider changed from {from_adapter}/{from_provider} to {to_adapter}/{to_provider}; cached prefixes are provider-specific and will not be reused"
+        )
+    };
+    CacheImpact {
+        preserves_cache: false,
+        reason,
+    }
+}
+
 /// Limits used to turn a provider's context window into concrete renewal thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextLimits {
@@ -295,5 +342,28 @@ mod tests {
             context_decision(Some(provider), 600_000, 61 * MINUTE_MS, limits).action,
             ContextAction::Renew
         );
+    }
+    #[test]
+    fn switching_models_preserves_cache_only_for_the_same_pair() {
+        let same = switch_impact(
+            "pi",
+            "opencode-go/kimi-k3.1-pro",
+            "pi",
+            "opencode-go/kimi-k3.1-pro",
+        );
+        assert!(same.preserves_cache);
+        let model = switch_impact(
+            "pi",
+            "opencode-go/kimi-k3.1-pro",
+            "pi",
+            "opencode-go/deepseek-v4-pro",
+        );
+        assert!(!model.preserves_cache);
+        assert!(model.reason.contains("within provider opencode-go"));
+        let provider = switch_impact("claude", "opus", "pi", "opencode-go/kimi-k3.1-pro");
+        assert!(!provider.preserves_cache);
+        assert!(provider.reason.contains("provider changed"));
+        assert!(is_local("pi", "llama-wsx/lfm3-coding"));
+        assert!(!is_local("pi", "opencode-go/kimi-k3.1-pro"));
     }
 }

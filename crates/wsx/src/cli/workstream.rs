@@ -161,6 +161,68 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 json,
             )
         }
+        super::WorkstreamCmd::SwitchModel {
+            workstream,
+            lead,
+            adapter,
+            model,
+            effort,
+            level,
+        } => {
+            if lead == workstream.is_some() {
+                bail!("pass exactly one of --workstream <id> or --lead");
+            }
+            let now = now_ms();
+            let mut state = load_existing(&store, &project_id, &_name)?;
+            let outcome = if lead {
+                let mut next = state.settings.default_agent.clone();
+                next.adapter = adapter;
+                next.model = model;
+                if let Some(effort) = effort {
+                    next.effort = effort;
+                }
+                if let Some(level) = level {
+                    next.level = level;
+                }
+                state.switch_lead_agent(next, now)?
+            } else {
+                let id = workstream.context("missing workstream id")?;
+                let mut next = state
+                    .workstream(id)
+                    .context("unknown workstream")?
+                    .agent
+                    .clone();
+                next.adapter = adapter;
+                next.model = model;
+                if let Some(effort) = effort {
+                    next.effort = effort;
+                }
+                if let Some(level) = level {
+                    next.level = level;
+                }
+                state.switch_workstream_agent(id, next, now)?
+            };
+            store.save(&mut state, now)?;
+            if json {
+                print_json(&outcome)?;
+            } else {
+                let target = match outcome.workstream {
+                    Some(id) => format!("workstream #{id}"),
+                    None => "lead".into(),
+                };
+                println!(
+                    "{target}: {}/{} -> {}/{} ({:?})",
+                    outcome.previous.adapter,
+                    outcome.previous.model,
+                    outcome.current.adapter,
+                    outcome.current.model,
+                    outcome.context_action
+                );
+                if let Some(warning) = &outcome.warning {
+                    println!("warning: {warning}");
+                }
+            }
+        }
         super::WorkstreamCmd::Status => {
             let Some(state) = store.load(&project_id)? else {
                 if json {

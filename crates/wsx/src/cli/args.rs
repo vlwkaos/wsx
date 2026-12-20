@@ -158,6 +158,25 @@ pub enum WorkstreamCmd {
         #[arg(long = "tag")]
         tags: Vec<String>,
     },
+    /// Switch a workstream's model (or the project lead's with --lead), preserving cache when compatible
+    SwitchModel {
+        /// The workstream whose model changes
+        #[arg(long, conflicts_with = "lead")]
+        workstream: Option<u64>,
+        /// Change the project lead's default model instead of a workstream
+        #[arg(long, conflicts_with = "workstream")]
+        lead: bool,
+        #[arg(long)]
+        adapter: String,
+        #[arg(long)]
+        model: String,
+        /// New effort; omitted keeps the current effort
+        #[arg(long)]
+        effort: Option<String>,
+        /// New capability level; omitted keeps the current level
+        #[arg(long)]
+        level: Option<u8>,
+    },
     /// Dispatch the next context-affinity batch on the single lane; prints its prompt
     Dispatch,
     /// Dispatch (or take a running batch) and run one real worker turn in its worktree

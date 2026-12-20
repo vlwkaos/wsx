@@ -6,7 +6,7 @@
 
 use super::model::*;
 use super::scheduler;
-use crate::provider::ContextAction;
+use crate::provider::{self, ContextAction};
 use anyhow::{ensure, Result};
 
 /// Where an owner message is written. A message without a workstream goes to Front and is routed
@@ -38,6 +38,23 @@ pub enum DispatchOutcome {
         context_action: ContextAction,
         context_generation: u32,
     },
+}
+
+/// Result of changing the model of one workstream or the project lead.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SwitchOutcome {
+    /// The changed workstream, or none for the project's Front lead.
+    pub workstream: Option<ObjectId>,
+    pub lead: bool,
+    pub previous: AgentSpec,
+    pub current: AgentSpec,
+    pub preserves_cache: bool,
+    /// A clear warning when the next conversation will lose its cached prefix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+    /// What happens to the adapter conversation at the next batch boundary.
+    pub context_action: ContextAction,
+    pub context_generation: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -986,6 +1003,118 @@ impl ProjectState {
         Ok(ws.context.generation)
     }
 
+    /// Change one workstream's adapter/model. The cached conversation is kept only when the exact
+    /// adapter/model pair is unchanged; any other switch returns a cache-bust warning and renews
+    /// from the stored handoff at the next batch boundary. Refuses while a batch is running.
+    pub fn switch_workstream_agent(
+        &mut self,
+        workstream: ObjectId,
+        mut next: AgentSpec,
+        now_ms: u64,
+    ) -> Result<SwitchOutcome> {
+        let ws = self
+            .workstream(workstream)
+            .ok_or_else(|| anyhow::anyhow!("unknown workstream {workstream}"))?;
+        ensure!(
+            ws.state != WorkstreamState::Active,
+            "workstream {workstream} has a running batch"
+        );
+        if ws.privacy == Privacy::Private && !provider::is_local(&next.adapter, &next.model) {
+            anyhow::bail!(
+                "a private workstream only reaches local models; {} on {} is remote",
+                next.model,
+                next.adapter
+            );
+        }
+        if next.level == 0 {
+            next.level = default_level();
+        }
+        let previous = ws.agent.clone();
+        if previous == next {
+            let action = ContextAction::Keep;
+            let generation = ws.context.generation;
+            return Ok(SwitchOutcome {
+                workstream: Some(workstream),
+                lead: false,
+                previous,
+                current: next,
+                preserves_cache: true,
+                warning: None,
+                context_action: action,
+                context_generation: generation,
+            });
+        }
+        let impact = provider::switch_impact(
+            &previous.adapter,
+            &previous.model,
+            &next.adapter,
+            &next.model,
+        );
+        let ws = self.workstream_mut(workstream).expect("checked");
+        let (action, generation) = if impact.preserves_cache {
+            (ContextAction::Keep, ws.context.generation)
+        } else {
+            ws.context.session_id = None;
+            ws.context.tokens = 0;
+            ws.context.generation = ws.context.generation.saturating_add(1);
+            (ContextAction::Renew, ws.context.generation)
+        };
+        ws.context.last_active_ms = now_ms;
+        ws.agent = next.clone();
+        ws.updated_ms = now_ms;
+        Ok(SwitchOutcome {
+            workstream: Some(workstream),
+            lead: false,
+            previous,
+            current: next,
+            preserves_cache: impact.preserves_cache,
+            warning: (!impact.preserves_cache).then(|| {
+                format!(
+                    "{}; the next batch will renew from this workstream's handoff instead of reusing the cached conversation",
+                    impact.reason
+                )
+            }),
+            context_action: action,
+            context_generation: generation,
+        })
+    }
+
+    /// Change the project lead's default adapter/model. The lead starts each turn fresh today,
+    /// so this records the change and warns when the next turn will use a different cache namespace.
+    pub fn switch_lead_agent(&mut self, mut next: AgentSpec, now_ms: u64) -> Result<SwitchOutcome> {
+        if next.level == 0 {
+            next.level = default_level();
+        }
+        let previous = self.settings.default_agent.clone();
+        let impact = provider::switch_impact(
+            &previous.adapter,
+            &previous.model,
+            &next.adapter,
+            &next.model,
+        );
+        self.settings.default_agent = next.clone();
+        let _ = now_ms;
+        Ok(SwitchOutcome {
+            workstream: None,
+            lead: true,
+            previous,
+            current: next,
+            preserves_cache: impact.preserves_cache,
+            warning: (!impact.preserves_cache).then(|| {
+                format!(
+                    "{}; the lead's next turn starts a fresh conversation",
+                    impact.reason
+                )
+            }),
+            context_action: if impact.preserves_cache {
+                ContextAction::Keep
+            } else {
+                ContextAction::Renew
+            },
+            context_generation: 0,
+        })
+    }
+
     /// Whether the lead may act on files/commands for this direct turn.
     pub fn lead_may_direct_write(&self, owner_requested: bool, private_project: bool) -> bool {
         self.settings
@@ -1460,5 +1589,65 @@ mod tests {
         assert!(
             matches!(state.item(state.items[0].id).unwrap().placement, ItemPlacement::Queued { workstream } if workstream == b)
         );
+    }
+    #[test]
+    fn model_switch_warns_and_renews_when_cache_would_bust() {
+        let mut state = coordinator();
+        let ws = state.create_workstream("Auth", "Auth", default_agent(), Privacy::Public, 0);
+        state
+            .owner_message_workstream(ws, "do", None, None, vec![], vec![], 1)
+            .unwrap();
+        let (outcome, _) = state.dispatch_batch(10);
+        let batch = match outcome {
+            DispatchOutcome::Started { batch, .. } => batch,
+            _ => panic!(),
+        };
+        state
+            .complete_batch(
+                batch,
+                BatchResult {
+                    session_id: Some("s1".into()),
+                    context_tokens: 10_000,
+                    ..BatchResult::default()
+                },
+                20,
+            )
+            .unwrap();
+        // Same model: cache is preserved, session remains.
+        let same = state
+            .switch_workstream_agent(ws, default_agent(), 21)
+            .unwrap();
+        assert!(same.preserves_cache && same.warning.is_none());
+        assert_eq!(
+            state.workstream(ws).unwrap().context.session_id.as_deref(),
+            Some("s1")
+        );
+        // Different model: warns, renews, and clears the cached session.
+        let mut next = default_agent();
+        next.adapter = "pi".into();
+        next.model = "opencode-go/kimi-k3.1-pro".into();
+        let switched = state.switch_workstream_agent(ws, next.clone(), 22).unwrap();
+        assert!(!switched.preserves_cache);
+        assert!(switched
+            .warning
+            .as_deref()
+            .unwrap()
+            .contains("renew from this workstream's handoff"));
+        assert_eq!(switched.context_action, ContextAction::Renew);
+        assert_eq!(switched.context_generation, 1);
+        let ws = state.workstream(ws).unwrap();
+        assert!(ws.context.session_id.is_none());
+        assert_eq!(ws.context.tokens, 0);
+        assert_eq!(ws.agent.model, "opencode-go/kimi-k3.1-pro");
+    }
+
+    #[test]
+    fn private_workstreams_refuse_remote_model_switches() {
+        let mut state = coordinator();
+        let ws =
+            state.create_workstream("Private", "Private", default_agent(), Privacy::Private, 0);
+        let mut remote = default_agent();
+        remote.model = "opencode-go/kimi-k3.1-pro".into();
+        assert!(state.switch_workstream_agent(ws, remote, 1).is_err());
     }
 }
