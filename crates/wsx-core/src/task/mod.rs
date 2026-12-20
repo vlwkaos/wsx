@@ -5,7 +5,6 @@
 //! host runs it is the only writer; the CLI writes only before the host starts
 //! and after it has exited.
 
-pub mod build;
 pub mod chat;
 pub mod chats;
 pub mod copy;
@@ -40,8 +39,6 @@ pub mod chat_host;
 pub mod ledger;
 pub use ledger::usage;
 pub mod owner;
-pub mod replace;
-pub mod stall;
 pub mod store;
 pub mod view;
 
@@ -5949,6 +5946,1579 @@ pub mod status {
             1..60 => format!("{minutes} min"),
             60..1440 => format!("{} h {} min", minutes / 60, minutes % 60),
             _ => format!("{} d {} h", minutes / 1440, minutes % 1440 / 60),
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub mod build {
+    //! A checkout's cargo build folder: what a task copy's clone leaves out and what goes stale.
+    //! ref: docs/tasks.md "Build output"
+
+    use anyhow::{Context, Result};
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::os::fd::AsRawFd;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
+
+    /// The sources to clone into each destination: every top-level entry of `source` that `keep`
+    /// names (not `.git`), with `target/<profile>/incremental` left out. A copy builds with
+    /// `CARGO_INCREMENTAL=0` and never reads it, and once main's next build replaces it the
+    /// clone's blocks are the copy's own (5.4 GB for wsx).
+    pub(super) fn clone_groups(
+        source: &Path,
+        copy: &Path,
+        keep: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
+        let mut top = entries(source, |name| name != ".git" && keep(name))?;
+        let target = source.join("target");
+        // ^ Only a real folder is cloned by profile; a `target` link or file is cloned as it is.
+        let folder = fs::symlink_metadata(&target).is_ok_and(|metadata| metadata.is_dir());
+        if folder {
+            top.retain(|entry| entry != &target);
+        }
+        let mut groups = vec![(top, copy.to_path_buf())];
+        if folder && keep("target") {
+            groups.extend(target_groups(&target, &copy.join("target"))?);
+        }
+        groups.retain(|(sources, _)| !sources.is_empty());
+        Ok(groups)
+    }
+
+    /// The groups that clone a build folder into `destination`, without `incremental`.
+    pub(super) fn target_groups(
+        target: &Path,
+        destination: &Path,
+    ) -> Result<Vec<(Vec<PathBuf>, PathBuf)>> {
+        if !fs::symlink_metadata(target).is_ok_and(|metadata| metadata.is_dir()) {
+            return Ok(Vec::new());
+        }
+        let mut groups = Vec::new();
+        let mut plain = Vec::new();
+        for entry in entries(target, |_| true)? {
+            if entry.join("incremental").is_dir() {
+                let destination = destination.join(entry.file_name().unwrap_or_default());
+                groups.push((entries(&entry, |name| name != "incremental")?, destination));
+            } else {
+                plain.push(entry);
+            }
+        }
+        groups.push((plain, destination.to_path_buf()));
+        Ok(groups)
+    }
+
+    /// The project's seed: `<parent>/<repo>-seed`, a clone of the copy whose checks passed last, built
+    /// with the tasks' settings. A new copy clones from it, not from main, so cargo finds main's
+    /// new tree already built (docs/design/parallel-copies.md "What keeps a clone valid").
+    pub fn seed_path(main: &Path) -> Option<PathBuf> {
+        super::copy::working_copy_path_named(main, "seed").ok()
+    }
+
+    /// The file `seed()` writes first into the seed (and into the folder it builds the seed in):
+    /// the seed's identity. Only a folder that holds it is the seed; a project of the user's own
+    /// named `<repo>-seed` has none and is never read, replaced or removed.
+    pub(super) const SEED_MARK: &str = ".wsx-seed";
+
+    /// The seed's identity, when `<repo>-seed` is one wsx made and holds build output.
+    pub(super) fn seed_id(main: &Path) -> Option<String> {
+        let seed = seed_path(main)?;
+        seed.join("target").is_dir().then_some(())?;
+        fs::read_to_string(seed.join(SEED_MARK)).ok()
+    }
+
+    /// The marker a copy gets when its build folder was cloned from the seed: the seed's identity.
+    /// A build folder not built in since holds none of its own blocks, so there is nothing to give
+    /// back; once a land makes another seed, the copy is the only holder of what it built.
+    const SEEDED: &str = ".seeded";
+
+    pub(super) fn mark_seeded(copy: &Path, seed_id: &str) {
+        let target = copy.join("target");
+        if target.is_dir() {
+            let _ = fs::write(target.join(SEEDED), seed_id);
+        }
+    }
+
+    fn built_since_seeded(main: &Path, target: &Path) -> bool {
+        let marker = target.join(SEEDED);
+        let Some(seeded) = fs::metadata(&marker).ok().and_then(|m| m.modified().ok()) else {
+            return true;
+        };
+        if fs::read_to_string(&marker).ok() != seed_id(main) {
+            return true;
+        }
+        fs::read_dir(target)
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .any(|profile| {
+                ["", "deps", ".fingerprint"].iter().any(|folder| {
+                    fs::metadata(profile.path().join(folder))
+                        .ok()
+                        .and_then(|m| m.modified().ok())
+                        .is_some_and(|at| at > seeded)
+                })
+            })
+    }
+
+    /// Give a copy's own build output back: its build folder goes and, when the project has a
+    /// seed, is cloned from it again, so the next build stays warm. False when it could not go.
+    pub fn reset_target(main: &Path, copy: &Path) -> bool {
+        if !built_since_seeded(main, &copy.join("target")) {
+            return false;
+        }
+        if fs::remove_dir_all(copy.join("target")).is_err() {
+            return false;
+        }
+        clone_seeded_target(main, copy);
+        true
+    }
+
+    /// Clone the seed's build folder into `copy`, which has none. Nothing is left of a failed clone.
+    fn clone_seeded_target(main: &Path, copy: &Path) {
+        if let (Some(seed), Some(id)) = (seed_path(main), seed_id(main)) {
+            let cloned = target_groups(&seed.join("target"), &copy.join("target"))
+                .and_then(|groups| super::copy::clone_all(&groups, true));
+            match cloned {
+                Ok(()) => mark_seeded(copy, &id),
+                Err(_) => {
+                    let _ = fs::remove_dir_all(copy.join("target"));
+                }
+            }
+        }
+    }
+
+    /// A copy whose build folder the host removed after its last check (`BuildRemoved`) gets the
+    /// seed's again before it builds, as a new copy does; with no seed it builds from scratch. Does
+    /// nothing for a copy that has a build folder. ref: docs/tasks.md "Build output"
+    pub fn warm(main: &Path, copy: &Path) {
+        if fs::symlink_metadata(copy.join("target")).is_err() {
+            clone_seeded_target(main, copy);
+        }
+    }
+
+    /// Remove the seed once no passing check refreshed it for `drop_after` (never when it is zero), and any
+    /// half-made seed of a host that ended. True when a seed went.
+    pub fn drop_seed(main: &Path, drop_after: Duration) -> bool {
+        let Some(seed) = seed_path(main) else {
+            return false;
+        };
+        let old = |path: &Path, age: Duration| {
+            path.join(SEED_MARK).is_file()
+                && fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|at| SystemTime::now().duration_since(at).ok())
+                    .is_some_and(|since| since >= age)
+        };
+        if let (Some(parent), Some(name)) = (seed.parent(), seed.file_name()) {
+            let half = format!("{}-new-", name.to_string_lossy());
+            for entry in entries(parent, |n| n.starts_with(&half)).unwrap_or_default() {
+                if old(&entry, Duration::from_secs(3600)) {
+                    let _ = crate::fs_util::remove_tree(&entry);
+                }
+            }
+        }
+        !drop_after.is_zero()
+            && old(&seed, drop_after)
+            && crate::fs_util::remove_tree(&seed).is_ok()
+    }
+
+    fn entries(dir: &Path, keep: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
+        let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+            .with_context(|| format!("cannot list {}", dir.display()))?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| keep(&entry.file_name().to_string_lossy()))
+            .map(|entry| entry.path())
+            .collect();
+        entries.sort();
+        Ok(entries)
+    }
+
+    /// Remove the build output in `target/*/deps` that no build of this copy uses, and return
+    /// the bytes it took. Best effort: a file that cannot be read or removed stays.
+    ///
+    /// 1. A unit (`<name>-<hash>`: its rlib, rmeta, binary, `.d` and objects) older than `since`,
+    ///    the copy's birth, when a unit of the same name was built since: the clone's units of
+    ///    main's other settings (main builds incrementally, so its workspace crates and test
+    ///    binaries have other hashes). A wrong guess only costs a rebuild: cargo rebuilds a unit
+    ///    whose output is gone.
+    /// 2. In a unit, the objects of all but the newest rustc session. On macOS the dev profile's
+    ///    `split-debuginfo=unpacked` keeps a binary's `.rcgu.o` files beside it for its debug
+    ///    info, and an incremental build names them by session and never removes the old ones
+    ///    (about 0.2 GB per wsx rebuild). The binary refers only to its last session's objects.
+    pub fn prune(copy: &Path, since: SystemTime) -> u64 {
+        let Ok(profiles) = fs::read_dir(copy.join("target")) else {
+            return 0;
+        };
+        profiles
+            .filter_map(|entry| entry.ok())
+            .map(|entry| prune_deps(&entry.path().join("deps"), since, None))
+            .sum()
+    }
+
+    /// Prune the main checkout's own build folder, a profile only while no cargo holds its lock, and
+    /// return how many `incremental/` folders went. ref: docs/tasks.md "Build output"
+    ///
+    /// 1. An `incremental/<crate>-<hash>` folder that no compile wrote for `drop_after` (zero: off),
+    ///    or for `IDLE_FOR` when `low_disk`. Each package selection, test build and toolchain has
+    ///    its own, which rustc never removes. A wrong guess costs one compile from scratch.
+    /// 2. In `deps`, the objects of old rustc sessions (`prune`'s second rule), and a unit older
+    ///    than `drop_after` with a source that changed since: cargo builds it again before any use.
+    ///    A unit that is only old stays, since a build may still use it.
+    pub fn prune_main(main: &Path, drop_after: Duration, low_disk: bool) -> usize {
+        let now = SystemTime::now();
+        // ^ Zero is off: nothing is older than the epoch.
+        let before = |age: Duration| match age.is_zero() {
+            true => SystemTime::UNIX_EPOCH,
+            false => now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH),
+        };
+        let since = before(drop_after);
+        let unused = before(if low_disk { IDLE_FOR } else { drop_after });
+        let Ok(profiles) = fs::read_dir(main.join("target")) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for profile in profiles.filter_map(|entry| entry.ok()) {
+            let profile = profile.path();
+            let Some(_locks) = cargo_locks(&profile) else {
+                continue;
+            };
+            prune_deps(&profile.join("deps"), since, Some(main));
+            let Ok(folders) = fs::read_dir(profile.join("incremental")) else {
+                continue;
+            };
+            removed += folders
+                .filter_map(|entry| entry.ok())
+                // ^ rustc adds a session folder on each compile, which moves the folder's time.
+                .filter(|entry| {
+                    entry
+                        .metadata()
+                        .and_then(|metadata| metadata.modified())
+                        .is_ok_and(|at| at < unused)
+                })
+                .filter(|entry| fs::remove_dir_all(entry.path()).is_ok())
+                .count();
+        }
+        removed
+    }
+
+    /// Cargo's build locks of a profile folder, held until dropped, so a cargo that starts waits.
+    /// `None` while a cargo holds one, and for a folder with none (no cargo profile). Cargo 1.93
+    /// takes `.cargo-lock`; 1.96 takes `.cargo-build-lock` too.
+    fn cargo_locks(profile: &Path) -> Option<Vec<fs::File>> {
+        let mut held = Vec::new();
+        for name in [".cargo-lock", ".cargo-build-lock"] {
+            let Ok(file) = fs::File::open(profile.join(name)) else {
+                continue;
+            };
+            if !crate::fs_util::flock(file.as_raw_fd(), true).unwrap_or(false) {
+                return None;
+            }
+            held.push(file);
+        }
+        (!held.is_empty()).then_some(held)
+    }
+
+    /// Free disk (MiB) under which the build folders of idle copies go: the cleaner starts below
+    /// this and stops once it is free again. `tasks.reclaimBelowGb` is `reclaim_below_gb`;
+    /// `tasks.minFreeGb` (the refusal) is lower.
+    /// `WSX_TEST_RECLAIM_BELOW_MB` is the task scenario's: its warm-copy sections failed on a Mac
+    /// with 10 GB free, where the real cleaner took the copies they keep (2026-11-28).
+    pub fn reclaim_below_mb(reclaim_below_gb: u64) -> u64 {
+        std::env::var("WSX_TEST_RECLAIM_BELOW_MB")
+            .ok()
+            .and_then(|mb| mb.parse().ok())
+            .unwrap_or(reclaim_below_gb * 1024)
+    }
+
+    /// What a turn needs free: `tasks.minFreeGb` and the build its copy will still write.
+    /// ref: docs/tasks.md "Free disk"
+    pub struct DiskNeed {
+        pub min_mb: u64,
+        /// What a built copy of the project holds: the median of the copies that hold a build, else
+        /// the last one measured. 0: none seen yet.
+        pub expected_mb: u64,
+        /// What this copy has built itself.
+        pub held_mb: u64,
+    }
+
+    impl DiskNeed {
+        pub fn total_mb(&self) -> u64 {
+            self.min_mb + self.expected_mb.saturating_sub(self.held_mb)
+        }
+
+        /// "3.2 GB free of the 7.1 GB a task needs (3 GB minimum + 4.1 GB for its build: ...)".
+        pub fn reason(&self, free_mb: u64) -> String {
+            let gb = |mb: u64| mb as f64 / 1024.0;
+            let mut reason = format!(
+                "{:.1} GB free of the {:.0} GB a task needs",
+                gb(free_mb),
+                gb(self.total_mb()).ceil()
+            );
+            let add = self.total_mb() - self.min_mb;
+            if add > 0 {
+                reason.push_str(&format!(
+                " ({:.0} GB minimum + {:.1} GB for its build: a built copy holds {:.1} GB, this one {:.1} GB)",
+                gb(self.min_mb),
+                gb(add),
+                gb(self.expected_mb),
+                gb(self.held_mb)
+            ));
+            }
+            reason
+        }
+    }
+
+    /// The disk `record`'s copy needs before a turn. `tasks.minFreeGb` 0 turns the check off.
+    pub fn disk_need(record: &super::TaskRecord, min_gb: u64) -> DiskNeed {
+        let held = |record: &super::TaskRecord| {
+            let born = SystemTime::UNIX_EPOCH + Duration::from_millis(record.created_unix_ms);
+            held_bytes(&record.working_copy.join("target"), born) / (1024 * 1024)
+        };
+        if min_gb == 0 {
+            return DiskNeed {
+                min_mb: 0,
+                expected_mb: 0,
+                held_mb: 0,
+            };
+        }
+        let mut built: Vec<u64> = super::view::project_tasks(&record.project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(_, other)| other.ok())
+            .map(|other| held(&other))
+            .filter(|mb| *mb > 0)
+            .collect();
+        built.sort();
+        // ^ The last measure outlives the copies: a reclaim takes their build folders.
+        let remembered = super::store::project_dir(&record.project_id)
+            .map(|dir| dir.join("build-mb"))
+            .ok();
+        let expected_mb = match built.get(built.len() / 2) {
+            Some(mb) => {
+                if let Some(file) = remembered.as_ref().filter(|file| {
+                    fs::read_to_string(file).ok().as_deref() != Some(mb.to_string().as_str())
+                }) {
+                    let _ = fs::write(file, mb.to_string());
+                }
+                *mb
+            }
+            None => remembered
+                .and_then(|file| fs::read_to_string(file).ok())
+                .and_then(|mb| mb.trim().parse().ok())
+                .unwrap_or(0),
+        };
+        DiskNeed {
+            min_mb: min_gb * 1024,
+            expected_mb,
+            held_mb: held(record),
+        }
+    }
+
+    /// The bytes of the files in `dir` written at or after `since`: what a copy built itself. A clone
+    /// keeps its source's modification times, so what the copy was born with does not count.
+    fn held_bytes(dir: &Path, since: SystemTime) -> u64 {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return 0;
+        };
+        entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| match entry.file_type() {
+                Ok(kind) if kind.is_dir() => held_bytes(&entry.path(), since),
+                Ok(kind) if kind.is_file() => entry
+                    .metadata()
+                    .ok()
+                    .filter(|metadata| metadata.modified().is_ok_and(|at| at >= since))
+                    .map_or(0, |metadata| metadata.len()),
+                _ => 0,
+            })
+            .sum()
+    }
+    /// A copy whose build folder nothing touched this long counts as idle.
+    const IDLE_FOR: Duration = Duration::from_secs(30 * 60);
+
+    /// The newest change of a copy's build folder (the folder, each profile and its `deps`), which a
+    /// cargo run in it always moves.
+    fn built_at(target: &Path) -> Option<SystemTime> {
+        let mut newest = fs::metadata(target).ok()?.modified().ok()?;
+        for profile in fs::read_dir(target).ok()?.filter_map(|e| e.ok()) {
+            for folder in [
+                profile.path(),
+                profile.path().join("deps"),
+                profile.path().join(".fingerprint"),
+            ] {
+                if let Some(at) = fs::metadata(&folder).ok().and_then(|m| m.modified().ok()) {
+                    newest = newest.max(at);
+                }
+            }
+        }
+        Some(newest)
+    }
+
+    /// A task that waits on what runs no cargo in its copy (the owner, the plan's go, the disk, the
+    /// load or the check slot) or failed: the low-disk pass may take its build folder at once, not
+    /// only after `IDLE_FOR`. A wait on its own check-run, by hand or on the usage limit (a turn cut
+    /// mid-command) is not parked, and neither is a ready task, whose landing may rerun checks.
+    fn parked(record: &super::TaskRecord) -> bool {
+        use super::{TaskState, WaitOn};
+        match record.state {
+            TaskState::Failed => true,
+            TaskState::Waiting => record.waiting.as_ref().is_some_and(|wait| {
+                matches!(
+                    wait.on,
+                    WaitOn::Owner | WaitOn::Plan | WaitOn::Disk | WaitOn::Load | WaitOn::CheckSlot
+                )
+            }),
+            _ => false,
+        }
+    }
+
+    /// Give back the build output of the project's idle or parked task copies, the longest idle
+    /// first, while `free_mb` stays under `goal_mb`; return the copies cleaned. A cleaned copy
+    /// is cloned from the seed again, or builds from scratch without one. `except` is the copy that asks. ref: docs/tasks.md "Build output"
+    pub fn reclaim(
+        project_id: &str,
+        except: Option<&Path>,
+        goal_mb: u64,
+        free_mb: impl Fn() -> Option<u64>,
+    ) -> Vec<PathBuf> {
+        let now = SystemTime::now();
+        let mut idle: Vec<(SystemTime, PathBuf, PathBuf)> = super::view::project_tasks(project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(_, record)| record.ok())
+            .filter(|record| Some(record.working_copy.as_path()) != except)
+            .filter_map(|record| {
+                let at = built_at(&record.working_copy.join("target"))?;
+                let idle = now.duration_since(at).unwrap_or_default() >= IDLE_FOR;
+                (idle || parked(&record)).then_some((at, record.project_path, record.working_copy))
+            })
+            .collect();
+        idle.sort();
+        let mut cleaned = Vec::new();
+        for (_, main, copy) in idle {
+            if free_mb().is_none_or(|free| free >= goal_mb) {
+                break;
+            }
+            if reset_target(&main, &copy) {
+                cleaned.push(copy);
+            }
+        }
+        cleaned
+    }
+
+    /// Keep at most `warm` of the project's task copies with a build folder, and none idle for
+    /// `drop_after` or longer (none when it is zero): remove the build folder of the others, the
+    /// longest idle first, at any free disk; return the copies cleaned. A copy built within
+    /// `IDLE_FOR` is never cleaned, so a running build keeps its folder. `reclaim` is the low-disk
+    /// pass. ref: docs/tasks.md "Build output"
+    pub fn trim(project_id: &str, warm: usize, drop_after: Duration) -> Vec<PathBuf> {
+        let now = SystemTime::now();
+        let mut built: Vec<(SystemTime, PathBuf, PathBuf)> = super::view::project_tasks(project_id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(_, record)| record.ok())
+            // ^ A copy whose worker or checks run keeps its build folder, however long they take.
+            .filter(|record| {
+                !matches!(
+                    record.state,
+                    super::TaskState::Working | super::TaskState::Checking
+                )
+            })
+            .filter_map(|record| {
+                let at = built_at(&record.working_copy.join("target"))?;
+                Some((at, record.project_path, record.working_copy))
+            })
+            .collect();
+        // ^ Newest first: the first `warm` stay; any older copy goes once it is idle.
+        built.sort_by_key(|b| std::cmp::Reverse(b.0));
+        let mut cleaned = Vec::new();
+        for (rank, (at, main, copy)) in built.into_iter().enumerate() {
+            let idle = now.duration_since(at).unwrap_or_default();
+            let stale = !drop_after.is_zero() && idle >= drop_after;
+            if idle >= IDLE_FOR && (rank >= warm || stale) && reset_target(&main, &copy) {
+                cleaned.push(copy);
+            }
+        }
+        cleaned
+    }
+
+    struct File {
+        path: PathBuf,
+        bytes: u64,
+        modified: SystemTime,
+        /// The rustc session of an incremental object (`<unit>.<cgu>.<session>.rcgu.o`); empty
+        /// for any other file.
+        session: String,
+    }
+
+    /// One `deps`: units older than `since` and the objects of old rustc sessions. Which old unit
+    /// goes: of a task copy (`main` `None`) one whose name was built since, of the main checkout
+    /// one that is `outdated`.
+    fn prune_deps(deps: &Path, since: SystemTime, main: Option<&Path>) -> u64 {
+        let Ok(read) = fs::read_dir(deps) else {
+            return 0;
+        };
+        // ^ name -> hash -> files
+        let mut units: BTreeMap<String, BTreeMap<String, Vec<File>>> = BTreeMap::new();
+        for entry in read.filter_map(|entry| entry.ok()) {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let Some((name, hash, session)) = unit_of(&file_name) else {
+                continue;
+            };
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
+            }
+            units
+                .entry(name)
+                .or_default()
+                .entry(hash)
+                .or_default()
+                .push(File {
+                    path: entry.path(),
+                    bytes: metadata.len(),
+                    modified: metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                    session,
+                });
+        }
+        let newest = |files: &[File]| files.iter().map(|file| file.modified).max();
+        let mut stale = Vec::new();
+        for hashes in units.into_values() {
+            let rebuilt = hashes
+                .values()
+                .any(|files| newest(files).is_some_and(|time| time >= since));
+            for files in hashes.into_values() {
+                let gone = newest(&files)
+                    .filter(|time| *time < since)
+                    .is_some_and(|built| match main {
+                        Some(main) => outdated(&files, main, built),
+                        None => rebuilt,
+                    });
+                if gone {
+                    stale.extend(files);
+                    continue;
+                }
+                // ^ A session reuses the unchanged objects of the one before with their times, so
+                // two sessions can end at the same time: both stay.
+                let mut ends: BTreeMap<&str, SystemTime> = BTreeMap::new();
+                for file in files.iter().filter(|file| !file.session.is_empty()) {
+                    let end = ends.entry(&file.session).or_insert(file.modified);
+                    *end = (*end).max(file.modified);
+                }
+                let last = ends.values().max().copied();
+                let old: Vec<String> = ends
+                    .iter()
+                    .filter(|(_, end)| Some(**end) != last)
+                    .map(|(session, _)| session.to_string())
+                    .collect();
+                stale.extend(files.into_iter().filter(|file| old.contains(&file.session)));
+            }
+        }
+        stale
+            .into_iter()
+            .filter(|file| fs::remove_file(&file.path).is_ok())
+            .map(|file| file.bytes)
+            .sum()
+    }
+
+    /// Whether a source that the unit's dep-info lists (a `<path>:` line, relative to the workspace
+    /// root) changed after the unit was built. A registry dependency's never does.
+    fn outdated(files: &[File], main: &Path, built: SystemTime) -> bool {
+        files
+            .iter()
+            .filter(|file| file.path.extension().is_some_and(|e| e == "d"))
+            .filter_map(|file| fs::read_to_string(&file.path).ok())
+            .any(|dep_info| {
+                dep_info
+                    .lines()
+                    .filter_map(|line| line.strip_suffix(':'))
+                    .any(|source| {
+                        fs::metadata(main.join(source.replace("\\ ", " ")))
+                            .and_then(|metadata| metadata.modified())
+                            .is_ok_and(|changed| changed > built)
+                    })
+            })
+    }
+
+    /// `(name, hash, session)` of a file in `deps`: `lib<name>-<hash>.rlib`, `<name>-<hash>`,
+    /// `<name>-<hash>.d`, `<name>-<hash>.<cgu>.<session>.rcgu.o` (incremental) or
+    /// `<name>-<hash>.<crate>.<cgu>-cgu.<n>.rcgu.o`.
+    fn unit_of(file_name: &str) -> Option<(String, String, String)> {
+        let (stem, rest) = file_name.split_once('.').unwrap_or((file_name, ""));
+        let (name, hash) = stem.rsplit_once('-')?;
+        if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let name = match rest {
+            "rlib" | "rmeta" | "dylib" | "so" | "a" => name.strip_prefix("lib").unwrap_or(name),
+            _ => name,
+        };
+        let session = rest
+            .strip_suffix(".rcgu.o")
+            .and_then(|object| object.split_once('.'))
+            .filter(|(_, session)| !session.contains('.') && !session.contains("-cgu"))
+            .map(|(_, session)| session.to_string())
+            .unwrap_or_default();
+        Some((name.to_string(), hash.to_string(), session))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{held_bytes, parked, prune_main, DiskNeed};
+        use serde_json::json;
+        use std::fs::{self, File};
+        use std::os::fd::AsRawFd;
+        use std::path::Path;
+        use std::time::{Duration, SystemTime};
+
+        fn record(state: &str, on: Option<&str>) -> crate::task::TaskRecord {
+            let mut record = json!({
+                "id": 1, "project": "demo", "project_id": "demo-0a1b2c3d", "project_path": "/p",
+                "default_branch": "main", "base": "abc", "branch": "wsx/t1",
+                "working_copy": "/p-t1", "pane_id": null, "adapter": "claude", "model": "m",
+                "checks": [], "agent_session": null, "state": state, "revision": 0,
+                "created_by": "owner", "created_unix_ms": 1, "updated_unix_ms": 2,
+            });
+            if let Some(on) = on {
+                record["waiting"] = json!({ "on": on, "reason": "because" });
+            }
+            serde_json::from_value(record).unwrap()
+        }
+
+        // ^ The low-disk pass takes a parked copy's build at once; a copy that may run cargo keeps it
+        // until it is idle (2026-12-02: a disk-waiting task's 16 GB stayed while every task waited).
+        #[test]
+        fn only_a_copy_that_runs_no_cargo_is_parked() {
+            for on in ["owner", "plan", "disk", "load", "check_slot"] {
+                assert!(parked(&record("waiting", Some(on))), "{on}");
+            }
+            assert!(parked(&record("failed", None)));
+            for on in ["hand", "check_run", "limit"] {
+                assert!(!parked(&record("waiting", Some(on))), "{on}");
+            }
+            for state in ["working", "checking", "ready", "landed", "closed"] {
+                assert!(!parked(&record(state, None)), "{state}");
+            }
+        }
+
+        // ^ A clone keeps its source's times: only what a copy wrote itself is what it built, and a
+        // copy that built as much as a built copy holds adds nothing.
+        #[test]
+        fn a_copy_holds_what_it_wrote_since_its_birth_and_adds_the_rest() {
+            let tmp = tempfile::tempdir().unwrap();
+            let deps = tmp.path().join("debug/deps");
+            fs::create_dir_all(&deps).unwrap();
+            let born = SystemTime::now() - Duration::from_secs(60);
+            for (name, age) in [("cloned", 3600), ("built", 10)] {
+                let file = File::create(deps.join(name)).unwrap();
+                file.set_len(3 * 1024 * 1024).unwrap();
+                file.set_modified(SystemTime::now() - Duration::from_secs(age))
+                    .unwrap();
+            }
+            assert_eq!(held_bytes(tmp.path(), born), 3 * 1024 * 1024);
+            let need = |held_mb| DiskNeed {
+                min_mb: 3072,
+                expected_mb: 2048,
+                held_mb,
+            };
+            assert_eq!(need(0).total_mb(), 5120);
+            assert_eq!(need(512).total_mb(), 4608);
+            assert_eq!(need(4096).total_mb(), 3072);
+        }
+
+        const HOUR: Duration = Duration::from_secs(60 * 60);
+
+        fn aged(path: &Path, age: Duration) {
+            File::open(path)
+                .unwrap()
+                .set_modified(SystemTime::now() - age)
+                .unwrap();
+        }
+
+        // ^ The main checkout's target/ grew until someone deleted it (5.5 GB of incremental,
+        // 2026-12-10).
+        #[test]
+        fn main_loses_old_build_output_and_keeps_what_builds_use() {
+            let _tmp_main = tempfile::tempdir().unwrap();
+            let main = _tmp_main.path().to_path_buf();
+            let profile = main.join("target/debug");
+            let deps = profile.join("deps");
+            let incremental = profile.join("incremental");
+            fs::create_dir_all(&deps).unwrap();
+            let folders = [("app-old", 48), ("app-today", 2), ("app-now", 0)];
+            for (folder, hours) in folders {
+                fs::create_dir_all(incremental.join(folder).join("s-1")).unwrap();
+                aged(&incremental.join(folder), hours * HOUR);
+            }
+            let unit = |name: &str, hours: u32| {
+                let path = deps.join(name);
+                fs::write(&path, "x").unwrap();
+                aged(&path, hours * HOUR);
+            };
+            // ^ A source changed a day ago: a unit built before it is built again before any use, and
+            // the one built since has the objects of two sessions. A dependency never changes.
+            fs::write(main.join("lib.rs"), "x").unwrap();
+            aged(&main.join("lib.rs"), 36 * HOUR);
+            let dep_info = |name: &str, source: &str, hours: u32| {
+                let path = deps.join(name);
+                fs::write(&path, format!("x.d: {source}\n\n{source}:\n")).unwrap();
+                aged(&path, hours * HOUR);
+            };
+            dep_info("app-1111111111111111.d", "lib.rs", 48);
+            unit("libapp-1111111111111111.rlib", 48);
+            dep_info("app-2222222222222222.d", "lib.rs", 30);
+            unit("app-2222222222222222.cgu.s1.rcgu.o", 31);
+            unit("app-2222222222222222.cgu.s2.rcgu.o", 30);
+            dep_info("dep-3333333333333333.d", "/nowhere/dep.rs", 48);
+            unit("libdep-3333333333333333.rlib", 48);
+            unit("libdep-4444444444444444.rlib", 0);
+            let kept = |folder: &Path| {
+                let mut names: Vec<String> = fs::read_dir(folder)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect();
+                names.sort();
+                names
+            };
+
+            // ^ No cargo lock: not a profile cargo made.
+            assert_eq!(prune_main(&main, 24 * HOUR, true), 0);
+            let lock = profile.join(".cargo-lock");
+            let build = File::create(&lock).unwrap();
+            assert!(crate::fs_util::flock(build.as_raw_fd(), true).unwrap());
+            assert_eq!(prune_main(&main, 24 * HOUR, true), 0, "cargo builds");
+            assert_eq!(kept(&deps).len(), 8);
+            drop(build);
+
+            assert_eq!(prune_main(&main, Duration::ZERO, false), 0);
+            assert_eq!(kept(&incremental), ["app-now", "app-old", "app-today"]);
+            assert_eq!(prune_main(&main, 24 * HOUR, false), 1);
+            assert_eq!(kept(&incremental), ["app-now", "app-today"]);
+            assert_eq!(
+                kept(&deps),
+                [
+                    "app-2222222222222222.cgu.s2.rcgu.o",
+                    "app-2222222222222222.d",
+                    "dep-3333333333333333.d",
+                    "libdep-3333333333333333.rlib",
+                    "libdep-4444444444444444.rlib",
+                ]
+            );
+            assert_eq!(prune_main(&main, 24 * HOUR, true), 1, "low disk");
+            assert_eq!(kept(&incremental), ["app-now"]);
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub mod replace {
+    //! A host whose own code cannot end its turn: a deploy reaches a host only before its next
+    //! turn, so one that hangs inside a turn under an older wsx never follows. Callers replace it:
+    //! a deploy, a starting chat host, `call_task_host` and `ensure_lead` find a host that runs an older wsx and whose
+    //! turn shows no agent output past `stall::turn_quiet_ms`, stop it and its agent's tree, and
+    //! start one on this wsx. ref: docs/tasks.md "Host" (A host hung in a turn)
+
+    use super::chat_host::{ChatEvent, ChatResponse};
+    use super::status::span;
+    use super::store::{self, ChatDir, TaskDir};
+    use super::{stall, HostRequest, LogEvent, TaskRecord, TaskState};
+    use crate::config::project::load_task_config;
+    use crate::model::workspace::TaskConfig;
+    use serde::{Deserialize, Serialize};
+    use std::path::{Path, PathBuf};
+
+    /// The turn a host hands over to the next one, in its task folder.
+    pub const HANDOFF_FILE: &str = "handoff.txt";
+    /// Set on every agent, `<host pid>-<n>`: the processes of its tree that left its process
+    /// group still carry it, so a host's agents are found by its pid.
+    pub const TREE_ENV: &str = "WSX_AGENT_TREE";
+
+    /// The wsx file a host was started as. A deploy that replaces it makes a running host
+    /// exec the new file before its next agent start, so the agent gets the new launch. A host
+    /// sends it in its status answer, so a caller can tell a host that runs an older wsx.
+    /// ref: docs/tasks.md "Host"
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Binary {
+        path: PathBuf,
+        identity: String,
+    }
+
+    impl Binary {
+        /// The path the host was started with (its argv[0], which `task new` and `say` make
+        /// absolute), else the running file.
+        pub fn capture() -> Option<Self> {
+            let path = std::env::args_os()
+                .next()
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| std::env::current_exe().ok())?;
+            let identity = crate::runtime::binary_identity(&path).ok()?;
+            Some(Self { path, identity })
+        }
+
+        /// True when another file is now at the path (`behind`).
+        pub fn replaced(&self) -> bool {
+            behind(Some(self))
+        }
+
+        /// Replace this process with the file now at the path and the same arguments; the
+        /// pane and its pid stay. Returns only when that file could not start.
+        pub fn exec(&self) -> std::io::Error {
+            use std::os::unix::process::CommandExt;
+            std::process::Command::new(&self.path)
+                .args(std::env::args_os().skip(1))
+                .exec()
+        }
+    }
+
+    /// True when a host that answered with `binary` runs an older wsx than the file now at its
+    /// path; a host from before this answer names none, and is older. A missing file is not
+    /// followed.
+    pub fn behind(binary: Option<&Binary>) -> bool {
+        binary.is_none_or(|binary| {
+            crate::runtime::binary_identity(&binary.path).is_ok_and(|now| now != binary.identity)
+        })
+    }
+
+    /// A turn with no agent output past the quiet bound: when it started and how long it is quiet.
+    struct Hung {
+        started_ms: u64,
+        quiet_ms: u64,
+    }
+
+    impl Hung {
+        /// The one log entry of a replacement.
+        fn reason(&self, now_ms: u64) -> String {
+            format!(
+            "the host ran an older wsx and its turn, started {} ago, had no agent output for {}: replaced by a host on this wsx",
+            span(now_ms.saturating_sub(self.started_ms)),
+            span(self.quiet_ms)
+        )
+        }
+    }
+
+    /// The quiet bound of a host's own turn in the project at `main`; `fallback_secs` is the check
+    /// timeout when its settings cannot be read.
+    fn bound_ms(main: &Path, fallback_secs: Option<u64>) -> u64 {
+        let timeout = load_task_config(main).map_or_else(
+            |_| fallback_secs.unwrap_or_else(|| TaskConfig::default().check_timeout_secs),
+            |config| config.check_timeout_secs,
+        );
+        stall::turn_quiet_ms(timeout)
+    }
+
+    /// The task's turn when it is hung in a host that runs an older wsx: `working`, with no output
+    /// of its worker (`stall::progress_ms`) past the bound, and a host that answers as older.
+    fn task_hung(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Hung> {
+        if record.state != TaskState::Working {
+            return None;
+        }
+        let quiet_ms = now_ms.saturating_sub(stall::progress_ms(dir, record));
+        if quiet_ms <= bound_ms(&record.project_path, Some(record.check_timeout_secs)) {
+            return None;
+        }
+        let answer =
+            super::call_host(&dir.socket_path(), &HostRequest::Status, stall::PROBE).ok()?;
+        behind(answer.binary.as_ref()).then_some(Hung {
+            started_ms: record.state_unix_ms,
+            quiet_ms,
+        })
+    }
+
+    /// Replace the task's host when its turn hangs in an older wsx (`task_hung`): close its
+    /// session, stop its agent's tree, log one `stopped` entry, hand the turn over and start a
+    /// host on this wsx, which resumes the conversation as a host that followed a deploy does.
+    /// True when it did.
+    pub(super) fn replace_hung_task(dir: &TaskDir) -> anyhow::Result<bool> {
+        let Ok(record) = dir.read_record() else {
+            return Ok(false);
+        };
+        let now_ms = super::now_unix_ms();
+        let Some(hung) = task_hung(dir, &record, now_ms) else {
+            return Ok(false);
+        };
+        let id = record.id.to_string();
+        let pid = host_pid(&["task", "host", &dir.project_id, &id]);
+        let exe = std::env::current_exe()?;
+        super::restart_host(dir, &record, &exe, || {
+            stop_tree(pid);
+            let reason = hung.reason(now_ms);
+            let _ = dir.append(LogEvent::Stopped {
+                reason: reason.clone(),
+            });
+            let text = format!(
+                "{reason}. Your last turn was stopped. Continue the task from where it stopped."
+            );
+            let _ = dir.write_file(HANDOFF_FILE, text.as_bytes());
+        })?;
+        Ok(true)
+    }
+
+    /// The lead's or a chat's turn when it is hung in a host that runs an older wsx: it
+    /// answered `busy` and as older, and its log has no agent line, delivery or reply past the
+    /// bound.
+    fn chat_hung(dir: &ChatDir, main: &Path, answer: &ChatResponse) -> Option<Hung> {
+        if !answer.busy || !behind(answer.binary.as_ref()) {
+            return None;
+        }
+        let log = dir.read_log().ok()?;
+        let started_ms = log
+            .iter()
+            .rev()
+            .find(|entry| matches!(entry.event, ChatEvent::Delivered { .. }))?
+            .unix_ms;
+        let output_ms = log
+            .iter()
+            .rev()
+            .find(|entry| {
+                matches!(
+                    entry.event,
+                    ChatEvent::Delivered { .. }
+                        | ChatEvent::Agent { .. }
+                        | ChatEvent::Reply { usage: Some(_), .. }
+                )
+            })?
+            .unix_ms;
+        let quiet_ms = super::now_unix_ms().saturating_sub(output_ms);
+        (quiet_ms > bound_ms(main, None)).then_some(Hung {
+            started_ms,
+            quiet_ms,
+        })
+    }
+
+    /// Close the lead's or the chat's host when its turn hangs in an older wsx
+    /// (`chat_hung`), stop its agent's tree and log one `stopped` entry; the caller starts the
+    /// new host, whose restore queues the turn's messages again. True when it did.
+    pub(super) fn close_hung_chat(
+        dir: &ChatDir,
+        main: &Path,
+        answer: &ChatResponse,
+    ) -> anyhow::Result<bool> {
+        let Some(hung) = chat_hung(dir, main, answer) else {
+            return Ok(false);
+        };
+        stop_host(dir, main)?;
+        dir.append(ChatEvent::Stopped {
+            reason: hung.reason(super::now_unix_ms()),
+        })?;
+        Ok(true)
+    }
+
+    /// Close the chat's host session and stop its agent's tree: a hung host, or a fork whose first
+    /// message did not reach it (the owner's `/new`).
+    pub fn stop_host(dir: &ChatDir, main: &Path) -> anyhow::Result<()> {
+        let args = dir.host_args();
+        let pid = host_pid(&args.iter().map(String::as_str).collect::<Vec<_>>());
+        super::close_session(&format!("task-{}", dir.name()), main)?;
+        stop_tree(pid);
+        Ok(())
+    }
+
+    /// After a wsxd cold start: bring back what the cold start did not restore, since a session
+    /// wsx launched for its own program is not recreated (docs/daemon-state-store.md "Sessions that
+    /// end with their program"). The host of every open task of the registered projects among
+    /// `projects` whose session is gone starts again (it resumes its wait: a usage limit, the
+    /// check queue, an `after` dependency, an auto land), and so does the repo service of each
+    /// project that has a task store. `wsx` is the file the sessions run. Each error names the
+    /// task or service that did not start. `keep_going` is asked before each project, task and
+    /// service: a daemon that is stopping ends the pass.
+    /// ref: docs/tasks.md "Host" (After a wsxd cold start)
+    pub fn revive(wsx: &Path, projects: &[PathBuf], keep_going: &dyn Fn() -> bool) -> Vec<String> {
+        let mut errors = Vec::new();
+        let Ok((config, _)) = crate::config::global::GlobalConfig::load() else {
+            return errors;
+        };
+        for project in &config.projects {
+            if !keep_going() {
+                break;
+            }
+            if !projects
+                .iter()
+                .any(|known| crate::fs_util::same_folder(known, &project.path))
+            {
+                continue;
+            }
+            let project_id = store::project_id(&project.name, &project.path);
+            for (dir, record) in super::view::project_tasks(&project_id).unwrap_or_default() {
+                if !keep_going() {
+                    return errors;
+                }
+                let Ok(record) = record else { continue };
+                let silent = || {
+                    super::call_host(
+                        &dir.socket_path(),
+                        &HostRequest::Status,
+                        std::time::Duration::from_secs(2),
+                    )
+                    .is_err()
+                };
+                if record.state.is_open()
+                    && !super::host_pane_live(&record).unwrap_or(true)
+                    && silent()
+                {
+                    if let Err(error) = super::restart_host(&dir, &record, wsx, || ()) {
+                        errors.push(format!("task t{}: {error:#}", dir.id));
+                    }
+                }
+            }
+            if keep_going() && store::project_dir(&project_id).is_ok_and(|dir| dir.is_dir()) {
+                let launch = |label, argv| {
+                    crate::ops::create_session_launch(
+                        &crate::runtime::Client::local(),
+                        &config,
+                        &project.path,
+                        label,
+                        argv,
+                        None,
+                    )
+                    .map(drop)
+                };
+                if let Err(error) =
+                    super::owner::ensure_repo(&project.name, &project.path, wsx, launch)
+                {
+                    errors.push(format!("repo service of {}: {error:#}", project.name));
+                }
+            }
+        }
+        errors
+    }
+
+    /// After a deploy and when a project's chat host starts: replace each hung host that runs
+    /// an older wsx, of every registered project.
+    /// A host that answers no status is left to `call_task_host` and `ensure_lead`.
+    pub fn sweep() -> Vec<String> {
+        let mut errors = Vec::new();
+        let Ok((config, _)) = crate::config::global::GlobalConfig::load() else {
+            return errors;
+        };
+        let Ok(exe) = std::env::current_exe() else {
+            return errors;
+        };
+        for project in &config.projects {
+            let project_id = store::project_id(&project.name, &project.path);
+            for (dir, record) in super::view::project_tasks(&project_id).unwrap_or_default() {
+                if record.is_ok_and(|record| record.state == TaskState::Working) {
+                    if let Err(error) = replace_hung_task(&dir) {
+                        errors.push(format!("task t{}: {error:#}", dir.id));
+                    }
+                }
+            }
+            // ^ The repo's service: one that runs but answers nothing is closed and started again.
+            // Only a repo with a store has one (`project_dir` exists once a task or a chat made it).
+            if store::project_dir(&project_id).is_ok_and(|dir| dir.is_dir()) {
+                let launch = |label, argv| {
+                    crate::ops::create_session_launch(
+                        &crate::runtime::Client::local(),
+                        &config,
+                        &project.path,
+                        label,
+                        argv,
+                        None,
+                    )
+                    .map(drop)
+                };
+                if let Err(error) =
+                    super::owner::ensure_repo_with(&project.name, &project.path, &exe, launch, true)
+                {
+                    errors.push(format!("repo service of {}: {error:#}", project.name));
+                }
+            }
+            for dir in super::chats::open_chats(&project_id) {
+                let answer = super::call_socket::<_, ChatResponse>(
+                    &dir.socket_path(),
+                    &super::chat_host::ChatRequest::Status,
+                    stall::PROBE,
+                );
+                if answer.is_ok_and(|answer| chat_hung(&dir, &project.path, &answer).is_some()) {
+                    let launch = |label, argv| {
+                        crate::ops::create_session_launch(
+                            &crate::runtime::Client::local(),
+                            &config,
+                            &project.path,
+                            label,
+                            argv,
+                            None,
+                        )
+                        .map(drop)
+                    };
+                    let chat = dir.named();
+                    if let Err(error) =
+                        super::owner::ensure_lead(&project.name, &project.path, &exe, chat, launch)
+                    {
+                        errors.push(format!("{} of {}: {error:#}", dir.name(), project.name));
+                    }
+                }
+            }
+        }
+        errors
+    }
+
+    /// The pid of the running host whose arguments after the program are `args`. A host and its
+    /// callers share `TMPDIR` (`store::socket_dir`), so a host with another one is of another
+    /// store (a second scenario on the machine with the same project name) and is not matched.
+    pub(super) fn host_pid(args: &[&str]) -> Option<libc::pid_t> {
+        use std::os::unix::ffi::OsStrExt;
+        let tmpdir = std::env::var_os("TMPDIR");
+        crate::process::find(|argv, env| {
+            argv.len() == args.len() + 1
+                && argv[1..]
+                    .iter()
+                    .zip(args)
+                    .all(|(have, want)| *have == want.as_bytes())
+                && env
+                    .iter()
+                    .find_map(|variable| variable.strip_prefix(b"TMPDIR="))
+                    == tmpdir.as_deref().map(|value| value.as_bytes())
+        })
+        .into_iter()
+        .next()
+    }
+
+    /// Stop every process that carries the agent mark of the host `pid` (`TREE_ENV`): its agents
+    /// and their tool processes, which a closed host session leaves running.
+    pub(super) fn stop_tree(pid: Option<libc::pid_t>) {
+        let Some(pid) = pid else {
+            return;
+        };
+        let prefix = format!("{TREE_ENV}={pid}-");
+        crate::process::stop_found(
+            |_, env| {
+                env.iter()
+                    .any(|variable| variable.starts_with(prefix.as_bytes()))
+            },
+            crate::process::STOP_GRACE,
+        );
+    }
+}
+
+#[allow(dead_code)]
+pub mod stall {
+    //! Stalls: an open task that stays in one state while its cause is gone or nothing moves.
+    //! A state change is an event already; this finds what produces none. The chat host looks
+    //! every `SWEEP` and reports each stall once. ref: docs/tasks.md "Chat host" (Stalls)
+
+    use super::status::{self, span};
+    use super::store::{self, TaskDir};
+    use super::{call_host, test_secs, view, HostRequest, LogEvent, TaskRecord, TaskState, WaitOn};
+    use crate::config::project::load_task_config;
+    use crate::model::workspace::OwnerReminderConfig;
+    use serde::{Deserialize, Serialize};
+    use std::path::Path;
+    use std::time::Duration;
+
+    const SWEEP: Duration = Duration::from_secs(10);
+    /// `SWEEP`, or the seconds in `WSX_TEST_STALL_SWEEP_SECS`: for the task scenario only.
+    pub fn sweep() -> Duration {
+        test_secs("WSX_TEST_STALL_SWEEP_SECS", SWEEP)
+    }
+    /// A stall seen only in the present must last this long: two disk polls of the task host
+    /// (30 s each), and longer than a host's exec handoff or a land's rebase holds its socket.
+    const GRACE: Duration = Duration::from_secs(60);
+    /// `GRACE`, or the seconds in `WSX_TEST_STALL_GRACE_SECS`: for the task scenario only, which
+    /// would otherwise wait a minute per stall. ref: docs/tasks.md "Chat host" (Stalls)
+    pub fn grace() -> Duration {
+        test_secs("WSX_TEST_STALL_GRACE_SECS", GRACE)
+    }
+    /// The event name of the owner's reminder post; the web server pushes such a post as a reminder.
+    pub const REMINDER_EVENT: &str = "waits on you";
+    /// A wait for another task to land that lasts this long is a stall.
+    const AFTER_STALL_SECS: u64 = 24 * 60 * 60;
+    /// The longest silence of a worker that still runs: a background job's wait or one check
+    /// (`tasks.checkTimeoutSeconds`), plus one Bash call (Claude's 10 minute maximum).
+    const BASH_MAX_SECS: u64 = 10 * 60;
+    pub(super) const PROBE: Duration = Duration::from_secs(2);
+    const LAST_ENTRY_CHARS: usize = 120;
+    const REMINDER_REASON_CHARS: usize = 160;
+
+    pub struct Stall {
+        /// The same stall keeps its marker; progress or a new wait makes a new one.
+        pub marker: String,
+        /// `waiting on disk for 3 h 10 min; free 53.0 GB, it needs 7.1 GB (tasks.minFreeGb is 3)`.
+        pub words: String,
+        /// The cause alone, for the owner: never a quoted log line.
+        pub why: String,
+    }
+
+    /// The stall of an open task, if it has one now.
+    pub fn find(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Stall> {
+        running(dir, record, now_ms).or_else(|| after_wait(record, now_ms))
+    }
+
+    /// A reminder due for the owner: one push per `step` of an owner wait.
+    pub struct OwnerReminder {
+        /// 0 after `first_hours` of the wait, then one more each `every_hours`.
+        pub step: u64,
+        /// How long a step lasts: how long its sent key counts.
+        pub every_secs: u64,
+        /// When the wait began: with the task and the step, the push's key (a new wait is a new key).
+        pub since_unix_ms: u64,
+        /// The push's one line: the wait's time and its reason line; no path, log or env text of ours.
+        pub words: String,
+    }
+
+    /// The owner's reminder of an open task that waits on the owner (`status::waits_on`, not a
+    /// guess from state names) for `first_hours`, and again each `every_hours` while it waits.
+    /// A wait that ended (answered, closed, landed) has none. ref: docs/tasks.md "Chat host" (Stalls)
+    /// An owner wait is no stall. `set` is the project's `tasks.ownerReminder`.
+    pub fn owner_wait(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        set: &OwnerReminderConfig,
+        now_ms: u64,
+    ) -> Option<OwnerReminder> {
+        if !set.enabled {
+            return None;
+        }
+        let on = status::waits_on(dir, record, status::land_auto(record))
+            .filter(|on| on.kind == status::Holder::Owner)?;
+        let waited = Duration::from_millis(now_ms.saturating_sub(on.since_unix_ms));
+        let after_first = waited.checked_sub(Duration::from_secs(set.first_hours * 3600))?;
+        let every_secs = set.every_hours * 3600;
+        // ^ The reason line is the worker's or host's own first line, clipped: never the log.
+        let reason = match (status::lead_ask(record), &record.waiting) {
+            (Some(ask), _) => ask.quote,
+            (None, Some(waiting)) => waiting.reason.clone(),
+            (None, None) => status::status(dir, record, &Default::default(), now_ms).label,
+        };
+        Some(OwnerReminder {
+            step: after_first.as_secs() / every_secs,
+            every_secs,
+            since_unix_ms: on.since_unix_ms,
+            words: format!(
+                "{REMINDER_EVENT} for {}: {}",
+                span(waited.as_millis() as u64),
+                view::clip(&reason, REMINDER_REASON_CHARS)
+            ),
+        })
+    }
+
+    /// A wait for another task (`wsx task after`) still open after `AFTER_STALL_SECS`: reported
+    /// once. The wait ends by itself when that task lands or closes.
+    /// ref: docs/tasks.md "After another task"
+    fn after_wait(record: &TaskRecord, now_ms: u64) -> Option<Stall> {
+        let after = record.after.as_ref()?;
+        let waited = now_ms.saturating_sub(after.since_unix_ms);
+        (waited >= AFTER_STALL_SECS * 1000).then(|| Stall {
+            marker: format!("after {}", after.since_unix_ms),
+            words: format!(
+                "{} for {}; waiting for #{} to land",
+                record.state.as_str(),
+                span(waited),
+                after.task
+            ),
+            why: format!("waiting for #{} to land", after.task),
+        })
+    }
+
+    /// The stall of an open task the host runs or queues (a disk or limit wait), if it has one now.
+    fn running(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<Stall> {
+        let waiting = record.waiting.as_ref();
+        let hosted = match record.state {
+            TaskState::Working | TaskState::Checking => true,
+            TaskState::Waiting => waiting.is_some_and(|w| w.on.by_host()),
+            // ^ Its host runs the review job (docs/tasks.md "Review").
+            TaskState::Ready => status::under_review(dir, record, status::land_auto(record)),
+            _ => false,
+        };
+        if !hosted {
+            return None;
+        }
+        let state = match waiting {
+            Some(w) if record.state == TaskState::Waiting => {
+                format!("waiting on {}", w.on.as_str())
+            }
+            Some(w) => format!("{}, waiting on {}", record.state.as_str(), w.on.as_str()),
+            None => record.state.as_str().to_string(),
+        };
+        let lasted = span(now_ms.saturating_sub(record.state_unix_ms.max(record.created_unix_ms)));
+        let stall = |marker: String, evidence: String, why: String| Stall {
+            marker,
+            words: format!("{state} for {lasted}; {evidence}"),
+            why,
+        };
+        let progress = progress_ms(dir, record);
+        if !host_answers(dir) {
+            return Some(stall(
+                format!("host {progress}"),
+                format!(
+                    "its host does not answer; {}",
+                    last_entry(dir, progress, now_ms)
+                ),
+                "its host does not answer".into(),
+            ));
+        }
+        let Some(waiting) = waiting else {
+            return Turn::overdue(&dir.path, now_ms).map(|turn| {
+                let why = format!("no output for {}", span(now_ms - turn.output_ms));
+                let evidence = format!("its {}", silent(dir, &turn, now_ms));
+                stall(format!("quiet {}", turn.output_ms), evidence, why)
+            });
+        };
+        // ^ What shows the wait's cause is gone: a disk wait queues only once there is space.
+        let cause = match waiting.on {
+            WaitOn::Disk => {
+                let min_gb = load_task_config(&record.project_path)
+                    .map_or(5, |settings| settings.min_free_gb);
+                let need = super::build::disk_need(record, min_gb).total_mb();
+                store::free_mb(&record.working_copy)
+                    .filter(|free_mb| *free_mb >= need)
+                    .map(|free_mb| {
+                        format!(
+                            "free {:.1} GB, it needs {:.1} GB (tasks.minFreeGb is {min_gb})",
+                            free_mb as f64 / 1024.0,
+                            need as f64 / 1024.0
+                        )
+                    })
+            }
+            WaitOn::Limit => waiting
+                .until_ms
+                .filter(|until_ms| *until_ms < now_ms)
+                .map(|until_ms| format!("its usage limit reset {} ago", span(now_ms - until_ms))),
+            _ => None,
+        };
+        match status::queue(&waiting.reason).and_then(|queue| status::task_label(queue.holder)) {
+            Some((project, id)) => {
+                let holder = holder_stall(&record.project_id, project, id, now_ms)?;
+                let queued = format!("queued behind {project} t{id}, {holder}");
+                let why = format!("queued behind {project} t{id}, which does not move");
+                Some(stall(
+                    format!(
+                        "{} {} behind {project} t{id}",
+                        waiting.on.as_str(),
+                        record.state_unix_ms
+                    ),
+                    cause.map_or(queued.clone(), |cause| format!("{cause}; {queued}")),
+                    why,
+                ))
+            }
+            None => cause.map(|cause| {
+                stall(
+                    format!("{} {}", waiting.on.as_str(), record.state_unix_ms),
+                    cause.clone(),
+                    cause,
+                )
+            }),
+        }
+    }
+
+    /// Why an open task is stuck now, for a page that reads it once: `find`, after `GRACE` with no
+    /// write and past a limit's reset, as a read has no sweep that saw it before.
+    /// ref: docs/web-client-tasks.md "Task in its topic"
+    pub fn stuck(dir: &TaskDir, record: &TaskRecord, now_ms: u64) -> Option<String> {
+        let stall = running(dir, record, now_ms)?;
+        let until = record.waiting.as_ref().and_then(|waiting| waiting.until_ms);
+        let settled = progress_ms(dir, record).max(until.unwrap_or(0));
+        (now_ms.saturating_sub(settled) > grace().as_millis() as u64).then_some(stall.why)
+    }
+
+    /// How long a turn may run with no output before its host ends it: one check
+    /// (`check_timeout_secs`, `tasks.checkTimeoutSeconds`) plus one Bash call, or the seconds in the
+    /// file `WSX_TEST_TURN_QUIET_FILE` names while it exists (for the task scenario only, around its
+    /// hung turns: its other fixtures keep a turn quiet on a gate longer than that). The host puts
+    /// it in the turn's record (`Turn`). ref: docs/tasks.md "Agents"
+    pub fn turn_quiet_ms(check_timeout_secs: u64) -> u64 {
+        std::env::var_os("WSX_TEST_TURN_QUIET_FILE")
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|secs| secs.trim().parse::<u64>().ok())
+            .map_or((check_timeout_secs + BASH_MAX_SECS) * 1000, |secs| {
+                secs * 1000
+            })
+    }
+
+    /// The turn record's file in a task's, the lead's or a chat's folder.
+    pub(super) const TURN_FILE: &str = "turn.json";
+
+    /// The one record of an agent turn, for workers, the lead and chats alike: its host writes
+    /// it at the start, at each line of the agent and at the end, as `turn.json` in its folder (the
+    /// next turn overwrites it). The host ends a turn whose `deadline_ms` passes (`hung_turn`); the
+    /// stall sweep, `stuck` and `wsx task why` read the same record, so liveness has one clock and
+    /// one bound. ref: docs/tasks.md "Agents" (Turn record)
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Turn {
+        pub started_ms: u64,
+        /// `<adapter>/<model>` that runs the turn.
+        pub agent: String,
+        /// The agent's last line, or the turn's start.
+        pub output_ms: u64,
+        /// The quiet bound the turn started with (`turn_quiet_ms`).
+        pub quiet_ms: u64,
+        /// `output_ms` plus `quiet_ms`: past it with no line, the host ends the turn.
+        pub deadline_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ended: Option<TurnEnd>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct TurnEnd {
+        pub unix_ms: u64,
+        /// The result's first line, the error, or what ended the turn (a stop, a close).
+        pub reason: String,
+    }
+
+    impl Turn {
+        /// A turn that starts now on `agent` in `folder`, ended by its host after `quiet_ms` with
+        /// no line from the agent.
+        pub fn start(folder: &Path, agent: String, quiet_ms: u64) -> Self {
+            let now = super::now_unix_ms();
+            let turn = Self {
+                started_ms: now,
+                agent,
+                output_ms: now,
+                quiet_ms,
+                deadline_ms: now + quiet_ms,
+                ended: None,
+            };
+            turn.save(folder);
+            turn
+        }
+
+        /// A line of the agent: the quiet clock starts again. Only the agent's own lines call it,
+        /// so what the lead or the host writes never moves the deadline.
+        pub fn output(&mut self, folder: &Path) {
+            self.output_ms = super::now_unix_ms();
+            self.deadline_ms = self.output_ms + self.quiet_ms;
+            self.save(folder);
+        }
+
+        /// End the turn with `reason`; the record stays until the next turn.
+        pub fn end(mut self, folder: &Path, reason: &str) {
+            self.ended = Some(TurnEnd {
+                unix_ms: super::now_unix_ms(),
+                reason: view::clip(reason.lines().next().unwrap_or_default(), LAST_ENTRY_CHARS),
+            });
+            self.save(folder);
+        }
+
+        /// How long until the deadline.
+        pub fn left(&self) -> Duration {
+            Duration::from_millis(self.deadline_ms.saturating_sub(super::now_unix_ms()))
+        }
+
+        /// How long the agent has written no line.
+        pub fn quiet(&self) -> Duration {
+            Duration::from_millis(super::now_unix_ms().saturating_sub(self.output_ms))
+        }
+
+        /// The record in `folder`, if a turn ran there.
+        pub fn read(folder: &Path) -> Option<Self> {
+            let path = folder.join(TURN_FILE);
+            crate::saved::tolerant(&std::fs::read(&path).ok()?, &path, &[]).ok()
+        }
+
+        /// The open turn in `folder` past its deadline: its host did not end it (an older host,
+        /// or one whose loop does not run).
+        fn overdue(folder: &Path, now_ms: u64) -> Option<Self> {
+            Self::read(folder).filter(|turn| turn.ended.is_none() && now_ms > turn.deadline_ms)
+        }
+
+        /// ^ A failed write leaves the readers the last record; the host keeps its own in memory.
+        fn save(&self, folder: &Path) {
+            let written = serde_json::to_vec(self)
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| {
+                    crate::workspace::replace_private_file(&folder.join(TURN_FILE), &bytes)
+                });
+            if let Err(error) = written {
+                eprintln!("cannot write the turn record: {error:#}");
+            }
+        }
+    }
+
+    /// "turn on claude/opus is past its quiet bound of 30 min; its last output 2 h ago; ...".
+    fn silent(dir: &TaskDir, turn: &Turn, now_ms: u64) -> String {
+        format!(
+            "turn on {} is past its quiet bound of {}; {}",
+            turn.agent,
+            span(turn.quiet_ms),
+            last_entry(dir, turn.output_ms, now_ms)
+        )
+    }
+
+    /// Why the holder a task queues behind does not hold its slot as it should, or `None`.
+    /// A dead holder frees its `flock` at once, so what stalls a queue is a holder that holds
+    /// without running, whose host is gone or that makes no progress.
+    fn holder_stall(own_project_id: &str, project: &str, id: u32, now_ms: u64) -> Option<String> {
+        let (dir, holder) = holder_record(own_project_id, project, id)?;
+        if !matches!(holder.state, TaskState::Working | TaskState::Checking) {
+            return Some(format!("which is {}", holder.state.as_str()));
+        }
+        if !host_answers(&dir) {
+            return Some("whose host does not answer".into());
+        }
+        Turn::overdue(&dir.path, now_ms)
+            .map(|turn| format!("whose {}", silent(&dir, &turn, now_ms)))
+    }
+
+    /// The record of `<project> t<id>`: this project first, else any project with that name.
+    fn holder_record(
+        own_project_id: &str,
+        project: &str,
+        id: u32,
+    ) -> Option<(TaskDir, TaskRecord)> {
+        let mut ids = vec![own_project_id.to_string()];
+        if let Ok(entries) = std::fs::read_dir(crate::workspace::project_runtime_root()) {
+            ids.extend(
+                entries
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| entry.file_name().to_str().map(str::to_string)),
+            );
+        }
+        ids.iter().find_map(|project_id| {
+            let dir = TaskDir::open(project_id, id).ok()?;
+            let record = dir.read_record().ok()?;
+            (record.project == project).then_some((dir, record))
+        })
+    }
+
+    fn host_answers(dir: &TaskDir) -> bool {
+        call_host(&dir.socket_path(), &HostRequest::Status, PROBE).is_ok()
+    }
+
+    /// The newest output of the task's worker, in unix ms: the last agent, blocked, result, checks
+    /// or check-run entry of the log, or the state's start (a new turn). An entry the lead or
+    /// the host wrote (a message of any kind, `after`, `hold`, a land notice) is no progress: it
+    /// would restart the quiet clock of a hung worker. ref: docs/tasks.md "Chat host" (Stalls)
+    pub fn progress_ms(dir: &TaskDir, record: &TaskRecord) -> u64 {
+        let output = dir
+            .last_entry(|entry| {
+                matches!(
+                    entry.event,
+                    LogEvent::Agent { .. }
+                        | LogEvent::Blocked { .. }
+                        | LogEvent::Result { .. }
+                        | LogEvent::Checks { .. }
+                        | LogEvent::CheckRun { .. }
+                )
+                .then_some(entry.unix_ms)
+            })
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+        output.max(record.state_unix_ms.max(record.created_unix_ms))
+    }
+
+    /// "its last output 2 h ago; its log ends with agent \"cargo build\"".
+    fn last_entry(dir: &TaskDir, progress: u64, now_ms: u64) -> String {
+        let ago = span(now_ms.saturating_sub(progress));
+        let entry = dir
+            .last_entry(|entry| serde_json::to_value(entry).ok())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        match entry["kind"].as_str() {
+            Some(kind) => {
+                let text = entry["text"].as_str().or(entry["reason"].as_str());
+                let text = text.map_or(String::new(), |text| {
+                    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    format!(" \"{}\"", view::clip(&text, LAST_ENTRY_CHARS))
+                });
+                format!("its last output {ago} ago; its log ends with {kind}{text}")
+            }
+            None => format!("its last output {ago} ago"),
         }
     }
 }

@@ -50,11 +50,6 @@ const OTHER: &[(&str, usize, &str)] = &[
         "a daemon lifecycle reason",
     ),
     (
-        "wsx-core/src/task/build.rs",
-        2,
-        "a copy's seed mark and its size cache",
-    ),
-    (
         "wsx-core/src/task/chats.rs",
         4,
         "a chat's goal.md and closed mark",
@@ -100,7 +95,6 @@ const OTHER: &[(&str, usize, &str)] = &[
         1,
         "a picture's bytes in the task folder",
     ),
-    ("wsx-core/src/task/replace.rs", 1, "the handoff note, text"),
     (
         "wsx-web/src/compact.rs",
         2,
