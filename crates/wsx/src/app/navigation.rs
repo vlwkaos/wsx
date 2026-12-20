@@ -54,7 +54,7 @@ impl App {
             return;
         };
         self.stale_collapsed_projects.remove(&path);
-        let now_unix_ms = wsx_core::task::now_unix_ms();
+        let now_unix_ms = wsx_core::workspace::now_unix_ms();
         self.project_touched_unix_ms
             .insert(path.clone(), now_unix_ms);
         if let AutoCollapsePolicy::Adaptive { base_hours } = self.config.auto_collapse {

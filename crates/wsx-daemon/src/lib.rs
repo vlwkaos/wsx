@@ -470,7 +470,7 @@ struct Daemon {
 }
 
 // ^ The name stays, so the many callers and the open tasks that edit them do not move.
-use wsx_core::task::now_unix_ms as unix_time_millis;
+use wsx_core::workspace::now_unix_ms as unix_time_millis;
 
 // ^ docs/daemon-discovery.md: the state and its singleton lock live beside the socket, where
 // a client waits for the lock, so two sockets are two daemons that never share a state file.

@@ -17,8 +17,8 @@ use wsx_core::config::project::load_task_config;
 use wsx_core::model::workspace::{TaskWorkflow, WorkflowStep};
 use wsx_core::policy::Role;
 use wsx_core::task::chat_host::LINE_CHARS;
-use wsx_core::task::view::clip;
 use wsx_core::task::{now_unix_ms, store, worker_result_schema, TaskRecord, TurnUsage};
+use wsx_core::workspace::clip;
 
 const PROGRESS_CHARS: usize = 160;
 // ^ A worker keeps only `AGENT_ENV` from the host; `WSX_*` and the rest are dropped.

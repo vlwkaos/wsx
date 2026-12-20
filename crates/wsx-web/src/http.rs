@@ -795,7 +795,7 @@ async fn tap_trace(
     if !app.site.trace_taps {
         return Err(Fault::new(404, "not_found", "the tap trace is off"));
     }
-    let unix_ms = wsx_core::task::now_unix_ms();
+    let unix_ms = wsx_core::workspace::now_unix_ms();
     let line = json!({
         "unix_ms": unix_ms, "device": device.id, "from": input.from, "step": input.step,
         "detail": input.detail,
@@ -2149,7 +2149,7 @@ fn reached_lists(app: &App) -> Outcome<Vec<(String, String)>> {
         .filter(|project| grant.grants(&project.path))
         .map(|project| {
             (
-                wsx_core::task::store::project_id(&project.name, &project.path),
+                wsx_core::workspace::project_id(&project.name, &project.path),
                 project.name.clone(),
             )
         })

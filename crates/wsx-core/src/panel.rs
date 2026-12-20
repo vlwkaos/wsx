@@ -959,7 +959,7 @@ pub fn run(
         output,
         truncated,
         exit,
-        finished_unix_ms: crate::task::now_unix_ms(),
+        finished_unix_ms: crate::workspace::now_unix_ms(),
         doc: None,
         notice: None,
     };

@@ -4694,7 +4694,7 @@ fn adaptive_window_credits_agent_terminal_and_explicit_user_activity_once_per_da
         None,
     );
     let path = app.workspace.projects[0].path.clone();
-    let now = wsx_core::task::now_unix_ms();
+    let now = wsx_core::workspace::now_unix_ms();
     let day_ms = 24 * MILLIS_PER_HOUR;
     app.adaptive_collapse
         .insert(path.clone(), AdaptiveCollapseState::new(24, now));

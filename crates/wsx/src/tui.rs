@@ -124,7 +124,7 @@ fn append_mode_record(
     source: &std::panic::Location<'_>,
 ) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
-    let timestamp = wsx_core::task::now_unix_ms();
+    let timestamp = wsx_core::workspace::now_unix_ms();
     // Observe the same stdin-or-controlling-terminal selection as the mode owner.
     let flags = TerminalAttributes::capture().ok().map(|attributes| {
         let attributes = attributes.saved;

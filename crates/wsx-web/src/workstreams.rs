@@ -26,7 +26,7 @@ pub fn scopes(snapshot: &wsx_core::runtime::Snapshot, access: &Access) -> Vec<Sc
         .map(|project| Scope {
             project: project.id.0,
             name: project.name.clone(),
-            store: wsx_core::task::store::project_id(&project.name, &project.path),
+            store: wsx_core::workspace::project_id(&project.name, &project.path),
         })
         .collect()
 }

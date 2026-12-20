@@ -24,7 +24,7 @@ fn project_list(project: &str) -> Result<(String, String)> {
         })
         .ok_or_else(|| anyhow::anyhow!("project '{project}' not found"))?;
     Ok((
-        wsx_core::task::store::project_id(&found.name, &found.path),
+        wsx_core::workspace::project_id(&found.name, &found.path),
         found.name.clone(),
     ))
 }
@@ -263,7 +263,7 @@ fn list(project: Option<&str>, global: bool, json: bool, log: bool) -> Result<()
 /// this says why, with the broker's exit code.
 pub(crate) fn refuse_agent_session(project: &str, path: &Path) -> Result<()> {
     if acting_as_chat() {
-        let id = wsx_core::task::store::project_id(project, path);
+        let id = wsx_core::workspace::project_id(project, path);
         let on = matches!(
             send(Action::List { log: false })?,
             Response::Lists { lists, .. }

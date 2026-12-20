@@ -231,7 +231,7 @@ fn deletable<'a>(
     if worktree.path == project.path {
         return blocked("main_checkout", "the main checkout cannot be deleted");
     }
-    let store = wsx_core::task::store::project_id(&project.name, &project.path);
+    let store = wsx_core::workspace::project_id(&project.name, &project.path);
     let copy = wsx_core::stale::open_copies(&store).contains(&worktree.path);
     let task_session = wsx_core::stale::holds_task_session(snapshot, worktree.id);
     if copy || task_session {

@@ -248,7 +248,7 @@ impl Open {
         let scratch = Scratch(copies_root().join(format!(
             "scratch-{}-{nonce}-{}",
             std::process::id(),
-            crate::task::now_unix_ms()
+            crate::workspace::now_unix_ms()
         )));
         let made = Command::new("git")
             .args(["init", "--bare", "--quiet", "--template="])

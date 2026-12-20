@@ -50,7 +50,7 @@ pub(super) fn wsx_command(args: &[&str]) -> Result<std::process::Command> {
     command
         .args(args)
         .current_dir("/")
-        .env_remove(wsx_core::task::owner::ACTOR_ENV)
+        .env_remove(wsx_core::workspace::ACTOR_ENV)
         .env_remove(wsx_core::process::OWNER_ENV);
     Ok(command)
 }

@@ -418,7 +418,7 @@ fn notify_agents(app: &Arc<App>, targets: &[chat::Target], new: &[u64], badge: u
     if app.push.is_none() {
         return;
     }
-    let clip = |text: &str, chars| wsx_core::task::view::clip(text, chars);
+    let clip = |text: &str, chars| wsx_core::workspace::clip(text, chars);
     for target in targets
         .iter()
         .filter(|target| new.contains(&target.session_id.0))

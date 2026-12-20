@@ -621,7 +621,7 @@ fn enqueue_agent_routine(
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "project".into());
-    let project_id = wsx_core::task::store::project_id(&name, project_path);
+    let project_id = wsx_core::workspace::project_id(&name, project_path);
     let store = Store::open_existing(wsx_core::folders::state_dir())
         .map_err(|error| format!("workstream store is not migrated: {error:#}"))?;
     let now = wsx_core::workstream::migrate::now_ms();
@@ -941,7 +941,7 @@ fn spawn_supervisor(project: &Path, spec: &RunSpec) -> io::Result<Child> {
     let mut child = command
         .current_dir(project)
         // ^ Its routines run as the owner, also when a chat's command started wsxd.
-        .env_remove(wsx_core::task::owner::ACTOR_ENV)
+        .env_remove(wsx_core::workspace::ACTOR_ENV)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         // ^ Its own group: a signal to wsxd's group, or wsxd's exit, leaves the run alone.

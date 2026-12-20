@@ -1849,7 +1849,7 @@ impl App {
             }
             self.mark_dirty();
         }
-        let now_unix_ms = wsx_core::task::now_unix_ms();
+        let now_unix_ms = wsx_core::workspace::now_unix_ms();
         let mut changed = false;
         for project in &mut self.workspace.projects {
             let previous_adaptive = self.adaptive_collapse.get(&project.path).copied();

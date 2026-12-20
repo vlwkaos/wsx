@@ -905,7 +905,7 @@ pub fn census(projects: &[(String, PathBuf)]) -> Vec<(String, Leftover)> {
     projects
         .iter()
         .flat_map(|(name, main)| {
-            let project_id = crate::task::store::project_id(name, main);
+            let project_id = crate::workspace::project_id(name, main);
             leftovers(&project_id, main, &world)
                 .into_iter()
                 .map(move |leftover| (name.clone(), leftover))

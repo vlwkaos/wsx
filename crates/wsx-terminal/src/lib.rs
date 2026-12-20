@@ -307,7 +307,7 @@ impl TerminalRuntime {
             writer,
             error,
             revision: AtomicU64::new(1),
-            last_io: AtomicU64::new(wsx_core::task::now_unix_ms()),
+            last_io: AtomicU64::new(wsx_core::workspace::now_unix_ms()),
             exited: AtomicBool::new(false),
             terminating: AtomicBool::new(false),
             notify,
@@ -381,7 +381,7 @@ impl TerminalRuntime {
         if !bytes.is_empty() {
             self.shared
                 .last_io
-                .store(wsx_core::task::now_unix_ms(), Ordering::Release);
+                .store(wsx_core::workspace::now_unix_ms(), Ordering::Release);
         }
         if self.process.is_some() && !bytes.is_empty() {
             if self.exited() {
@@ -510,7 +510,7 @@ impl TerminalRuntime {
                 writer,
                 error,
                 revision: AtomicU64::new(1),
-                last_io: AtomicU64::new(wsx_core::task::now_unix_ms()),
+                last_io: AtomicU64::new(wsx_core::workspace::now_unix_ms()),
                 exited: AtomicBool::new(false),
                 terminating: AtomicBool::new(false),
                 notify: Arc::new(|| {}),
@@ -624,7 +624,7 @@ fn spawn_reader_fd(
             let announce = |announced: &mut Instant, unannounced: &mut bool| {
                 shared
                     .last_io
-                    .store(wsx_core::task::now_unix_ms(), Ordering::Release);
+                    .store(wsx_core::workspace::now_unix_ms(), Ordering::Release);
                 (shared.notify)();
                 *announced = Instant::now();
                 *unannounced = false;

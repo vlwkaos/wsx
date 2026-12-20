@@ -917,7 +917,7 @@ pub fn project_shell(client: &Client, config: &GlobalConfig, main: &Path) -> Res
     let real = std::fs::canonicalize(main).unwrap_or_else(|_| main.to_path_buf());
     let record = crate::runtime::state_dir()
         .join("shells")
-        .join(crate::task::store::project_id("", &real));
+        .join(crate::workspace::project_id("", &real));
     let (snapshot, worktree_id) = snapshot_with_worktree(runtime_snapshot(client)?, main, || {
         let discovery = discover_workspace(config)?;
         synchronize_discovery(client, &discovery)

@@ -352,7 +352,7 @@ fn hello(protocol: u32, actor: Option<&str>) -> Request {
     Request::Hello {
         protocol,
         actor: actor.map(str::to_string).or_else(|| {
-            std::env::var(crate::task::owner::ACTOR_ENV)
+            std::env::var(crate::workspace::ACTOR_ENV)
                 .ok()
                 .filter(|actor| !actor.is_empty())
         }),
@@ -1548,8 +1548,8 @@ pub fn handoff_socket_path(primary: &Path, nonce: u64) -> io::Result<PathBuf> {
     if check_socket_path(&beside).is_ok() {
         return Ok(beside);
     }
-    let short = crate::task::store::socket_dir().join(name);
-    crate::task::store::prepare_socket_dir(&short).map_err(io::Error::other)?;
+    let short = crate::workspace::socket_dir().join(name);
+    crate::workspace::prepare_socket_dir(&short).map_err(io::Error::other)?;
     Ok(short)
 }
 
@@ -2091,7 +2091,7 @@ fn explain_stuck_handoff(client: &Client, error: &mut super::protocol::ApiError)
         .map(|started| {
             format!(
                 " {} s ago",
-                u128::from(crate::task::now_unix_ms()).saturating_sub(started) / 1000
+                u128::from(crate::workspace::now_unix_ms()).saturating_sub(started) / 1000
             )
         })
         .unwrap_or_default();
@@ -2230,7 +2230,7 @@ fn handoff_marker_fresh(reason: &str) -> bool {
     else {
         return false;
     };
-    u128::from(crate::task::now_unix_ms()).saturating_sub(started) < HANDOFF_WAIT.as_millis()
+    u128::from(crate::workspace::now_unix_ms()).saturating_sub(started) < HANDOFF_WAIT.as_millis()
 }
 
 /// Whether `error` shows that the daemon did not apply the request: the socket was absent. A

@@ -156,7 +156,7 @@ fn projects() -> Vec<(String, String, PathBuf)> {
         let state = lock(&daemon.state);
         known.extend(state.persisted.projects.iter().map(|project| {
             (
-                wsx_core::task::store::project_id(&project.name, &project.path),
+                wsx_core::workspace::project_id(&project.name, &project.path),
                 project.name.clone(),
                 project.path.clone(),
             )
@@ -164,7 +164,7 @@ fn projects() -> Vec<(String, String, PathBuf)> {
     }
     if let Ok((config, _)) = wsx_core::config::global::GlobalConfig::load() {
         for project in config.projects {
-            let id = wsx_core::task::store::project_id(&project.name, &project.path);
+            let id = wsx_core::workspace::project_id(&project.name, &project.path);
             if !known.iter().any(|(known, _, _)| *known == id) {
                 known.push((id, project.name, project.path));
             }
@@ -183,7 +183,7 @@ fn list_of(path: &Path) -> Option<String> {
             .projects
             .iter()
             .find(|project| project.path == path)?;
-        Some(wsx_core::task::store::project_id(
+        Some(wsx_core::workspace::project_id(
             &project.name,
             &project.path,
         ))
@@ -213,7 +213,7 @@ fn known_list(path: &Path) -> Option<String> {
                 .iter()
                 .find(|project| project.id == worktree.project_id)
         })?;
-    Some(wsx_core::task::store::project_id(
+    Some(wsx_core::workspace::project_id(
         &project.name,
         &project.path,
     ))
@@ -285,7 +285,7 @@ fn error(kind: ErrorKind, message: impl Into<String>) -> SecretError {
 
 fn line(action: AuditAction, list: &str, name: &str, by: &str) -> AuditLine {
     AuditLine {
-        unix_ms: wsx_core::task::now_unix_ms(),
+        unix_ms: wsx_core::workspace::now_unix_ms(),
         action,
         list: list.into(),
         name: name.into(),
@@ -388,7 +388,7 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
             ));
             Ok(Response::Code {
                 code,
-                expires_unix_ms: wsx_core::task::now_unix_ms() + PASSKEY_CODE_SECONDS * 1000,
+                expires_unix_ms: wsx_core::workspace::now_unix_ms() + PASSKEY_CODE_SECONDS * 1000,
             })
         }
         Action::PasskeyRegister {
@@ -427,7 +427,7 @@ fn handle_inner(action: Action) -> Result<Response, SecretError> {
                     counter,
                     rp_id,
                     origin: device.origin.clone(),
-                    unix_ms: wsx_core::task::now_unix_ms(),
+                    unix_ms: wsx_core::workspace::now_unix_ms(),
                 });
                 document.audit(line(
                     AuditAction::Passkey,
@@ -678,7 +678,7 @@ fn set(
         Ok(Response::Saved {
             list: list.clone(),
             saved,
-            unix_ms: wsx_core::task::now_unix_ms(),
+            unix_ms: wsx_core::workspace::now_unix_ms(),
         })
     })
 }

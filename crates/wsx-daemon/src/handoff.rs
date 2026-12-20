@@ -98,7 +98,7 @@ pub(super) fn caller_socket_path(primary_socket: &Path, path: &Path) -> io::Resu
         .is_some_and(|nonce| !nonce.is_empty() && nonce.bytes().all(|b| b.is_ascii_hexdigit()));
     let folder = path.parent();
     let beside = primary_socket.parent();
-    let short = wsx_core::task::store::socket_dir();
+    let short = wsx_core::workspace::socket_dir();
     if named && folder.is_some() && (folder == beside || folder == Some(short.as_path())) {
         return Ok(path.to_path_buf());
     }
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn a_caller_names_only_a_handoff_socket() {
         let primary = Path::new("/tmp/wsx-test/d.sock");
-        let short = wsx_core::task::store::socket_dir();
+        let short = wsx_core::workspace::socket_dir();
         for good in [
             Path::new("/tmp/wsx-test/h-1f.sock"),
             &short.join("h-ab.sock"),

@@ -594,11 +594,10 @@ impl Chat {
         task_root: &dyn Fn(u32) -> Option<Root>,
         media: &Media,
     ) -> Vec<Attachment> {
-        use wsx_core::task::chat::{linked_files, linked_task_files};
-        let main = linked_files(text)
+        let main = wsx_core::workspace::linked_files(text)
             .into_iter()
             .map(|path| (path.clone(), None, path));
-        let tasks = linked_task_files(text)
+        let tasks = wsx_core::workspace::linked_task_files(text)
             .into_iter()
             .map(|(task, path)| (format!("task/{task}/{path}"), Some(task), path));
         let mut found: Vec<Attachment> = Vec::new();
@@ -1369,7 +1368,7 @@ pub fn notice_line(target: &Target, state: AgentState) -> Option<String> {
         AgentState::Error => tool(ToolStatus::Error).or_else(reply),
         _ => reply(),
     }
-    .map(|line| wsx_core::task::view::clip(&line, NOTICE_CHARS))
+    .map(|line| wsx_core::workspace::clip(&line, NOTICE_CHARS))
 }
 const NOTICE_CHARS: usize = 120;
 
@@ -1598,7 +1597,7 @@ fn quote_line(text: &str) -> Option<String> {
         .strip_prefix("> ")
         .and_then(|rest| rest.split_once('\n'))
         .map_or(text, |(_, words)| words);
-    Some(wsx_core::task::chat_host::first_line(words)).filter(|quote| !quote.is_empty())
+    Some(wsx_core::workspace::first_line(words)).filter(|quote| !quote.is_empty())
 }
 
 fn queued_view(queued: &crate::queue::Queued, media: &Media) -> QueuedView {

@@ -42,7 +42,7 @@ impl std::fmt::Debug for Value {
 
 /// The Keychain item's service; its account is this wsx's state folder ([`account`]).
 pub const SERVICE: &str = "wsx secrets";
-/// The list every project reads; any other list is a project id (`crate::task::store::project_id`).
+/// The list every project reads; any other list is a project id (`crate::workspace::project_id`).
 pub const GLOBAL: &str = "global";
 pub const MAX_NAME_BYTES: usize = 64;
 pub const MAX_VALUE_BYTES: usize = 64 * 1024;

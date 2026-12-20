@@ -435,7 +435,7 @@ fn backup_path(path: &Path) -> PathBuf {
 }
 
 fn quarantine_path(path: &Path) -> PathBuf {
-    let timestamp = wsx_core::task::now_unix_ms();
+    let timestamp = wsx_core::workspace::now_unix_ms();
     path.with_extension(format!("json.corrupt.{timestamp}"))
 }
 

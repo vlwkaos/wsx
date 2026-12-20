@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use wsx_core::task::now_unix_ms;
+use wsx_core::workspace::now_unix_ms;
 
 const MAX_QUEUED: usize = 5;
 /// Delivered messages kept per session until the conversation shows them; older ones go.

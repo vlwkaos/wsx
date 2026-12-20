@@ -46,7 +46,7 @@ struct Store {
 }
 
 pub fn now_unix() -> u64 {
-    wsx_core::task::now_unix_ms() / 1000
+    wsx_core::workspace::now_unix_ms() / 1000
 }
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N]> {

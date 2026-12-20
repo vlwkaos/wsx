@@ -335,7 +335,7 @@ impl App {
             let attention: HashMap<PathBuf, ProjectAttention> = projects
                 .into_iter()
                 .map(|(name, path)| {
-                    let id = wsx_core::task::store::project_id(&name, &path);
+                    let id = wsx_core::workspace::project_id(&name, &path);
                     let land_auto = wsx_core::config::project::load_task_config(&path)
                         .is_ok_and(|config| config.land_auto);
                     let stamp = wsx_core::task::store::stamp(&id);

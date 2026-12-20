@@ -9,6 +9,53 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
+/// Environment variable marking an agent command's actor; preserved for owner-action guards.
+pub const ACTOR_ENV: &str = "WSX_TASK_ACTOR";
+
+/// Decode percent escapes in a message link address.
+fn decoded(path: &str) -> Option<String> {
+    if path.is_empty() || path.contains(char::is_whitespace) {
+        return None;
+    }
+    let (mut bytes, mut at) = (Vec::new(), path.bytes());
+    while let Some(byte) = at.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let hex = [at.next()?, at.next()?];
+        bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
+}
+fn linked<T: PartialEq>(text: &str, read: impl Fn(&str) -> Option<T>) -> Vec<T> {
+    let mut found: Vec<T> = Vec::new();
+    let mut rest = text;
+    while let Some(open) = rest.find("](") {
+        rest = &rest[open + 2..];
+        let Some(end) = rest.find(')') else { break };
+        if let Some(item) = read(&rest[..end]) {
+            if !found.contains(&item) {
+                found.push(item);
+            }
+        }
+        rest = &rest[end + 1..];
+    }
+    found
+}
+/// Every decoded `files/<path>` link or image in a message, in order, once each.
+pub fn linked_files(text: &str) -> Vec<String> {
+    linked(text, |href| decoded(href.strip_prefix("files/")?))
+}
+/// Every decoded `task/<n>/<path>` link or image in a message, in order, once each.
+pub fn linked_task_files(text: &str) -> Vec<(u32, String)> {
+    linked(text, |href| {
+        let (number, path) = href.strip_prefix("task/")?.split_once('/')?;
+        let number = number.parse().ok().filter(|_| !number.starts_with('0'))?;
+        Some((number, decoded(path)?))
+    })
+}
+
 /// Current unix time in milliseconds.
 pub fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
