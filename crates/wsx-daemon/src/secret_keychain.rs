@@ -101,8 +101,9 @@ mod imp {
     type CFTypeRef = *const c_void;
     const ERR_ITEM_NOT_FOUND: OSStatus = -25300;
     // ^ What a locked keychain answers when no prompt can unlock it: errSecInteractionNotAllowed,
-    // or errAuthorizationInternal when interaction is off (the test's, and Aqua's, answer).
-    const LOCKED_NO_PROMPT: [OSStatus; 2] = [-25308, -60008];
+    // errAuthorizationInternal when interaction is off (the test's, and Aqua's, answer), or
+    // errSecUserCanceled when macOS turns an unavailable interaction into a cancellation.
+    const LOCKED_NO_PROMPT: [OSStatus; 4] = [-25308, -60008, -128, -25293];
     const UTF8: u32 = 0x0800_0100;
     const fn four(code: &[u8; 4]) -> u32 {
         u32::from_be_bytes(*code)
@@ -453,22 +454,34 @@ mod tests {
 
     // docs/secrets.md "Before a desktop login": a locked keychain no prompt can open reads as
     // locked until login, and the same item reads once it is unlocked.
+    struct Cleanup(String);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = Command::new("/usr/bin/security")
+                .args(["delete-keychain", &self.0])
+                .output();
+        }
+    }
+
     #[test]
     fn a_locked_keychain_reads_as_locked_until_login() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("t.keychain-db");
-        let name = path.to_str().unwrap();
-        security(&["create-keychain", "-p", "pw", name]);
-        let keychain = Some(path.clone());
-        super::imp::write(&keychain, b"{}").unwrap();
-        security(&["lock-keychain", name]);
+        let path = dir
+            .path()
+            .join(format!("wsx-test-{}.keychain-db", std::process::id()));
+        let name = path.to_str().unwrap().to_string();
+        // ^ Before any Keychain call, so an unattended test run never raises a password dialog.
         // SAFETY: a process-wide flag of the Security framework; this test process shows no UI.
         unsafe { SecKeychainSetUserInteractionAllowed(0) };
+        let _cleanup = Cleanup(name.clone());
+        security(&["create-keychain", "-p", "pw", &name]);
+        let keychain = Some(path.clone());
+        super::imp::write(&keychain, b"{}").unwrap();
+        security(&["lock-keychain", &name]);
         let error = super::imp::read(&keychain).unwrap_err().to_string();
         assert!(error.contains("locked until the owner logs in"), "{error}");
-        security(&["unlock-keychain", "-p", "pw", name]);
+        security(&["unlock-keychain", "-p", "pw", &name]);
         let bytes = super::imp::read(&keychain).unwrap().unwrap();
         assert_eq!(&bytes[..], b"{}");
-        security(&["delete-keychain", name]);
     }
 }
