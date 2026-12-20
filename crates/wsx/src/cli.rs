@@ -25,6 +25,7 @@ mod secret;
 mod session;
 mod skill;
 mod workspace_cmds;
+mod workstream;
 
 pub(crate) use agent::*;
 pub use args::*;
@@ -296,6 +297,9 @@ pub fn run(cmd: Command) -> Result<()> {
         Command::Chat {
             subcommand: None, ..
         } => bail!("`wsx chat` with no subcommand opens the chat screen from a terminal"),
+        Command::Workstream { common, subcommand } => {
+            workstream::cmd_workstream(common, subcommand)
+        }
         Command::Task { common, subcommand } => {
             crate::task::run(crate::task::Invocation::Task(subcommand), common)
         }

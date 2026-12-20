@@ -9,8 +9,39 @@ import { openTextLink } from "./reader.js";
 import { FindBar } from "./find.js";
 import { QuoteChip, Quoted, useReply, withQuote } from "./reply.js";
 import { useGesture } from "./interact.js";
-import { Frame, runs } from "./bubbles.js";
 
+
+// Bubbles of one author closer together than this read as one group.
+const GROUP_MS = 5 * 60_000;
+
+// Mark the bubbles of `rows` (those `bubble` picks; each has `author` and `at`): adjacent bubbles
+// of one author group, and a time shows once per run of one author's bubbles in the same minute.
+export function runs(rows, bubble) {
+  rows.forEach((row, index) => {
+    if (!bubble(row)) return;
+    const before = rows[index - 1];
+    row.first = !(before && bubble(before) && before.author === row.author && Boolean(before.provisional) === Boolean(row.provisional) && row.at - before.at < GROUP_MS);
+  });
+  /** @type {(typeof rows)[number] | null} */
+  let next = null;
+  for (let at = rows.length - 1; at >= 0; at--) {
+    const row = rows[at];
+    if (!bubble(row)) continue;
+    row.last = !(next != null && next.author === row.author && Boolean(next.provisional) === Boolean(row.provisional) && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
+    next = row;
+  }
+  return rows;
+}
+
+// One message of the session chat: its side and speaker, its place in a run, the author line
+// above the box, `head` and body in the box, `after` under it and the time under the last run.
+export const Frame = ({ side, speaker, first, last, time, author, head, after, attrs, children }) => html`
+  <article class="bubble" data-side=${side} data-speaker=${speaker} data-first=${first ? "" : null} data-last=${last ? "" : null} ...${attrs}>
+    ${author}
+    <div class="bubble-box">${head}${children}</div>
+    ${after}
+    ${last && time && html`<p class="bubble-time" aria-hidden="true">${time}</p>`}
+  </article>`;
 // The chat's way to the session's terminal: a switch of the same screen, so no history entry.
 const openTerminal = (id) => {
   const href = `#/s/${id}/terminal`;

@@ -10,8 +10,9 @@ use crate::{
     routes::Table,
     sandbox::{read_bounded, SandboxError, MAX_TEXT_BYTES},
     site::{Capability, Panel},
-    tasks::Scope,
-    terminal, views, App,
+    terminal, views,
+    workstreams::Scope,
+    App,
 };
 use axum::{
     body::{Body, Bytes},
@@ -40,7 +41,6 @@ use ts_rs::TS;
 use wsx_core::config::reminder::{owner_reminder_hours, set_owner_reminder};
 use wsx_core::media_store::{shows_inline, MediaError};
 use wsx_core::runtime::{Request as Daemon, Response as DaemonResponse};
-use wsx_core::task::chat_host::{Quote, Thread};
 
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; \
 media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'self'; \
@@ -87,52 +87,21 @@ pub(crate) fn routes() -> Table {
         .delete("/api/chat/{session}/queue/{id}", queue_edit)
         .post("/api/chat/{session}/queue/{id}/retry", queue_edit)
         .post("/api/chat/{session}/queue/{id}/steer", queue_steer)
-        .get("/api/tasks", tasks_all)
-        .get("/api/tasks/usage", tasks_usage)
-        .get("/api/tasks/agents", tasks_agents)
-        .post("/api/tasks/{project}/chats", tasks_chat_new)
-        .post("/api/tasks/{project}/chats/{name}/close", tasks_chat_close)
+        .get("/api/workstreams/{project}", ws_overview)
+        .post("/api/workstreams/{project}/say", ws_say)
+        .post("/api/workstreams/{project}/items/{item}/route", ws_route)
         .post(
-            "/api/tasks/{project}/chats/{name}/rename",
-            tasks_chat_rename,
+            "/api/workstreams/{project}/items/{item}/backlog",
+            ws_backlog,
+        )
+        .post("/api/workstreams/{project}/items/{item}/pin", ws_pin)
+        .post(
+            "/api/workstreams/{project}/proposals/{proposal}/land",
+            ws_land,
         )
         .post(
-            "/api/tasks/{project}/chats/{name}/dismiss",
-            tasks_chat_dismiss,
-        )
-        .post(
-            "/api/tasks/{project}/chats/{name}/copy/{action}",
-            tasks_chat_copy,
-        )
-        .post(
-            "/api/tasks/{project}/chats/{name}/folder",
-            tasks_chat_folder,
-        )
-        .get("/api/tasks/{project}", tasks_overview)
-        .get("/api/tasks/{project}/chat", tasks_chat)
-        .get("/api/tasks/{project}/chat/host", tasks_chat_host)
-        .get("/api/tasks/{project}/chat/changes", tasks_chat_changes)
-        .get("/api/tasks/{project}/skills", tasks_skills)
-        .get("/api/tasks/{project}/mentions", tasks_mentions)
-        .get("/api/tasks/{project}/routines", tasks_routines)
-        .post(
-            "/api/tasks/{project}/routines/{name}/{action}",
-            tasks_routine_act,
-        )
-        .get("/api/tasks/{project}/media", tasks_media)
-        .get("/api/tasks/{project}/deploy", tasks_deploy)
-        .post("/api/tasks/{project}/say", tasks_say)
-        .get("/api/tasks/{project}/t/{task}", task_detail)
-        .post("/api/tasks/{project}/t/{task}/{action}", task_act)
-        .post(
-            "/api/tasks/{project}/approvals/{id}/{decision}",
-            task_decide,
-        )
-        .post("/api/tasks/{project}/asks/{id}/dismiss", task_dismiss)
-        .post("/api/tasks/{project}/threads/{key}/read", task_thread_read)
-        .other(
-            "/api/tasks/{project}/t/{task}/pictures/{file}",
-            get(task_picture),
+            "/api/workstreams/{project}/proposals/{proposal}/review",
+            ws_review,
         )
         .put("/api/media", media_put)
         .get("/api/media/{hash}", media_state)
@@ -473,12 +442,6 @@ struct PairCode {
 #[derive(Serialize, TS)]
 pub struct Done {
     ok: bool,
-}
-
-impl Done {
-    pub fn ok() -> Self {
-        Self { ok: true }
-    }
 }
 
 /// `DELETE api/sessions/<id>`.
@@ -1320,544 +1283,7 @@ fn act_budget(app: &App, device: &Device) -> Outcome<()> {
 
 /// Run `work` on the project's scope: the short blocking call of a task route.
 fn with_scope<T>(app: &App, project: u64, work: impl FnOnce(&Scope) -> Outcome<T>) -> Outcome<T> {
-    blocking(|| work(&crate::tasks::scope(app, project)?))
-}
-
-/// `with_scope` for a call that may take minutes (a landing, a hand): `work` runs off
-/// the runtime workers, after the scope is found.
-async fn with_scope_long<T: Send + 'static>(
-    app: &App,
-    project: u64,
-    work: impl FnOnce(Scope) -> Outcome<T> + Send + 'static,
-) -> Outcome<T> {
-    let scope = blocking(|| crate::tasks::scope(app, project))?;
-    tokio::task::spawn_blocking(move || work(scope))
-        .await
-        .map_err(|_| Fault::new(500, "task_action", "the action stopped unexpectedly"))?
-}
-
-async fn tasks_all(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-) -> Outcome<Json<Vec<crate::tasks::Overview>>> {
-    tasks_allowed(&app, false)?;
-    blocking(|| crate::tasks::overviews(&app).map(Json))
-}
-
-async fn tasks_agents(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-) -> Outcome<Json<crate::tasks::ChatAgents>> {
-    tasks_allowed(&app, false)?;
-    Ok(Json(crate::tasks::chat_agents()))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChatInput {
-    name: String,
-    agent: Option<String>,
-    #[serde(default)]
-    private: bool,
-}
-
-async fn tasks_chat_close(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, name)): UrlPath<(u64, String)>,
-) -> Outcome<Json<crate::tasks::ChatClosed>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::close_chat(&app, scope, &name)
-    })
-    .map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CopyInput {
-    /// The `seal` of the changes the owner was shown; apply needs it.
-    seal: Option<String>,
-}
-
-async fn tasks_chat_copy(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, name, action)): UrlPath<(u64, String, String)>,
-    Json(input): Json<CopyInput>,
-) -> Outcome<Json<crate::tasks::CopyActed>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::copy_act(&app, scope, &name, &action, input.seal.as_deref())
-    })
-    .map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RenameInput {
-    title: Option<String>,
-    lead: Option<String>,
-}
-
-async fn tasks_chat_rename(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, name)): UrlPath<(u64, String)>,
-    Json(input): Json<RenameInput>,
-) -> Outcome<Json<crate::tasks::ChatRenamed>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::rename_chat(scope, &name, input.title.as_deref(), input.lead.as_deref())
-    })
-    .map(Json)
-}
-
-async fn tasks_chat_dismiss(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, name)): UrlPath<(u64, String)>,
-) -> Outcome<Json<crate::tasks::ChatDismissed>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::dismiss_chat(scope, &name)
-    })
-    .map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FolderInput {
-    folder: Option<String>,
-}
-
-async fn tasks_chat_folder(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, name)): UrlPath<(u64, String)>,
-    Json(input): Json<FolderInput>,
-) -> Outcome<Json<crate::tasks::ChatFiled>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::set_chat_folder(scope, &name, input.folder.as_deref())
-    })
-    .map(Json)
-}
-
-async fn tasks_chat_new(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Json(input): Json<ChatInput>,
-) -> Outcome<Json<crate::tasks::ChatMade>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::new_chat(scope, &input.name, input.agent.as_deref(), input.private)
-    })
-    .map(Json)
-}
-
-async fn tasks_usage(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    Query(filter): Query<wsx_core::task::usage::Filter>,
-) -> Outcome<Json<wsx_core::task::usage::AllReport>> {
-    tasks_allowed(&app, false)?;
-    blocking(|| crate::tasks::usage_all(&app, &filter).map(Json))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MediaQuery {
-    task: Option<u32>,
-    /// `image` or `video`.
-    kind: Option<String>,
-    /// The previous page's `next`.
-    before: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DeployQuery {
-    commit: String,
-    since: Option<String>,
-    at: Option<u64>,
-}
-
-/// What a deploy's end note opens onto (docs/web-client.md "Deploy note").
-async fn tasks_deploy(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<DeployQuery>,
-) -> Outcome<Json<wsx_core::task::copy::DeployView>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, move |scope| {
-        crate::tasks::deploy_view(
-            scope,
-            &query.commit,
-            query.since.as_deref(),
-            query.at.unwrap_or(0),
-        )
-    })
-    .map(Json)
-}
-
-/// One page of the project's media archive (docs/tasks.md "Media").
-async fn tasks_media(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<MediaQuery>,
-) -> Outcome<Json<crate::tasks::MediaPage>> {
-    tasks_allowed(&app, false)?;
-    let kind = match query.kind.as_deref() {
-        None => None,
-        Some(word) => Some(
-            wsx_core::task::media::Kind::parse(word)
-                .ok_or_else(|| Fault::new(400, "bad_kind", "kind is image or video"))?,
-        ),
-    };
-    let filter = wsx_core::task::media::Filter {
-        task: query.task,
-        kind,
-        before: query.before,
-        with_uploads: true,
-    };
-    let shared = app.clone();
-    with_scope(&app, project, move |scope| {
-        crate::tasks::media(&shared, scope, &filter)
-    })
-    .map(Json)
-}
-
-async fn tasks_overview(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<ChatQuery>,
-) -> Outcome<Json<crate::tasks::Overview>> {
-    tasks_allowed(&app, false)?;
-    let shared = app.clone();
-    with_scope(&app, project, move |scope| {
-        crate::tasks::chat_overview(&shared, scope, query.chat.as_deref())
-    })
-    .map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AfterQuery {
-    after: Option<u64>,
-    /// Another chat instead of the lead's (docs/tasks.md "Chats").
-    chat: Option<String>,
-    /// The chat from the oldest entry that shows these words, for a find
-    /// (docs/web-client-chat.md "Find").
-    find: Option<String>,
-    /// The chat around this message id, for a tap on a quote (docs/web-client-chat.md).
-    around: Option<u64>,
-}
-
-async fn tasks_chat(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<AfterQuery>,
-) -> Outcome<Json<crate::tasks::ChatPage>> {
-    tasks_allowed(&app, false)?;
-    blocking(|| {
-        let scopes = crate::tasks::scopes(&crate::chat::snapshot(&app.client)?, &app.site.access);
-        let scope = scopes
-            .iter()
-            .find(|scope| scope.project == project)
-            .ok_or_else(Fault::not_found)?;
-        crate::tasks::chat(
-            scope,
-            query.chat.as_deref(),
-            (query.after, query.find.as_deref(), query.around),
-            &app.media,
-            &|text| {
-                // ^ Pictures and videos of the main checkout and of open tasks that a message shows.
-                let root = app
-                    .site
-                    .allows(Capability::MediaDownload)
-                    .then(|| app.root(&scope.path).ok())
-                    .flatten();
-                let copy = |task| crate::tasks::open_working_copy(scope, task);
-                root.map(|root| app.chat.granted_files(text, &root, &copy, &app.media))
-                    .unwrap_or_default()
-            },
-        )
-        .map(Json)
-    })
-}
-
-/// The chat's host and its copy are reads of their own: the log's read waits on neither.
-async fn tasks_chat_host(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<ChatQuery>,
-) -> Outcome<Json<crate::tasks::ChatHost>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::chat_host(scope, query.chat.as_deref())
-    })
-    .map(Json)
-}
-
-async fn tasks_chat_changes(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<ChatQuery>,
-) -> Outcome<Json<crate::tasks::ChatCopy>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::chat_changes(scope, query.chat.as_deref())
-    })
-    .map(Json)
-}
-
-async fn tasks_skills(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<crate::tasks::Skills>> {
-    tasks_allowed(&app, true)?;
-    with_scope(&app, project, |scope| Ok(crate::tasks::skills(scope))).map(Json)
-}
-
-async fn tasks_mentions(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Query(query): Query<ChatQuery>,
-) -> Outcome<Json<crate::tasks::Mentions>> {
-    tasks_allowed(&app, true)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::mentions(&app, scope, query.chat.as_deref())
-    })
-    .map(Json)
-}
-
-async fn tasks_routines(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<crate::tasks::Routines>> {
-    tasks_allowed(&app, false)?;
-    with_scope(&app, project, |scope| Ok(crate::tasks::routines(scope))).map(Json)
-}
-
-async fn tasks_routine_act(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, name, action)): UrlPath<(u64, String, String)>,
-) -> Outcome<Json<crate::tasks::Routines>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope(&app, project, |scope| {
-        crate::tasks::routine_act(scope, &name, &action)
-    })
-    .map(Json)
-}
-
-async fn task_detail(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath((project, task)): UrlPath<(u64, u32)>,
-) -> Outcome<Json<crate::tasks::TaskDetail>> {
-    tasks_allowed(&app, false)?;
-    let can_act = app.site.allows(Capability::TaskAct);
-    with_scope(&app, project, |scope| {
-        crate::tasks::detail(scope, task, can_act)
-    })
-    .map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SayInput {
-    text: String,
-    /// Media hashes from `PUT /api/media`.
-    #[serde(default)]
-    attachments: Vec<String>,
-    /// To this open chat instead of the lead.
-    #[serde(default)]
-    chat: Option<String>,
-    /// What the text answers: a message by its id (a Reply) or a task's ask row.
-    #[serde(default)]
-    quote: Option<Quote>,
-    /// The thread it was written in; none for the main chat.
-    #[serde(default)]
-    thread: Option<Thread>,
-}
-
-async fn tasks_say(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath(project): UrlPath<u64>,
-    Json(input): Json<SayInput>,
-) -> Outcome<Json<crate::tasks::SayAnswer>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    blocking(|| {
-        let text =
-            crate::chat::with_attachments(&app.site, &app.media, &input.text, &input.attachments)?;
-        crate::tasks::say(
-            &app,
-            &crate::tasks::scope(&app, project)?,
-            input.chat.as_deref(),
-            &text,
-            input.quote.clone(),
-            input.thread,
-        )
-        .map(Json)
-    })
-}
-
-/// The body of a task action; each action reads only its own fields.
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields, default)]
-struct ActInput {
-    text: Option<String>,
-}
-
-async fn task_act(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, task, action)): UrlPath<(u64, u32, String)>,
-    Json(input): Json<ActInput>,
-) -> Outcome<Json<crate::tasks::ActAnswer>> {
-    use wsx_core::task::HostRequest;
-    tasks_allowed(&app, true)?;
-    // ^ `close` is plain, and only of a ready task that changed nothing (`run_task`).
-    if matches!(action.as_str(), "hand" | "handback" | "close") {
-        act_budget(&app, &device)?;
-        return with_scope_long(&app, project, move |scope| {
-            crate::tasks::run_task(&scope, &action, task)
-        })
-        .await
-        .map(Json);
-    }
-    let request = match action.as_str() {
-        "land" => HostRequest::Land,
-        "hold" => HostRequest::Hold {
-            reason: Some(input.text.unwrap_or_else(|| "the owner holds it".into())),
-            by: wsx_core::task::Actor::Owner,
-        },
-        "unhold" => HostRequest::Hold {
-            reason: None,
-            by: wsx_core::task::Actor::Owner,
-        },
-        _ => return Err(Fault::not_found()),
-    };
-    act_budget(&app, &device)?;
-    // A landing may take minutes; it must not hold a runtime worker.
-    with_scope_long(&app, project, move |scope| {
-        crate::tasks::act(&scope, task, request)
-    })
-    .await
-    .map(Json)
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields, default)]
-struct DecideInput {
-    note: Option<String>,
-}
-
-async fn task_decide(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, id, decision)): UrlPath<(u64, String, String)>,
-    Json(input): Json<DecideInput>,
-) -> Outcome<(StatusCode, Json<crate::tasks::Decided>)> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    blocking(|| {
-        let scope = crate::tasks::scope(&app, project)?;
-        match decision.as_str() {
-            "approve" => Ok((
-                StatusCode::ACCEPTED,
-                Json(crate::tasks::approve(&app, scope, &id)?),
-            )),
-            "deny" => Ok((
-                StatusCode::OK,
-                Json(crate::tasks::deny(&scope, &id, input.note)?),
-            )),
-            _ => Err(Fault::not_found()),
-        }
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ChatQuery {
-    /// The items (or the overview) of this chat's tasks instead of the first chat's (docs/tasks.md "Chats").
-    chat: Option<String>,
-}
-
-/// A picture kept with a task's look, `GET .../t/<task>/pictures/<file>`. One byte range is
-/// answered 206, so iPhone Safari plays a video.
-async fn task_picture(
-    State(app): State<Shared>,
-    Paired(_): Paired,
-    UrlPath((project, task, file)): UrlPath<(u64, u32, String)>,
-    Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Outcome<Response> {
-    capture_response(&app, project, task, &file, &query, &headers)
-}
-
-fn capture_response(
-    app: &Shared,
-    project: u64,
-    task: u32,
-    file: &str,
-    query: &HashMap<String, String>,
-    headers: &HeaderMap,
-) -> Outcome<Response> {
-    tasks_allowed(app, false)?;
-    let (bytes, media, name) = with_scope(app, project, |scope| {
-        crate::tasks::picture(scope, task, file)
-    })?;
-    let size = bytes.len() as u64;
-    let range = match byte_range(headers, size) {
-        Ok(range) => range,
-        Err(refused) => return Ok(refused.into_response()),
-    };
-    let mut response = Response::builder()
-        .status(if range.is_some() {
-            StatusCode::PARTIAL_CONTENT
-        } else {
-            StatusCode::OK
-        })
-        .header(header::CONTENT_TYPE, media)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CACHE_CONTROL, "no-cache");
-    // ^ `?download=1` asks for a saved copy; the plain URL stays inline for the viewer.
-    if query.get("download").is_some_and(|value| value == "1") {
-        response = response.header(header::CONTENT_DISPOSITION, attachment_disposition(&name));
-    }
-    let body = match range {
-        Some((start, end)) => {
-            response =
-                response.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"));
-            bytes[start as usize..=end as usize].to_vec()
-        }
-        None => bytes,
-    };
-    response
-        .body(Body::from(body))
-        .map_err(|_| Fault::new(500, "task_capture", "cannot build the response"))
+    blocking(|| work(&crate::workstreams::scope(app, project)?))
 }
 
 /// `Content-Disposition: attachment` for a saved copy. The name has no quote or control
@@ -1915,44 +1341,6 @@ fn byte_range(headers: &HeaderMap, size: u64) -> Result<Option<(u64, u64)>, Rang
         return Err(RangeRefused(size));
     }
     Ok(Some((start, end)))
-}
-
-/// The owner dismisses an open question (docs/tasks.md "Chat host").
-async fn task_dismiss(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, id)): UrlPath<(u64, u64)>,
-) -> Outcome<Json<Done>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope_long(&app, project, move |scope| {
-        crate::tasks::dismiss(&scope, id)
-    })
-    .await
-    .map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ThreadReadInput {
-    /// The chat the page shows; none is the main chat.
-    chat: Option<String>,
-}
-
-/// The owner read a thread (docs/design/task-threads.md "Threads view").
-async fn task_thread_read(
-    State(app): State<Shared>,
-    Paired(device): Paired,
-    UrlPath((project, key)): UrlPath<(u64, String)>,
-    Json(input): Json<ThreadReadInput>,
-) -> Outcome<Json<Done>> {
-    tasks_allowed(&app, true)?;
-    act_budget(&app, &device)?;
-    with_scope_long(&app, project, move |scope| {
-        crate::tasks::read_thread(&scope, &key, input.chat.as_deref())
-    })
-    .await
-    .map(Json)
 }
 
 fn media_fault(error: MediaError) -> Fault {
@@ -3047,6 +2435,136 @@ async fn secrets_passkey(
     Ok(Json(Done { ok: true }))
 }
 
+/// Unified workstream routes (`docs/design/unified-workstreams.md`).
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct WsSayInput {
+    text: String,
+    workstream: Option<u64>,
+    reply_to: Option<u64>,
+    thread: Option<wsx_core::workstream::ThreadKey>,
+    tags: Vec<String>,
+    files: Vec<String>,
+}
+
+async fn ws_overview(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+) -> Outcome<Json<crate::workstreams::WorkstreamStateReply>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, crate::workstreams::overview).map(Json)
+}
+
+async fn ws_say(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Json(input): Json<WsSayInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, move |scope| {
+        crate::workstreams::say(
+            scope,
+            &input.text,
+            input.workstream,
+            input.reply_to,
+            input.thread,
+            input.tags,
+            input.files,
+        )
+    })
+    .map(Json)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct WsActionInput {
+    workstream: Option<u64>,
+    group: Option<String>,
+    pinned: Option<bool>,
+    priority: Option<i32>,
+    target: Option<String>,
+    pr_url: Option<String>,
+    level: Option<u8>,
+    accepted: Option<bool>,
+}
+
+async fn ws_route(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath((project, item)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    let workstream = input
+        .workstream
+        .ok_or_else(|| Fault::new(400, "missing_workstream", "workstream is required"))?;
+    with_scope(&app, project, move |scope| {
+        crate::workstreams::route_item(scope, item, workstream)
+    })
+    .map(Json)
+}
+
+async fn ws_backlog(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath((project, item)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    with_scope(&app, project, move |scope| {
+        crate::workstreams::backlog_item(scope, item, input.group)
+    })
+    .map(Json)
+}
+
+async fn ws_pin(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath((project, item)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    let pinned = input.pinned.unwrap_or(true);
+    with_scope(&app, project, move |scope| {
+        crate::workstreams::pin_item(scope, item, pinned, input.priority)
+    })
+    .map(Json)
+}
+
+async fn ws_land(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath((project, proposal)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    let target = input.target.unwrap_or_else(|| "main".into());
+    with_scope(&app, project, move |scope| {
+        crate::workstreams::land(scope, proposal, &target, input.pr_url)
+    })
+    .map(Json)
+}
+
+async fn ws_review(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath((project, proposal)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    let level = input
+        .level
+        .ok_or_else(|| Fault::new(400, "missing_level", "reviewer level is required"))?;
+    let accepted = input.accepted.unwrap_or(false);
+    with_scope(&app, project, move |scope| {
+        crate::workstreams::review(scope, proposal, level, accepted)
+    })
+    .map(Json)
+}
+
 #[cfg(test)]
 mod asset_headers {
     use super::*;
@@ -3066,10 +2584,10 @@ mod asset_headers {
     /// the file as written, and both answers say they depend on the request.
     #[tokio::test]
     async fn a_module_goes_out_gzip_when_the_browser_accepts_it() {
-        let (plain, whole) = served("home.js", Some("br")).await;
+        let (plain, whole) = served("main.js", Some("br")).await;
         assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
         assert_eq!(plain.headers()[header::VARY], "accept-encoding");
-        let (packed, small) = served("home.js", Some("gzip, deflate, br")).await;
+        let (packed, small) = served("main.js", Some("gzip, deflate, br")).await;
         assert_eq!(packed.headers()[header::CONTENT_ENCODING], "gzip");
         assert_eq!(packed.headers()[header::VARY], "accept-encoding");
         assert_eq!(

@@ -8,6 +8,7 @@ pub mod broker;
 pub mod chat_runner;
 mod claude;
 mod cmd;
+pub(crate) mod coordinator_host;
 mod egress;
 pub(crate) mod floor;
 pub mod host;
@@ -21,6 +22,7 @@ mod repo;
 mod slot;
 #[cfg(test)]
 mod stream_tests;
+pub(crate) mod workstream_host;
 
 use crate::cli::load_config;
 use crate::runtime_util::print_json;

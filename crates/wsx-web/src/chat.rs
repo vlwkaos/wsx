@@ -585,6 +585,7 @@ impl Chat {
     /// also names the jpg beside it as its poster. The rule is `grant`'s, and a file outside its
     /// root, a secret, another type or a task that is not open is left out, so the page shows its
     /// alt text. A file of any age, and no cap: the message chose each link. ref: docs/web-client.md "Media"
+    #[allow(dead_code)]
     pub fn granted_files(
         &self,
         text: &str,
@@ -618,6 +619,7 @@ impl Chat {
 
     /// One file of `root` that a message names (`granted_files` for a single path): a picture,
     /// video or sound by its name and its content, else none.
+    #[allow(dead_code)]
     pub fn granted_file(&self, path: &str, root: &Root, media: &Media) -> Option<Attachment> {
         let relative = PathBuf::from(path);
         wsx_core::task::media::Kind::of(path)?;

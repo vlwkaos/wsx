@@ -21,6 +21,7 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("../web/app.css"),
     ),
     ("main.js", JS, include_str!("../web/main.js")),
+    ("workstreams.js", JS, include_str!("../web/workstreams.js")),
     ("lib.js", JS, include_str!("../web/lib.js")),
     ("store.js", JS, include_str!("../web/store.js")),
     ("api.js", JS, include_str!("../web/api.js")),
@@ -29,29 +30,11 @@ const FILES: &[(&str, &str, &str)] = &[
     ("interact.js", JS, include_str!("../web/interact.js")),
     ("pair.js", JS, include_str!("../web/pair.js")),
     ("inbox.js", JS, include_str!("../web/inbox.js")),
-    ("home.js", JS, include_str!("../web/home.js")),
-    ("home-line.js", JS, include_str!("../web/home-line.js")),
-    ("thread-mark.js", JS, include_str!("../web/thread-mark.js")),
-    ("thread-rows.js", JS, include_str!("../web/thread-rows.js")),
     ("projects.js", JS, include_str!("../web/projects.js")),
     ("session.js", JS, include_str!("../web/session.js")),
     ("chat.js", JS, include_str!("../web/chat.js")),
-    ("tasks.js", JS, include_str!("../web/tasks.js")),
-    ("asks.js", JS, include_str!("../web/asks.js")),
     ("places.js", JS, include_str!("../web/places.js")),
-    ("task-words.js", JS, include_str!("../web/task-words.js")),
-    ("task-api.js", JS, include_str!("../web/task-api.js")),
-    ("task.js", JS, include_str!("../web/task.js")),
-    ("story.js", JS, include_str!("../web/story.js")),
-    ("copy.js", JS, include_str!("../web/copy.js")),
-    ("usage.js", JS, include_str!("../web/usage.js")),
-    ("media.js", JS, include_str!("../web/media.js")),
-    ("deploy.js", JS, include_str!("../web/deploy.js")),
-    ("routines.js", JS, include_str!("../web/routines.js")),
-    ("trays.js", JS, include_str!("../web/trays.js")),
     ("panels.js", JS, include_str!("../web/panels.js")),
-    ("bubbles.js", JS, include_str!("../web/bubbles.js")),
-    ("threads.js", JS, include_str!("../web/threads.js")),
     ("find.js", JS, include_str!("../web/find.js")),
     ("reply.js", JS, include_str!("../web/reply.js")),
     ("markdown.js", JS, include_str!("../web/markdown.js")),
@@ -369,7 +352,7 @@ mod tests {
     #[test]
     fn the_index_preloads_every_module_main_imports() {
         let links = super::preload("b1");
-        for name in ["home.js", "store.js", "preact.js", "markdown-it.js"] {
+        for name in ["workstreams.js", "store.js", "preact.js", "markdown-it.js"] {
             assert!(
                 links.contains(&format!("href=\"assets/b1/{name}\"")),
                 "{name} is not preloaded"
@@ -386,7 +369,7 @@ mod tests {
     #[test]
     fn a_text_file_packs_to_gzip_that_reads_back() {
         use std::io::Read;
-        let asset = super::find("home.js").unwrap();
+        let asset = super::find("main.js").unwrap();
         let packed = asset.packed().unwrap();
         assert!(asset.compressible() && packed.len() < asset.body.len() / 2);
         let mut text = Vec::new();

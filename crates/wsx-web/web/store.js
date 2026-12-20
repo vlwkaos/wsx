@@ -286,6 +286,7 @@ function toWorker(message) {
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");
   if (first === "s" && Number(second)) return { screen: "session", id: Number(second), tab: third === "terminal" ? "terminal" : "chat" };
+  if (first === "w" && Number(second)) return { screen: "workstreams", id: Number(second) };
   const old = sheetOf(third === "t" ? "task" : third, fourth);
   if (first === "p" && Number(second) && old.sheet) return { screen: "project", id: Number(second), ...old };
   if (first === "c" && second) {

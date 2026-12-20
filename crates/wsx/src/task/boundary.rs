@@ -38,18 +38,6 @@ const DEV_WRITE: &str = r"^/dev/(null|zero|tty|ttys[0-9]+|ptmx|fd/[0-9]+)$";
 /// execs (an https or ssh fetch too).
 const MANAGER_DENIED_EXEC: &str = r"(/git-(remote-[a-z0-9]+|receive-pack)|^/usr/bin/ssh)$";
 
-/// Pi's built-in providers: the endpoint each calls, the variable that holds its key, and
-/// the provider's other endpoints Pi's sign-in calls (a Pi sign-in refreshes its token there).
-const PI_PROVIDERS: [(&str, &str, &str, &[&str]); 2] = [
-    (
-        "anthropic",
-        "https://api.anthropic.com",
-        "ANTHROPIC_API_KEY",
-        &["https://platform.claude.com"],
-    ),
-    ("openai", "https://api.openai.com", "OPENAI_API_KEY", &[]),
-];
-
 /// What one role may not touch. The last matching Seatbelt rule wins, so `own` (allowed)
 /// comes after the state folder (denied).
 pub struct Boundary {
@@ -142,6 +130,32 @@ impl Boundary {
             .extend(["HEAD", "index"].map(|name| git_dir.join(name)));
         boundary.checkout = Some(real(&record.project_path));
         boundary.own.push(real(&record.working_copy));
+        Ok(boundary)
+    }
+
+    /// A unified workstream worker: its own worktree, the project's base branch denied, and the
+    /// project's git common folder open only for its own commits.
+    pub(crate) fn workstream(
+        project_path: &Path,
+        working_copy: &Path,
+        base_branch: &str,
+        policy: Policy,
+    ) -> Result<Self> {
+        let common = copy::git_common_dir(project_path)?;
+        let mut boundary = Self::new(project_path, working_copy, policy)?;
+        boundary.deny_write_prefix = [
+            common.join(format!("refs/heads/{base_branch}")),
+            common.join(format!("logs/refs/heads/{base_branch}")),
+        ]
+        .into_iter()
+        .collect();
+        let git_dir = copy::read(project_path, &["rev-parse", "--absolute-git-dir"])?;
+        let git_dir = real(Path::new(&git_dir));
+        boundary
+            .deny_write_prefix
+            .extend(["HEAD", "index"].map(|name| git_dir.join(name)));
+        boundary.checkout = Some(real(project_path));
+        boundary.own.push(real(working_copy));
         Ok(boundary)
     }
 
@@ -281,23 +295,19 @@ impl Boundary {
     /// built-in provider's own, else `ANTHROPIC_BASE_URL` for another adapter. A provider
     /// wsx cannot name reaches nothing. ref: docs/local-model.md
     pub fn reach(mut self, adapter: &str, model: &str, env: &[(String, OsString)]) -> Self {
-        let (url, builtin) = if adapter == "pi" {
-            let provider = model.split_once('/').map_or("", |(provider, _)| provider);
-            let builtin = PI_PROVIDERS.iter().find(|(name, ..)| *name == provider);
-            let configured = self
-                .adapter_home
+        let provider = (adapter == "pi")
+            .then(|| wsx_core::provider::for_model("pi", model))
+            .flatten();
+        let known_remote = provider.filter(|provider| !provider.local);
+        let url = if adapter == "pi" {
+            self.adapter_home
                 .as_ref()
-                .and_then(|(dir, _)| local::pi_url(dir, model));
-            (
-                configured.or(builtin.map(|(_, url, ..)| url.to_string())),
-                builtin,
-            )
+                .and_then(|(dir, _)| local::pi_url(dir, model))
+                .or_else(|| provider.map(|provider| provider.base_url.to_string()))
         } else {
-            let base = env.iter().find(|(name, _)| name == "ANTHROPIC_BASE_URL");
-            (
-                base.map(|(_, url)| url.to_string_lossy().into_owned()),
-                None,
-            )
+            env.iter()
+                .find(|(name, _)| name == "ANTHROPIC_BASE_URL")
+                .map(|(_, url)| url.to_string_lossy().into_owned())
         };
         self.model_port = url
             .as_deref()
@@ -306,11 +316,13 @@ impl Boundary {
             .map(|found| found.port);
         self.remote = url.as_deref().and_then(remote_host).into_iter().collect();
         if !self.remote.is_empty() {
-            let extra = builtin.into_iter().flat_map(|(.., extra)| extra.iter());
+            let extra = known_remote
+                .into_iter()
+                .flat_map(|provider| provider.extra_hosts.iter());
             self.remote.extend(extra.filter_map(|url| remote_host(url)));
         }
-        self.provider_key = builtin.map(|(_, _, key, _)| *key);
-        self.credential_open = builtin.is_some() && !self.remote.is_empty();
+        self.provider_key = known_remote.map(|provider| provider.key_env);
+        self.credential_open = known_remote.is_some() && !self.remote.is_empty();
         self
     }
 
@@ -646,6 +658,67 @@ fn regex_escape(text: &str) -> String {
         escaped.push(c);
     }
     escaped
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod reach_tests {
+    use super::*;
+    use wsx_core::task::policy::{Policy, Role, Trust};
+
+    fn reach(model: &str) -> Boundary {
+        let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scratch = main.join(format!("target/reach-{}", std::process::id()));
+        Boundary::manager(
+            &main,
+            &scratch,
+            Policy::of(Trust::Untrusted, Role::Worker, None),
+        )
+        .expect("a boundary")
+        .adapter("pi", None)
+        .reach("pi", model, &[])
+    }
+
+    #[test]
+    fn opencode_providers_reach_opencode_ai_with_their_key() {
+        for model in ["opencode-go/kimi-k3.1-pro", "opencode/qwen3-coder"] {
+            let boundary = reach(model);
+            assert_eq!(boundary.provider_key(), Some("OPENCODE_API_KEY"), "{model}");
+            assert!(boundary.credential_open, "{model}");
+            assert_eq!(boundary.model_port, None, "{model}");
+            assert!(
+                boundary.remote.contains(&("opencode.ai".to_string(), 443)),
+                "{model}: {:?}",
+                boundary.remote
+            );
+        }
+    }
+
+    #[test]
+    fn existing_pi_providers_keep_their_endpoints_and_keys() {
+        let anthropic = reach("anthropic/claude-sonnet-4-6");
+        assert_eq!(anthropic.provider_key(), Some("ANTHROPIC_API_KEY"));
+        assert!(anthropic.credential_open);
+        assert!(anthropic
+            .remote
+            .contains(&("api.anthropic.com".to_string(), 443)));
+        assert!(anthropic
+            .remote
+            .contains(&("platform.claude.com".to_string(), 443)));
+
+        let openai = reach("openai/gpt-5.4");
+        assert_eq!(openai.provider_key(), Some("OPENAI_API_KEY"));
+        assert!(openai.credential_open);
+        assert!(openai.remote.contains(&("api.openai.com".to_string(), 443)));
+    }
+
+    #[test]
+    fn an_unknown_pi_provider_reaches_nothing_and_keeps_no_key() {
+        let boundary = reach("unknown/model");
+        assert_eq!(boundary.provider_key(), None);
+        assert!(!boundary.credential_open);
+        assert_eq!(boundary.model_port, None);
+        assert!(boundary.remote.is_empty());
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]

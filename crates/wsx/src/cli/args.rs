@@ -133,6 +133,13 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<crate::task::ChatGroup>,
     },
+    /// Unified workstreams: one Front, durable workstreams, grouped batches and proposals
+    Workstream {
+        #[command(flatten)]
+        common: crate::task::Common,
+        #[command(subcommand)]
+        subcommand: WorkstreamCmd,
+    },
     /// Headless worker tasks: one task's life from new to land or close (docs/tasks.md)
     Task {
         #[command(flatten)]
@@ -150,6 +157,73 @@ pub enum Command {
 }
 
 /// `wsx secret`: no command prints a value (docs/secrets.md "CLI").
+/// `wsx workstream`: the unified project Front/workstream/batch/proposal commands.
+#[derive(Subcommand)]
+pub enum WorkstreamCmd {
+    /// Read-only preflight of the cutover migration (writes nothing)
+    Plan,
+    /// Quiesce old hidden orchestration sessions and run the one-shot store migration
+    Cutover {
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Show the project's Front, workstreams, queue, proposals and active lane
+    Status,
+    /// Add an owner message to Front, or queue it directly for one workstream
+    Say {
+        text: String,
+        #[arg(long)]
+        workstream: Option<u64>,
+        #[arg(long = "file")]
+        files: Vec<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+    },
+    /// Dispatch the next context-affinity batch on the single lane; prints its prompt
+    Dispatch,
+    /// Dispatch (or take a running batch) and run one real worker turn in its worktree
+    Run {
+        #[arg(long)]
+        batch: Option<u64>,
+    },
+    /// Process pending Front owner messages with one Lead agent turn
+    Lead,
+    /// Record a worker result for a running batch and open its proposal
+    Complete {
+        batch: u64,
+        #[arg(long, default_value = "")]
+        summary: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long = "file")]
+        files: Vec<String>,
+        #[arg(long, default_value_t = 0)]
+        tokens: u64,
+        #[arg(long)]
+        session: Option<String>,
+        #[arg(long)]
+        failed: Option<String>,
+    },
+    /// Land a ready proposal on main, or record its opened PR URL
+    Land {
+        proposal: u64,
+        #[arg(long, conflicts_with = "pr")]
+        main: bool,
+        #[arg(long, value_name = "URL")]
+        pr: Option<String>,
+    },
+    /// Accept or reject a pending-review proposal at a reviewer level
+    Review {
+        proposal: u64,
+        #[arg(long)]
+        level: u8,
+        #[arg(long, conflicts_with = "reject")]
+        accept: bool,
+        #[arg(long, conflicts_with = "accept")]
+        reject: bool,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum SecretCmd {
     /// The names of each list, never a value; --log: the audit
@@ -304,7 +378,7 @@ impl Command {
             Command::Chat { common, subcommand } => {
                 common.json || subcommand.as_ref().is_some_and(|sub| sub.prints_json())
             }
-            Command::Task { common, .. } => common.json,
+            Command::Task { common, .. } | Command::Workstream { common, .. } => common.json,
             Command::Project { common, subcommand } => common.json || subcommand.prints_json(),
             Command::Memory { json, .. } | Command::LocalModel { json } => *json,
             _ => false,

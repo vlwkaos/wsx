@@ -35,6 +35,8 @@ const KEPT_ENV: &[&str] = &[
     "TMPDIR",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
+    "OPENCODE_API_KEY",
+    "OPENROUTER_API_KEY",
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "NO_PROXY",
@@ -544,5 +546,22 @@ fn progress_text(item: &Value) -> Option<(String, bool)> {
             (!text.is_empty()).then(|| (clip(text, LINE_CHARS), true))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KEPT_ENV;
+
+    #[test]
+    fn every_named_provider_key_is_kept_for_its_model() {
+        for provider in wsx_core::provider::PROVIDERS {
+            assert!(
+                KEPT_ENV.contains(&provider.key_env),
+                "{} key {} is missing from KEPT_ENV",
+                provider.id,
+                provider.key_env
+            );
+        }
     }
 }

@@ -1,0 +1,661 @@
+//! Unified workstream model: one project Front, durable workstreams, queued items, batches,
+//! proposals, messages and the small structured handoff a worker returns with every batch.
+//!
+//! A task is no longer a session or a working copy. A workstream owns the conversation and
+//! worktree; a proposal is what one batch produced.
+
+use crate::provider::{self, ContextLimits};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub type ObjectId = u64;
+
+/// A conversation address inside one project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum Conversation {
+    Front,
+    Workstream(ObjectId),
+}
+
+/// Who wrote a message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Author {
+    Owner,
+    Lead,
+    Worker {
+        workstream: ObjectId,
+    },
+    Peer {
+        label: String,
+    },
+    /// Content explicitly exported by the owner from a private workstream. Never a transcript.
+    SharedPrivate {
+        workstream: ObjectId,
+    },
+    System,
+}
+
+/// A thread is a view rooted at a message or proposal card; no hidden topic is stored on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum ThreadKey {
+    Message(ObjectId),
+    Proposal(ObjectId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    Chat,
+    WorkerReply,
+    Peer,
+    SharedOut,
+    Notice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageState {
+    Queued,
+    Delivered,
+    Answered,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    pub id: ObjectId,
+    pub conversation: Conversation,
+    pub author: Author,
+    pub body: String,
+    pub created_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<ObjectId>,
+    pub kind: MessageKind,
+    pub state: MessageState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+}
+
+/// Where a queued item currently lives. Backlog items own no process and no worktree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ItemPlacement {
+    Backlog {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<String>,
+    },
+    Queued {
+        workstream: ObjectId,
+    },
+    InBatch {
+        workstream: ObjectId,
+        batch: ObjectId,
+    },
+    Held {
+        reason: String,
+    },
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemSource {
+    Owner,
+    Peer,
+    Lead,
+    Event,
+    Migrated,
+}
+
+/// A request or event waiting to be batched. Messages hold the words; an item references them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub id: ObjectId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_ids: Vec<ObjectId>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub priority: i32,
+    pub source: ItemSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<ObjectId>,
+    pub placement: ItemPlacement,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Privacy {
+    Public,
+    Private,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkstreamState {
+    /// Has work queued/ready for a lane but no running batch.
+    Queued,
+    /// One batch currently runs; only one workstream in the project may be Active.
+    Active,
+    /// Blocked on the owner before another batch.
+    WaitingOwner,
+    /// Recently active and kept warm for continuation until parked.
+    Idle,
+    /// No process or worktree lease; conversation and branch remain stored.
+    Parked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSpec {
+    pub adapter: String,
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    /// Capability level of the model/agent; lower levels never resume a higher conversation.
+    #[serde(default = "default_level")]
+    pub level: u8,
+}
+
+pub fn default_level() -> u8 {
+    1
+}
+
+impl AgentSpec {
+    pub fn provider_account(&self) -> String {
+        provider::account(&self.adapter, &self.model)
+    }
+}
+
+/// Structured state a worker returns with every batch. It is the source for a fresh handoff,
+/// so renewal never needs another summarization model call.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Handoff {
+    pub goal: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_open: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next_steps: Vec<String>,
+}
+
+impl Handoff {
+    /// Bounded text included in a fresh conversation. Keeps only what a worker needs to resume.
+    pub fn render(&self) -> String {
+        fn line(out: &mut String, label: &str, values: &[String]) {
+            if values.is_empty() {
+                return;
+            }
+            out.push_str(&format!("{label}:\n"));
+            for value in values.iter().take(32) {
+                let value: String = value.chars().take(500).collect();
+                out.push_str(&format!("- {value}\n"));
+            }
+        }
+        let mut out = String::new();
+        if !self.goal.is_empty() {
+            out.push_str(&format!(
+                "Goal: {}\n",
+                self.goal.chars().take(1000).collect::<String>()
+            ));
+        }
+        line(&mut out, "Decisions", &self.decisions);
+        line(&mut out, "Changed files", &self.files);
+        line(&mut out, "Left open", &self.left_open);
+        line(&mut out, "Next steps", &self.next_steps);
+        out
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub last_active_ms: u64,
+    /// Incremented each time the conversation is renewed from a handoff.
+    #[serde(default)]
+    pub generation: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Batch {
+    pub id: ObjectId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_ids: Vec<ObjectId>,
+    pub prompt: String,
+    pub context_action: provider::ContextAction,
+    pub context_generation: u32,
+    pub started_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_ms: Option<u64>,
+    #[serde(default)]
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workstream {
+    pub id: ObjectId,
+    pub title: String,
+    #[serde(default)]
+    pub goal: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    pub privacy: Privacy,
+    pub state: WorkstreamState,
+    pub agent: AgentSpec,
+    /// The level of the conversation this workstream started on. A lower-level agent gets an
+    /// isolated fork and a pending-review proposal instead of resuming it.
+    #[serde(default = "default_level")]
+    pub required_level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batches: Vec<Batch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<ObjectId>,
+    #[serde(default)]
+    pub context: ContextState,
+    #[serde(default)]
+    pub handoff: Handoff,
+    /// Parent workstream when this is an isolated fork made for a lower-level agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<ObjectId>,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalState {
+    /// Complete, checks/evidence attached, ready for the owner's Land/PR action.
+    Ready,
+    /// Produced by an agent below the workstream's starting level; waits for review.
+    PendingReview,
+    Landed,
+    /// Pushed and opened as a pull request; merging is on the remote.
+    PrOpen,
+    Failed,
+    Closed,
+}
+
+impl ProposalState {
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Ready | Self::PendingReview)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LandingMode {
+    Main,
+    Pr,
+    /// Ask completion UI to show both Main and PR when a remote exists.
+    #[default]
+    Choose,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckResult {
+    pub command: String,
+    pub exit: Option<i32>,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default)]
+    pub output: String,
+    #[serde(default)]
+    pub ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    Image,
+    Video,
+    Log,
+    Script,
+    Command,
+    Url,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub kind: EvidenceKind,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
+}
+
+/// A knowledge record proposed by a worker. The host applies it only when the proposal is
+/// accepted/landed; private or pending work does not activate it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeDelta {
+    pub kind: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub verified_by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub id: ObjectId,
+    pub workstream: ObjectId,
+    pub batch: ObjectId,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub commits: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<CheckResult>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    #[serde(default)]
+    pub summary: String,
+    pub state: ProposalState,
+    #[serde(default = "default_level")]
+    pub required_level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_level: Option<u8>,
+    #[serde(default)]
+    pub landing_mode: LandingMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge: Vec<KnowledgeDelta>,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_ms: Option<u64>,
+    /// Set once the proposal closes; `prune` clears evidence after this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_expires_ms: Option<u64>,
+    #[serde(default)]
+    pub evidence_pruned: bool,
+}
+
+impl Proposal {
+    pub fn can_land(&self) -> bool {
+        matches!(self.state, ProposalState::Ready)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeadSettings {
+    /// Only an explicitly owner-requested direct turn on a trusted project may write files.
+    #[serde(default)]
+    pub direct_write: bool,
+    #[serde(default)]
+    pub trusted: bool,
+}
+
+impl LeadSettings {
+    /// One rule for whether the lead may edit/run commands rather than only route.
+    pub fn may_direct_write(&self, owner_requested: bool, private_project: bool) -> bool {
+        self.direct_write && self.trusted && owner_requested && !private_project
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoordinatorSettings {
+    pub context_limits: ContextLimits,
+    #[serde(default)]
+    pub land_mode: LandingMode,
+    #[serde(default)]
+    pub auto_land: bool,
+    /// Evidence for a closed proposal is cleared after this many ms.
+    #[serde(default = "default_evidence_ttl_ms")]
+    pub evidence_ttl_ms: u64,
+    /// An idle workstream is parked (no process/worktree lease) after this many ms.
+    #[serde(default = "default_idle_park_ms")]
+    pub idle_park_ms: u64,
+    #[serde(default = "default_agent")]
+    pub default_agent: AgentSpec,
+    #[serde(default)]
+    pub lead: LeadSettings,
+}
+
+pub fn default_evidence_ttl_ms() -> u64 {
+    7 * 24 * 60 * 60 * 1000
+}
+
+pub fn default_idle_park_ms() -> u64 {
+    15 * 60 * 1000
+}
+
+pub fn default_agent() -> AgentSpec {
+    AgentSpec {
+        adapter: "claude".into(),
+        model: "opus".into(),
+        effort: "high".into(),
+        level: default_level(),
+    }
+}
+
+impl Default for CoordinatorSettings {
+    fn default() -> Self {
+        Self {
+            context_limits: ContextLimits::default(),
+            land_mode: LandingMode::Choose,
+            auto_land: true,
+            evidence_ttl_ms: default_evidence_ttl_ms(),
+            idle_park_ms: default_idle_park_ms(),
+            default_agent: default_agent(),
+            lead: LeadSettings::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationInfo {
+    pub from: String,
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<PathBuf>,
+    #[serde(default)]
+    pub tasks: usize,
+    #[serde(default)]
+    pub chats: usize,
+}
+
+/// One project's whole persisted workstream state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectState {
+    pub project_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub messages: Vec<Message>,
+    #[serde(default)]
+    pub workstreams: Vec<Workstream>,
+    #[serde(default)]
+    pub items: Vec<QueueItem>,
+    #[serde(default)]
+    pub proposals: Vec<Proposal>,
+    /// The one workstream with a running batch; at most one lane.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<ObjectId>,
+    /// Context-affinity focus: the workstream that last ran, used to prefer continuation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<ObjectId>,
+    pub next_id: ObjectId,
+    pub next_proposal_id: ObjectId,
+    pub settings: CoordinatorSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub migration: Option<MigrationInfo>,
+}
+
+impl ProjectState {
+    pub fn new(project_id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            project_id: project_id.into(),
+            name: name.into(),
+            messages: Vec::new(),
+            workstreams: Vec::new(),
+            items: Vec::new(),
+            proposals: Vec::new(),
+            active: None,
+            focus: None,
+            next_id: 1,
+            next_proposal_id: 1,
+            settings: CoordinatorSettings::default(),
+            migration: None,
+        }
+    }
+
+    pub fn alloc_id(&mut self) -> ObjectId {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    pub fn alloc_proposal_id(&mut self) -> ObjectId {
+        let id = self.next_proposal_id;
+        self.next_proposal_id += 1;
+        id
+    }
+
+    pub fn workstream(&self, id: ObjectId) -> Option<&Workstream> {
+        self.workstreams
+            .iter()
+            .find(|workstream| workstream.id == id)
+    }
+
+    pub fn workstream_mut(&mut self, id: ObjectId) -> Option<&mut Workstream> {
+        self.workstreams
+            .iter_mut()
+            .find(|workstream| workstream.id == id)
+    }
+
+    pub fn item(&self, id: ObjectId) -> Option<&QueueItem> {
+        self.items.iter().find(|item| item.id == id)
+    }
+
+    pub fn item_mut(&mut self, id: ObjectId) -> Option<&mut QueueItem> {
+        self.items.iter_mut().find(|item| item.id == id)
+    }
+
+    pub fn proposal(&self, id: ObjectId) -> Option<&Proposal> {
+        self.proposals.iter().find(|proposal| proposal.id == id)
+    }
+
+    pub fn proposal_mut(&mut self, id: ObjectId) -> Option<&mut Proposal> {
+        self.proposals.iter_mut().find(|proposal| proposal.id == id)
+    }
+
+    pub fn message(&self, id: ObjectId) -> Option<&Message> {
+        self.messages.iter().find(|message| message.id == id)
+    }
+
+    /// The words of the messages a queue item references, bounded for a batch prompt.
+    pub fn item_text(&self, item: &QueueItem) -> String {
+        let mut out = String::new();
+        for id in &item.message_ids {
+            if let Some(message) = self.message(*id) {
+                if !out.is_empty() {
+                    out.push_str("\n\n");
+                }
+                out.push_str(&message.body);
+            }
+        }
+        if out.is_empty() {
+            out.push_str(&item.title);
+        }
+        out
+    }
+
+    /// Derived threads in one conversation: roots are message ids or proposal ids named by their
+    /// rows; nothing extra is stored for a thread.
+    pub fn threads(&self, conversation: Conversation) -> Vec<ThreadView> {
+        let mut views: Vec<ThreadView> = Vec::new();
+        for message in self
+            .messages
+            .iter()
+            .filter(|m| m.conversation == conversation)
+        {
+            if let Some(key) = message.thread {
+                match views.iter_mut().find(|view| view.key == key) {
+                    Some(view) => view.message_ids.push(message.id),
+                    None => views.push(ThreadView {
+                        key,
+                        message_ids: vec![message.id],
+                    }),
+                }
+            }
+        }
+        views
+    }
+
+    /// Data lifecycle: close-time evidence and stale old messages have one automatic bound.
+    pub fn prune(&mut self, now_ms: u64) {
+        for proposal in &mut self.proposals {
+            if !proposal.evidence_pruned
+                && proposal
+                    .evidence_expires_ms
+                    .is_some_and(|expires| now_ms >= expires)
+            {
+                proposal.evidence.clear();
+                proposal.evidence_pruned = true;
+            }
+        }
+        const MAX_MESSAGES: usize = 2_000;
+        if self.messages.len() > MAX_MESSAGES {
+            let referenced: std::collections::HashSet<ObjectId> = self
+                .items
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item.placement,
+                        ItemPlacement::Backlog { .. }
+                            | ItemPlacement::Queued { .. }
+                            | ItemPlacement::InBatch { .. }
+                            | ItemPlacement::Held { .. }
+                    )
+                })
+                .flat_map(|item| item.message_ids.iter().copied())
+                .collect();
+            let excess = self.messages.len() - MAX_MESSAGES;
+            let mut drop = 0;
+            self.messages.retain(|message| {
+                if drop < excess && !referenced.contains(&message.id) {
+                    drop += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadView {
+    pub key: ThreadKey,
+    pub message_ids: Vec<ObjectId>,
+}

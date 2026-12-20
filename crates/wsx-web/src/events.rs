@@ -59,9 +59,6 @@ pub enum ServerEvent {
     History(HistoryChanged),
     Exchange(chat::ExchangeView),
     Daemon(DaemonState),
-    Tasks(Box<crate::tasks::Overview>),
-    Task(TaskChanged),
-    Manager(ManagerChanged),
     /// A quiet stream says so every 10 s.
     Ping(Empty),
     /// The page missed events: it reads its state again.
@@ -96,21 +93,6 @@ impl DaemonState {
             upgrade_failed: None,
         }
     }
-}
-
-/// A file of a task's folder changed.
-#[derive(Serialize, TS)]
-pub struct TaskChanged {
-    pub project: u64,
-    pub task: u32,
-}
-
-/// A file of a chat's folder changed (the first chat's: no `chat`).
-#[derive(Serialize, TS)]
-pub struct ManagerChanged {
-    pub project: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chat: Option<String>,
 }
 
 impl From<ServerEvent> for Message {
@@ -148,7 +130,6 @@ fn observe(app: Arc<App>) {
     let mut stamps: HashMap<u64, Option<(std::path::PathBuf, u64, i64)>> = HashMap::new();
     let mut exchange_revisions: HashMap<u64, u64> = HashMap::new();
     let mut workspace = String::new();
-    let mut tasks = crate::tasks::Watch::default();
     // What each working session does now, read again only when its transcript changed.
     let mut activities: HashMap<u64, String> = HashMap::new();
     // The screen stamp of each blocked session's question, while a page is open.
@@ -243,9 +224,7 @@ fn observe(app: Arc<App>) {
         let targets = chat::targets(&snapshot, &app.site.access);
         // ^ What needs the owner across projects, as the page counts it: each push carries it
         // for the app badge (docs/web-client.md "PWA and push").
-        crate::tasks::watch(app, &snapshot, &mut tasks);
-        let badge = chat::blocked_count(&targets) + tasks.needs();
-        crate::tasks::flush(app, &mut tasks, badge);
+        let badge = chat::blocked_count(&targets);
         if changed {
             if let Ok(exchanges) = chat::exchanges(&app.client, None) {
                 for exchange in exchanges.iter().filter(|exchange| {

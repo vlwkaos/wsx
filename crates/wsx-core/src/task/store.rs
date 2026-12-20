@@ -669,10 +669,7 @@ pub fn sign_in_asks_owner(account: &str) -> Option<u64> {
 /// (`anthropic/claude-opus-5-5` is `pi-anthropic`). Agents on one account share a limit; a local
 /// model through Pi does not share one with a paid provider. ref: docs/tasks.md "Agents"
 pub fn account(adapter: &str, model: &str) -> String {
-    match model.split_once('/') {
-        Some((provider, _)) if adapter != "claude" => format!("{adapter}-{provider}"),
-        _ => adapter.to_string(),
-    }
+    crate::provider::account(adapter, model)
 }
 
 /// When `account` may be tried again, while its failed sign-in is on record.

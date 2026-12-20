@@ -20,10 +20,10 @@ mod routes;
 mod sandbox;
 mod shell;
 mod site;
-mod tasks;
 mod terminal;
 mod theme;
 mod views;
+mod workstreams;
 
 #[doc(hidden)]
 pub use routes::typescript;
@@ -67,10 +67,6 @@ pub(crate) struct App {
     streams: Mutex<HashMap<String, Vec<http::OpenStream>>>,
     /// Each open page by its id: its device, its event streams and the places it shows.
     pages: Mutex<HashMap<String, Page>>,
-    /// Approvals whose action runs now, as `<store>/<id>`; a second tap is refused.
-    approving: Mutex<std::collections::HashSet<String>>,
-    /// Each project's last built task overview (`tasks::overview`).
-    overviews: Mutex<tasks::Overviews>,
     /// When this server started, shown in Settings with the build.
     started_unix: u64,
     /// Why the upgrade of the running wsxd into this build failed, while it is still that
@@ -86,20 +82,6 @@ pub(crate) struct Page {
 }
 
 impl App {
-    /// The devices with an open page that shows the place of the push link `url` now, or the
-    /// places `also` names.
-    pub(crate) fn showing(&self, url: &str, also: &[String]) -> Vec<String> {
-        let pages = crate::locked(&self.pages);
-        pages
-            .values()
-            .filter(|page| {
-                let shows = |place: &String| place == url || also.contains(place);
-                page.streams > 0 && page.places.iter().any(shows)
-            })
-            .map(|page| page.device.clone())
-            .collect()
-    }
-
     /// The pinned root of a granted project. The caller checked the grant.
     fn root(&self, project: &Path) -> std::io::Result<Arc<sandbox::Root>> {
         let path = std::fs::canonicalize(project)?;
@@ -168,8 +150,6 @@ pub fn serve(named: Option<&str>) -> Result<()> {
         events: tokio::sync::broadcast::channel(256).0,
         workspace: Mutex::new(None),
         streams: Mutex::new(HashMap::new()),
-        approving: Mutex::new(Default::default()),
-        overviews: Mutex::new(HashMap::new()),
         pages: Mutex::new(HashMap::new()),
         started_unix: devices::now_unix(),
         upgrade_failed: Mutex::new(None),

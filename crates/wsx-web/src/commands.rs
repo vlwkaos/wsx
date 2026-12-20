@@ -3,7 +3,7 @@
 //! body never leaves this module.
 //! ^ Claude's folders and plugin layout: https://code.claude.com/docs/en/skills and
 //! https://code.claude.com/docs/en/commands. Codex: developers.openai.com/codex/cli/slash-commands.
-//! Pi 1.1.0: docs/slash-commands.md of @earendil-works/pi-coding-agent.
+//! Pi 1.10.0: docs/slash-commands.md of @earendil-works/pi-coding-agent.
 use serde::Serialize;
 use serde_json::Value;
 use std::{

@@ -4,15 +4,13 @@
 // task_view), the rest beside it.
 import { ApiError, api, openEvents, pageId, QUIET_MS, messageOf } from "./api.js";
 import { html, Icon, render, useEffect, useLayoutEffect, useRef } from "./lib.js";
-import { forgetSnapshot, goLive, restoreSnapshot, askPlace, can, chatHash, events, openNotified, leaveFor, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, sheetSuffix, state, tabs, trace, trackHistory, update, useRoute, useStore } from "./store.js";
+import { forgetSnapshot, goLive, restoreSnapshot, askPlace, can, events, openNotified, noteBuild, parseRoute, replaceRoute, restorePlace, shownTabs, shows, state, tabs, trace, trackHistory, update, useRoute, useStore } from "./store.js";
 import { placesOf } from "./places.js";
-import { Home } from "./home.js";
 import { applyBar, applyScheme, applyTabs, Notices, toast, useWide } from "./ui.js";
 import { Pair, takePairCode } from "./pair.js";
 import { Inbox } from "./inbox.js";
 import { Project, Projects, ProjectSessions } from "./projects.js";
-import { loadTasks, noteDecisions } from "./task-api.js";
-import { Manager } from "./tasks.js";
+import { WorkstreamHome, WorkstreamScreen } from "./workstreams.js";
 import { Session } from "./session.js";
 import { Files } from "./files.js";
 import { MachineScreen, PanelsScreen } from "./panels.js";
@@ -108,21 +106,18 @@ const Tabs = ({ current, rail }) => {
 };
 
 function Screen({ route }) {
+  if (route.screen === "workstreams" && route.id != null) return html`<${WorkstreamScreen} key=${route.id} project=${route.id} />`;
+  if (route.screen === "project" && route.id != null && can("task_view")) return html`<${WorkstreamScreen} key=${route.id} project=${route.id} />`;
+  if (route.screen === "chat") return html`<${WorkstreamHome} />`;
   if (route.screen === "session") return html`<${Session} key=${route.id} id=${route.id} tab=${route.tab} />`;
   if (route.screen === "files") return html`<${Files} key=${`${route.id}:${route.file ?? ""}`} project=${route.id} file=${route.file} />`;
   if (route.screen === "project" && !can("task_view")) return route.sheet === "panels" ? html`<${PanelsScreen} key=${route.id} project=${route.id} />` : html`<${Project} key=${route.id} id=${route.id} />`;
-  // ^ One Manager is the chat window: a project's chat or another one, whatever
-  // sheet is over it, so opening a sheet keeps the composer and its draft
-  // (docs/web-client-tasks.md "Routes"). The project's own route and its sheets are the main chat's.
-  if ((route.screen === "project" || route.screen === "chat") && can("task_view") && route.id != null) {
-    return html`<${Manager} key=${`${route.id}/${route.room ?? ""}`} project=${route.id} chat=${route.room} sheet=${route.sheet} task=${route.task} item=${route.item} tray=${route.tray} />`;
-  }
   if (route.screen === "sessions") return html`<${ProjectSessions} key=${route.id} id=${route.id} />`;
   if (route.screen === "settings") return html`<${Settings} sub=${route.sub} add=${route.add} />`;
   if (route.screen === "projects") return html`<${Projects} />`;
   if (route.screen === "machine") return html`<${MachineScreen} />`;
   if (route.screen === "inbox" || !can("task_view")) return html`<${Inbox} />`;
-  return html`<${Home} />`;
+  return html`<${WorkstreamHome} />`;
 }
 
 function App() {
@@ -130,23 +125,13 @@ function App() {
   const route = useRoute();
   const wide = useWide();
   const lastList = useRef("home");
-  // ^ An old bookmark, #/p/<id>/c/<chat> or the project's #/p/<id>, is replaced by its chat's own route.
-  useEffect(() => {
-    // ^ The hash now, not the one drawn: a Back between the render and this effect left that entry,
-    // and its replacement would put the deep link's sheet back over the chat beneath.
-    const now = parseRoute(location.hash);
-    const tasks = now.screen === "project" && can("task_view") && now.id != null ? state.tasks[now.id] : null;
-    // ^ A project with no main chat (the owner set none) has no screen of its own: Home lists its chats.
-    const to = now.old ? chatHash(now.chat) : tasks ? (tasks.main_chat ? chatHash(tasks.main_chat) + sheetSuffix(now) : "#/") : null;
-    if (to) leaveFor(to);
-  });
   // ^ A link to #/machine keeps the bar on a device without the tab (no right to read panels), so the way out stays.
   const top = tabs().some(([name]) => name === route.screen) || route.screen === "machine" || (route.screen === "inbox" && !can("task_view"));
   useEffect(() => {
     const titles = { home: can("task_view") ? "Home" : "Inbox", inbox: can("task_view") ? "Sessions" : "Inbox",
       projects: "Projects", machine: "Machine", settings: "Settings", files: "Files" };
     const session = route.screen === "session" && state.sessions.find((candidate) => candidate.id === route.id);
-    const project = ["project", "sessions", "chat"].includes(route.screen) && state.projects.find((candidate) => candidate.id === route.id);
+    const project = ["project", "sessions", "chat", "workstreams"].includes(route.screen) && state.projects.find((candidate) => candidate.id === route.id);
     document.title = `${session ? session.label : project ? project.name : titles[route.screen] ?? "Session"} - ${state.site?.name}`;
   });
   useLayoutEffect(restorePlace);
@@ -166,7 +151,7 @@ function App() {
   else if (route.screen === "inbox") list = "inbox";
   else list = lastList.current;
   lastList.current = list;
-  const railList = { home: html`<${Home} rail />`, projects: html`<${Projects} rail />`, inbox: html`<${Inbox} rail />` }[list];
+  const railList = { home: html`<${WorkstreamHome} rail />`, projects: html`<${Projects} rail />`, inbox: html`<${Inbox} rail />` }[list];
   const listScreen = route.screen === "home" || route.screen === "projects" || route.screen === "inbox";
   const railTab = can("task_view") || list !== "inbox" ? list : "home";
   return html`
@@ -227,7 +212,6 @@ const relay = (name, detail = {}) => events.dispatchEvent(new CustomEvent(name, 
 function reread() {
   relay("history");
   if (!can("task_view")) return;
-  loadTasks();
   for (const name of ["manager", "task"]) relay(name);
 }
 
@@ -252,7 +236,7 @@ function start(session) {
   noteBuild(session.build?.id);
   noteUpgrade(session.upgrade_failed);
   const resume = openEvents({
-    ...Object.fromEntries(["history", "exchange", "task", "manager"].map((name) => [name, (data) => relay(name, data)])),
+    ...Object.fromEntries(["history", "exchange"].map((name) => [name, (data) => relay(name, data)])),
     workspace: (data) => {
       update({ projects: data.projects, sessions: data.sessions, loaded: true, daemon: true });
       noteBuild(data.build);
@@ -262,10 +246,6 @@ function start(session) {
       noteUpgrade(data.upgrade_failed);
     },
     resync: reread,
-    tasks: (data) => {
-      noteDecisions(data);
-      update({ tasks: { ...state.tasks, [data.project]: data } });
-    },
     revoked: () => { forgetSnapshot(); location.reload(); },
     // ^ docs/web-client.md "Notices": a deploy restarts the server in about 3 s; the page says
     // "Connection lost" only when the stream stays away longer.

@@ -106,7 +106,7 @@ export function openEvents(handlers) {
     heard();
     stream.addEventListener("ping", heard);
     /** @type {ServerEvent["event"][]} */
-    const named = ["workspace", "history", "exchange", "daemon", "resync", "revoked", "tasks", "task", "manager"];
+    const named = ["workspace", "history", "exchange", "daemon", "resync", "revoked"];
     for (const name of named) {
       stream.addEventListener(name, (event) => {
         heard();
