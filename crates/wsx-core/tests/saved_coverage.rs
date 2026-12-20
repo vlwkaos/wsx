@@ -71,11 +71,6 @@ const OTHER: &[(&str, usize, &str)] = &[
         "a private copy's record: no row yet",
     ),
     (
-        "wsx-core/src/task/store.rs",
-        13,
-        "the project's and the accounts' small files: no rows yet",
-    ),
-    (
         "wsx-daemon/src/routine.rs",
         1,
         "a routine run's result.json: no row yet",
