@@ -318,7 +318,9 @@ impl Turn {
     fn save(&self, folder: &Path) {
         let written = serde_json::to_vec(self)
             .map_err(anyhow::Error::from)
-            .and_then(|bytes| super::chat_saved::TURN.write(&folder.join(TURN_FILE), &bytes));
+            .and_then(|bytes| {
+                crate::workspace::replace_private_file(&folder.join(TURN_FILE), &bytes)
+            });
         if let Err(error) = written {
             eprintln!("cannot write the turn record: {error:#}");
         }

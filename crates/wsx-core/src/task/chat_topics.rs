@@ -279,8 +279,8 @@ pub fn migrate_topics(dir: &ChatDir) -> Result<bool> {
             store::write_atomic(&backup, bytes)?;
         }
     }
-    for (path, kind, _, out) in &rewritten {
-        super::chat_saved::row(*kind).write(path, out)?;
+    for (path, _kind, _, out) in &rewritten {
+        crate::workspace::replace_private_file(path, out)?;
         changed = true;
     }
     Ok(changed)

@@ -267,6 +267,17 @@ pub fn write_note(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Atomically replace a private store file with explicit bytes, bypassing the retired legacy
+/// saved-format rows.
+pub fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    crate::fs_util::write_atomic(
+        path,
+        bytes,
+        crate::fs_util::AtomicWrite::replace().mode(0o600),
+    )
+    .with_context(|| format!("cannot write {}", path.display()))
+}
+
 /// Keep the read import used by bounded helpers on all targets.
 #[allow(dead_code)]
 pub(crate) fn read_to_end(mut file: File) -> std::io::Result<Vec<u8>> {

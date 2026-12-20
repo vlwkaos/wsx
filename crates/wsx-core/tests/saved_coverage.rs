@@ -47,6 +47,11 @@ const OTHER: &[(&str, usize, &str)] = &[
         1,
         "the `.pre-topics` backup",
     ),
+    (
+        "wsx-core/src/workspace.rs",
+        1,
+        "private unified-store files written directly after retired task/chat saved rows",
+    ),
     // One number or one line of text, no schema.
     ("wsx-core/src/ops.rs", 1, "a session's id marker"),
     (

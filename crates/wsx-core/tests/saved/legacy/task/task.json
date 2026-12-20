@@ -1,8 +1,0 @@
-{
-  "id": 3, "project": "saved", "project_id": "saved-0a1b2c3d", "project_path": "/saved",
-  "default_branch": "main", "base": "0a1b2c3", "branch": "wsx/t3", "working_copy": "/saved-t3",
-  "pane_id": null, "adapter": "claude", "model": "sonnet", "checks": ["cargo test"],
-  "agent_session": null, "state": "waiting", "revision": 1, "simplified": true,
-  "simplify_asked": true, "waiting": {"on": "asks", "reason": "which one?"},
-  "created_unix_ms": 1700000000000, "updated_unix_ms": 1700000100000
-}

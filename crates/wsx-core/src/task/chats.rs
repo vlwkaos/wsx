@@ -323,7 +323,7 @@ fn chat_file(dir: &ChatDir) -> ChatFile {
 }
 
 fn write_chat_file(dir: &ChatDir, file: &ChatFile) -> Result<()> {
-    super::chat_saved::CHAT.write(&dir.path.join(CHAT_FILE), &serde_json::to_vec(file)?)
+    crate::workspace::replace_private_file(&dir.path.join(CHAT_FILE), &serde_json::to_vec(file)?)
 }
 
 /// Whether the chat is private: the one rule every path that could carry its text asks.

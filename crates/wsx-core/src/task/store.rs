@@ -799,7 +799,7 @@ impl TaskDir {
         if bytes.len() as u64 > MAX_RECORD_BYTES {
             bail!("task record is larger than {MAX_RECORD_BYTES} bytes");
         }
-        super::task_saved::RECORD.write(&self.file(RECORD_FILE), &bytes)
+        crate::workspace::replace_private_file(&self.file(RECORD_FILE), &bytes)
     }
 
     /// Append one event. Returns false when a progress event was dropped
@@ -960,12 +960,12 @@ impl TaskDir {
 
     /// `result.json`, through its row.
     pub fn write_result(&self, bytes: &[u8]) -> Result<()> {
-        super::task_saved::RESULT.write(&self.file(RESULT_FILE), bytes)
+        crate::workspace::replace_private_file(&self.file(RESULT_FILE), bytes)
     }
 
     /// `held-look.json`, through its row.
     pub fn write_held_look(&self, bytes: &[u8]) -> Result<()> {
-        super::task_saved::HELD_LOOK.write(&self.file(HELD_LOOK_FILE), bytes)
+        crate::workspace::replace_private_file(&self.file(HELD_LOOK_FILE), bytes)
     }
 
     pub fn read_file(&self, name: &str, limit: u64) -> Result<Option<Vec<u8>>> {
@@ -1648,7 +1648,10 @@ impl ChatDir {
     }
 
     pub fn write_state(&self, state: &super::chat_host::ChatState) -> Result<()> {
-        super::chat_saved::STATE.write(&self.state_file(), &serde_json::to_vec_pretty(state)?)
+        crate::workspace::replace_private_file(
+            &self.state_file(),
+            &serde_json::to_vec_pretty(state)?,
+        )
     }
 }
 

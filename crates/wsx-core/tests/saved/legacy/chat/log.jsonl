@@ -1,7 +1,0 @@
-{"unix_ms":1700000000000,"kind":"message","id":1,"from":"owner","text":"start #12"}
-{"unix_ms":1700000000001,"kind":"reply","id":2,"answers":[1],"text":"opened #12"}
-{"unix_ms":1700000000002,"kind":"message","id":3,"from":"owner","text":"how is it going","thread":"task-12"}
-{"unix_ms":1700000000003,"kind":"reply","id":4,"answers":[3],"text":"working","thread":"task-12","about":"task-12"}
-{"unix_ms":1700000000004,"kind":"reply","id":5,"answers":[3],"text":"done","thread":"task-12"}
-{"unix_ms":1700000000005,"kind":"moved","ids":[3],"to":"task-12"}
-{"unix_ms":1700000000006,"kind":"thread_read","key":"task-12"}
