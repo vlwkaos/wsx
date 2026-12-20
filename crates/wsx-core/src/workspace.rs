@@ -12,6 +12,11 @@ use std::path::{Path, PathBuf};
 /// Environment variable marking an agent command's actor; preserved for owner-action guards.
 pub const ACTOR_ENV: &str = "WSX_TASK_ACTOR";
 
+/// Whether this process was launched as an old chat/task agent actor (kept for owner guards).
+pub fn acting_as_chat() -> bool {
+    std::env::var_os(ACTOR_ENV).is_some_and(|value| !value.is_empty())
+}
+
 /// Decode percent escapes in a message link address.
 fn decoded(path: &str) -> Option<String> {
     if path.is_empty() || path.contains(char::is_whitespace) {

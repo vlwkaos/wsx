@@ -41,7 +41,7 @@ use wsx_core::{
         flatten_tree_filtered, FlatEntry, GitInfo, Project, Selection, WorkspaceState,
     },
     ops, runtime, stale,
-    task::{needs::ChatCounts, store},
+    task::needs::ChatCounts,
 };
 
 use git_info::FetchOutcome;
@@ -290,9 +290,6 @@ type ReadSelection = (
     Option<(runtime::PaneId, runtime::TerminalId)>,
     Option<(usize, usize)>,
 );
-
-/// The need counts by project with the store stamp and `land.auto` they were read at.
-pub(crate) type NeedsCache = HashMap<PathBuf, (store::Stamp, bool, ChatCounts)>;
 
 /// What a project asks of the owner: the Workspace row's accent and marks (`Attention::total`).
 pub(crate) type ProjectAttention = ChatCounts;
@@ -1269,7 +1266,6 @@ pub struct App {
     chat_asks: HashMap<PathBuf, ProjectAttention>,
     chat_asks_rx: Option<mpsc::Receiver<HashMap<PathBuf, ProjectAttention>>>,
     /// The need counts by project with the store stamp and `land.auto` they were read at.
-    needs_cache: Arc<Mutex<NeedsCache>>,
     integration_scan_rx: mpsc::Receiver<Result<Vec<wsx_core::integration::IntegrationMetadata>>>,
     integration_metadata: Vec<wsx_core::integration::IntegrationMetadata>,
     pending_integration_demand: Option<wsx_core::integration::IntegrationTarget>,
@@ -1505,7 +1501,6 @@ impl App {
             routine_refresh_generation: HashMap::new(),
             chat_asks: HashMap::new(),
             chat_asks_rx: None,
-            needs_cache: Arc::default(),
             integration_scan_rx,
             integration_metadata: Vec::new(),
             pending_integration_demand: None,

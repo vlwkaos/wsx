@@ -27,8 +27,8 @@ use cmd::routine::routine_command;
 use std::path::PathBuf;
 
 use wsx_core::policy::Trust;
-pub(crate) use wsx_core::task::owner::acting_as_chat;
 use wsx_core::task::{store, DeployKind};
+pub(crate) use wsx_core::workspace::acting_as_chat;
 
 /// The names of the owner's own skills: a project skill never takes one.
 pub(crate) fn owner_skill_names() -> Vec<String> {

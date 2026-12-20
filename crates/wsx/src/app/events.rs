@@ -324,38 +324,9 @@ impl App {
             .iter()
             .map(|project| (project.name.clone(), project.path.clone()))
             .collect();
-        let (tx, rx) = mpsc::channel();
+        let _ = projects;
+        let (_tx, rx) = mpsc::channel();
         self.chat_asks_rx = Some(rx);
-        let cache = Arc::clone(&self.needs_cache);
-        std::thread::spawn(move || {
-            let mut cache = cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            cache.retain(|path, _| projects.iter().any(|(_, kept)| kept == path));
-            let attention: HashMap<PathBuf, ProjectAttention> = projects
-                .into_iter()
-                .map(|(name, path)| {
-                    let id = wsx_core::workspace::project_id(&name, &path);
-                    let land_auto = wsx_core::config::project::load_task_config(&path)
-                        .is_ok_and(|config| config.land_auto);
-                    let stamp = wsx_core::task::store::stamp(&id);
-                    let counts = match cache.get(&path) {
-                        Some((kept, auto, counts)) if *kept == stamp && *auto == land_auto => {
-                            *counts
-                        }
-                        _ => {
-                            let counts =
-                                wsx_core::task::needs::Attention::read(&id, land_auto).total();
-                            cache.insert(path.clone(), (stamp, land_auto, counts));
-                            counts
-                        }
-                    };
-                    (path, counts)
-                })
-                .filter(|(_, counts)| *counts != Default::default())
-                .collect();
-            let _ = tx.send(attention);
-        });
     }
 
     pub(super) fn apply_chat_asks(&mut self) {

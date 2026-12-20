@@ -382,7 +382,6 @@ fn make_test_app(
         routine_rx,
         routine_refresh_generation: HashMap::new(),
         chat_asks: HashMap::new(),
-        needs_cache: Arc::default(),
         chat_asks_rx: None,
         integration_scan_rx,
         integration_metadata: Vec::new(),

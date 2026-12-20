@@ -3,7 +3,7 @@
 use super::*;
 use std::io::{IsTerminal, Read};
 use wsx_core::secret::{self, Action, Change, Response, Value, GLOBAL, MIN_REDACT_BYTES};
-use wsx_core::task::owner::acting_as_chat;
+use wsx_core::workspace::acting_as_chat;
 
 fn send(action: Action) -> Result<Response> {
     let client = runtime::Client::local();
