@@ -20,7 +20,8 @@ use std::sync::mpsc::{sync_channel, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
 use wsx_core::process::Tree;
 use wsx_core::task::replace::TREE_ENV;
-use wsx_core::task::{local, policy, status, store, usage, TurnUsage};
+use wsx_core::task::{status, store, usage, TurnUsage};
+use wsx_core::{local, policy};
 
 /// Ping turns in a row, without a real turn between: three keep a conversation warm for
 /// about 3 h 40 min and cost far less than the one rewrite they save.
@@ -327,7 +328,7 @@ impl Agent {
     }
 }
 
-/// What the agent about to start may do (`wsx_core::task::policy`): trust from its adapter and
+/// What the agent about to start may do (`wsx_core::policy`): trust from its adapter and
 /// the `ANTHROPIC_BASE_URL` in its environment `env`; its role's group cut down to the `may`
 /// of each registry entry with its adapter and model (no entry or no list: all of the role's).
 pub fn policy(
@@ -401,7 +402,7 @@ pub fn fallback(names: &[String], now_ms: u64, role: policy::Role, local: bool) 
         }
         let adapter = entry.adapter.clone()?;
         let model = entry.model.clone()?;
-        if local && !wsx_core::task::local::is_local(&adapter, &model) {
+        if local && !wsx_core::local::is_local(&adapter, &model) {
             return None;
         }
         blocked_until(&account(&adapter, &model), now_ms)
@@ -421,7 +422,7 @@ pub fn fallback(names: &[String], now_ms: u64, role: policy::Role, local: bool) 
 pub fn stand_in(names: &[String], now_ms: u64, local: bool) -> Option<Choice> {
     fallback(names, now_ms, policy::Role::Organizer, local).or_else(|| {
         floor::choice(now_ms)
-            .filter(|floor| !local || wsx_core::task::local::is_local(&floor.adapter, &floor.model))
+            .filter(|floor| !local || wsx_core::local::is_local(&floor.adapter, &floor.model))
     })
 }
 

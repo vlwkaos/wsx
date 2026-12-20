@@ -901,7 +901,7 @@ async fn session_remove(
             .as_ref()
             .map(|agent| agent.provider.as_str());
         // ^ `task-<n>`, a chat's `task-<name>` and the owner's `task-<n>-hand` (docs/tasks.md "By hand").
-        if wsx_core::task::session_news::is_task_session(target.label, provider) {
+        if wsx_core::session_news::is_task_session(target.label, provider) {
             return Err(Fault::new(
                 409,
                 "task_session",

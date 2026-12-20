@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use wsx_core::policy::{RunnerFile, RUNNER_POLICY_ENV, RUNNER_POLICY_SHA_ENV};
 use wsx_core::task::chat_host::LINE_CHARS;
-use wsx_core::task::policy::{RunnerFile, RUNNER_POLICY_ENV, RUNNER_POLICY_SHA_ENV};
 use wsx_core::task::view::clip;
 use wsx_core::task::TurnUsage;
 
@@ -114,7 +114,7 @@ impl Drop for LaunchHome {
 /// The `extension` of the first registry agent that runs `model` on the Pi adapter. A file
 /// that is gone fails the launch: a lean runner must not start as the plain one.
 fn extension_of(model: &str) -> Result<Option<PathBuf>> {
-    let Some(path) = wsx_core::task::local::registry()
+    let Some(path) = wsx_core::local::registry()
         .into_iter()
         .find(|agent| {
             agent.adapter.as_deref() == Some("pi") && agent.model.as_deref() == Some(model)
@@ -139,7 +139,7 @@ impl PiAgent {
     ) -> Result<Self> {
         // ^ A worker's check or a chat's quiet hour outlasts Pi's default 5-minute cache, and
         // then the whole context is written again.
-        let source = wsx_core::task::local::pi_dir();
+        let source = wsx_core::local::pi_dir();
         // ^ A private chat's conversations and launch folder are inside its own folder: the
         // owner's Pi folder is read by every agent (docs/tasks.md "Private chats").
         let (tmp, sessions) = launch

@@ -15,8 +15,8 @@ use std::sync::mpsc::Sender;
 use wsx_core::config::global::GlobalConfig;
 use wsx_core::config::project::load_task_config;
 use wsx_core::model::workspace::{TaskWorkflow, WorkflowStep};
+use wsx_core::policy::Role;
 use wsx_core::task::chat_host::LINE_CHARS;
-use wsx_core::task::policy::Role;
 use wsx_core::task::view::clip;
 use wsx_core::task::{now_unix_ms, store, worker_result_schema, TaskRecord, TurnUsage};
 
@@ -265,7 +265,7 @@ impl Launch {
             record,
             &settings.workflow,
             &skills_note(skills.as_deref(), project_skills.as_deref()),
-            &wsx_core::task::profile::note(&record.working_copy, &settings.profiles),
+            &wsx_core::profile::note(&record.working_copy, &settings.profiles),
         );
         // ^ An adapter without structured output reports through the broker (host.rs
         // `reported`); the schema is the same. ref: docs/tasks.md "Agents"

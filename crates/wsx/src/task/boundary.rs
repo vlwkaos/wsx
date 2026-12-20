@@ -6,7 +6,7 @@
 //! open. A signal reaches only a process of the same sandbox, so one worker's `pkill` cannot
 //! end another agent, the lead, wsxd or the owner's processes; the trusted lead works as a
 //! plain session does (main checkout, any signal). An untrusted agent (Pi with
-//! any model, Claude on another endpoint) gets the strict profile of `wsx_core::task::policy`
+//! any model, Claude on another endpoint) gets the strict profile of `wsx_core::policy`
 //! instead: the same denials plus writes only in its own folders, the network only to the
 //! loopback (its provider through the egress proxy of `egress.rs`; a private chat's agent: its model's port only) and no privilege tools.
 //! ref: docs/tasks.md "Permissions"
@@ -19,9 +19,10 @@ use anyhow::{Context, Result};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use wsx_core::task::policy::{Policy, Role, RunnerFile, DENIED_EXEC};
+use wsx_core::local;
+use wsx_core::policy::{Policy, Role, RunnerFile, DENIED_EXEC};
+use wsx_core::task::chats;
 use wsx_core::task::private_copy::COPY_DIR;
-use wsx_core::task::{chats, local};
 use wsx_core::task::{copy, store, TaskRecord};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
@@ -664,7 +665,7 @@ fn regex_escape(text: &str) -> String {
 #[cfg(all(test, target_os = "macos"))]
 mod reach_tests {
     use super::*;
-    use wsx_core::task::policy::{Policy, Role, Trust};
+    use wsx_core::policy::{Policy, Role, Trust};
 
     fn reach(model: &str) -> Boundary {
         let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -725,7 +726,7 @@ mod reach_tests {
 #[cfg(all(test, target_os = "macos"))]
 mod pasteboard_tests {
     use super::*;
-    use wsx_core::task::policy::Trust;
+    use wsx_core::policy::Trust;
 
     /// docs/secrets.md, owner choice 5: every agent profile denies the pasteboard, so `pbpaste`
     /// fails under it. Seatbelt does not nest: inside a task's boundary this runs through
@@ -746,7 +747,7 @@ mod pasteboard_tests {
         let _removed = Remove(&scratch);
         for role in [Role::Lead, Role::Chat, Role::Worker, Role::Reviewer] {
             for trust in [Trust::Trusted, Trust::Untrusted] {
-                let policy = wsx_core::task::policy::Policy::of(trust, role, None);
+                let policy = wsx_core::policy::Policy::of(trust, role, None);
                 let profile = Boundary::manager(&repository, &scratch, policy)
                     .expect("a boundary")
                     .profile();
@@ -759,7 +760,7 @@ mod pasteboard_tests {
         let profile = Boundary::manager(
             &repository,
             &scratch,
-            wsx_core::task::policy::Policy::of(Trust::Trusted, Role::Lead, None),
+            wsx_core::policy::Policy::of(Trust::Trusted, Role::Lead, None),
         )
         .expect("a boundary")
         .profile();
@@ -787,7 +788,7 @@ mod pasteboard_tests {
     fn a_worker_cannot_write_the_seed_or_a_half_made_one() {
         let main = real(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let scratch = main.join("target/seed-deny");
-        let policy = wsx_core::task::policy::Policy::of(Trust::Trusted, Role::Worker, None);
+        let policy = wsx_core::policy::Policy::of(Trust::Trusted, Role::Worker, None);
         let profile = Boundary::manager(&main, &scratch, policy)
             .expect("a boundary")
             .profile();

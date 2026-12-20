@@ -2,7 +2,7 @@
 // ref: toml crate — https://docs.rs/toml/
 // ^ [[wsx Architecture]] Groups are the sole project organization and workspace selection contract.
 
-use crate::task::policy::Role;
+use crate::policy::Role;
 use anyhow::{Context, Result};
 use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{HashMap, HashSet};
@@ -540,7 +540,7 @@ pub struct AgentEntry {
     /// (`Role::filled_by`). None: all of the group's, and no stand-in job.
     /// ref: docs/tasks.md "Permissions"
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub may: Option<Vec<crate::task::policy::Capability>>,
+    pub may: Option<Vec<crate::policy::Capability>>,
 }
 
 impl AgentEntry {
@@ -550,7 +550,7 @@ impl AgentEntry {
         name: &str,
         adapter: &str,
         model: &str,
-        may: Vec<crate::task::policy::Capability>,
+        may: Vec<crate::policy::Capability>,
     ) -> Self {
         Self {
             name: name.into(),

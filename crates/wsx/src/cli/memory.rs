@@ -344,7 +344,7 @@ fn one(scopes: &[String]) -> MemResult<Store> {
 /// The stores of `scoped`, cut down for an agent (the broker sets `policy::RULES_ENV` and
 /// `FROM_ENV`): no rules unless it may write one, and the transcripts only of its own project.
 fn stores(scopes: &[String]) -> MemResult<Vec<Store>> {
-    let rules = std::env::var(wsx_core::task::policy::RULES_ENV).as_deref() != Ok("deny");
+    let rules = std::env::var(wsx_core::policy::RULES_ENV).as_deref() != Ok("deny");
     let own = std::env::var("WSX_TASK_FROM").ok();
     Ok(scoped(scopes)?
         .into_iter()

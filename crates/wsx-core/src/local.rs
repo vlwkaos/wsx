@@ -4,8 +4,8 @@
 //! or the floor's, `LOCAL_MODEL_URL`) is on this Mac's loopback; any other adapter and a
 //! built-in provider are remote. ref: docs/local-model.md, docs/tasks.md "Private chats"
 
-use super::policy::Capability;
 use crate::config::global::{AgentEntry, GlobalConfig};
+use crate::policy::Capability;
 use std::path::{Path, PathBuf};
 
 /// The Pi provider name of the local-model floor.

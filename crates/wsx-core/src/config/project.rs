@@ -160,7 +160,7 @@ struct TasksFile {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    profiles: BTreeMap<String, crate::task::profile::Profile>,
+    profiles: BTreeMap<String, crate::profile::Profile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     land: Option<TaskLandFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1129,14 +1129,14 @@ fn validate_env(env: BTreeMap<String, String>) -> Result<BTreeMap<String, String
 /// `tasks.profiles` over the shipped ones: names are short words, globs relative, commands one
 /// line, `scoped` names `{units}`, and `unit` a bare file name. ref: docs/tasks.md "Profiles"
 fn validate_profiles(
-    given: BTreeMap<String, crate::task::profile::Profile>,
-) -> Result<BTreeMap<String, crate::task::profile::Profile>, String> {
+    given: BTreeMap<String, crate::profile::Profile>,
+) -> Result<BTreeMap<String, crate::profile::Profile>, String> {
     if given.len() > MAX_TASK_LIST_ITEMS {
         return Err(format!(
             "tasks.profiles has more than {MAX_TASK_LIST_ITEMS} entries"
         ));
     }
-    let mut profiles = crate::task::profile::builtin();
+    let mut profiles = crate::profile::builtin();
     for (name, profile) in given {
         let word = (1..=32).contains(&name.len())
             && name

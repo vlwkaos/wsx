@@ -9,8 +9,8 @@ use super::{
     TerminalSidebar, TerminalTitlePosition, CONFIG_V2_FILE, LEGACY_CONFIG_FILE,
 };
 use crate::every_variant;
+use crate::policy::Capability;
 use crate::saved::{spread, toml_bytes, variants, Saved, PRIVATE};
-use crate::task::policy::Capability;
 use anyhow::bail;
 use serde_json::{json, Value};
 

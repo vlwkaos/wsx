@@ -1380,7 +1380,7 @@ fn is_task_session(target: &Target) -> bool {
         .agent
         .as_ref()
         .map(|agent| agent.provider.as_str());
-    wsx_core::task::session_news::is_task_session(target.label, provider)
+    wsx_core::session_news::is_task_session(target.label, provider)
 }
 
 /// The state of a listed session's attached agent when it needs the owner: blocked or error.

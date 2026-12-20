@@ -18,7 +18,7 @@ use crate::task::store::TaskDir;
 use crate::task::{
     copy::{READ_TIMEOUT, SCRATCH_DIR},
     ledger::default_ref,
-    now_unix_ms, session_news, LogEvent, TaskRecord,
+    now_unix_ms, LogEvent, TaskRecord,
 };
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -301,7 +301,7 @@ fn is_task_session(snapshot: &Snapshot, session: &crate::runtime::Session) -> bo
         .filter(|pane| pane.session_id == session.id)
         .find_map(|pane| pane.agent.as_ref())
         .map(|agent| agent.provider.as_str());
-    session_news::is_task_session(&session.label, provider)
+    crate::session_news::is_task_session(&session.label, provider)
 }
 
 /// Whether the worktree holds a task's session: the task, not the owner, owns it.

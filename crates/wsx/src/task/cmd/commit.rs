@@ -112,8 +112,7 @@ fn run(
         let log = beside.with_file_name(format!("commit-check-{}.log", index + 1));
         let mark = run_mark(&format!("commit:{project_id}"));
         // ^ The same env as a task's checks: `tasks.env` over the tree's profiles'.
-        let env =
-            wsx_core::task::profile::task_env(scratch, &settings.profiles, settings.env.clone());
+        let env = wsx_core::profile::task_env(scratch, &settings.profiles, settings.env.clone());
         let check = run_check(scratch, command, &env, &mark, timeout, &log);
         let failed = check.exit != Some(0);
         ran.push(check);

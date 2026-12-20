@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The Pi provider name of the floor in the per-launch `models.json`.
-pub const PROVIDER: &str = wsx_core::task::local::FLOOR_PROVIDER;
+pub const PROVIDER: &str = wsx_core::local::FLOOR_PROVIDER;
 /// How long an answer (or no answer) of the endpoint holds.
 const CACHE: Duration = Duration::from_secs(15);
 const CONNECT: Duration = Duration::from_secs(1);
@@ -31,7 +31,7 @@ struct Endpoint {
 fn endpoint() -> Endpoint {
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     Endpoint {
-        url: wsx_core::task::local::floor_url(),
+        url: wsx_core::local::floor_url(),
         key_file: env("LOCAL_MODEL_KEY_FILE").map_or_else(
             || {
                 dirs::home_dir()
@@ -40,7 +40,7 @@ fn endpoint() -> Endpoint {
             },
             PathBuf::from,
         ),
-        id: wsx_core::task::local::floor_model_id(),
+        id: wsx_core::local::floor_model_id(),
     }
 }
 
@@ -299,7 +299,7 @@ fn check(endpoint: &Endpoint, full: bool) -> Report {
         ),
     };
     add(&mut report, pi);
-    let own = wsx_core::task::local::models_json_url(&wsx_core::task::local::pi_dir(), PROVIDER);
+    let own = wsx_core::local::models_json_url(&wsx_core::local::pi_dir(), PROVIDER);
     if let Some(own) = own {
         add(&mut report, step("own provider", "warn", format!("your models.json has {PROVIDER} at {own}: it wins over the floor"), Some(format!("wsx does not check it; remove {PROVIDER} from models.json to use the settings above"))));
     }
@@ -349,7 +349,7 @@ fn gate() -> Result<(), String> {
 /// The floor, when its endpoint answers and its account has no limit or failed sign-in on
 /// record. ref: docs/tasks.md "Agents"
 pub fn choice(now_ms: u64) -> Option<Choice> {
-    let entry = wsx_core::task::local::floor_entry();
+    let entry = wsx_core::local::floor_entry();
     let (adapter, model) = (entry.adapter?, entry.model?);
     if agent::blocked_until(&agent::account(&adapter, &model), now_ms).is_some() || gate().is_err()
     {

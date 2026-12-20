@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::Duration;
-use wsx_core::task::policy::Role;
+use wsx_core::policy::Role;
 use wsx_core::workstream::coordinator::{BatchResult, DispatchOutcome};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{Handoff, ProjectState, Store, Workstream};

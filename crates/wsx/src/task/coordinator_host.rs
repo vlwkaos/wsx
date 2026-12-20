@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use wsx_core::task::policy::{Policy, Role, Trust};
+use wsx_core::policy::{Policy, Role, Trust};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{
     Author, Conversation, Message, MessageKind, MessageState, ProjectState, Store,

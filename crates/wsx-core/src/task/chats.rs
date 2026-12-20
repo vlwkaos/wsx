@@ -673,7 +673,7 @@ fn checked_agent(entry: &str) -> Result<&str> {
 /// The agents a chat may run on: the registry's (`local::registry`: `[[agents]]` and the
 /// floor) with an adapter and a model, as `(name, agent)`.
 pub fn agent_entries() -> Vec<(String, ChatAgent)> {
-    super::local::registry()
+    crate::local::registry()
         .into_iter()
         .filter_map(|entry| {
             Some((
@@ -760,7 +760,7 @@ pub fn create(
     let private = private || ChatDir::existing(name)?.is_some_and(|dir| is_private(&dir));
     if private {
         let own = agent.and_then(entry_agent);
-        if !own.is_some_and(|own| super::local::is_local(&own.adapter, &own.model)) {
+        if !own.is_some_and(|own| crate::local::is_local(&own.adapter, &own.model)) {
             bail!("a private chat runs on a local agent: its --agent must name an agent whose model runs on this Mac");
         }
         // ^ A project's first chat is its main chat, which a private chat is never: the lead

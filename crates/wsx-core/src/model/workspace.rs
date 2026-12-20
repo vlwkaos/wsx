@@ -121,7 +121,7 @@ pub struct TaskConfig {
     /// `tasks.env`: set for the worker's commands and for the checks, the same in both.
     pub env: std::collections::BTreeMap<String, String>,
     /// `tasks.profiles` over the shipped ones, by name (docs/tasks.md "Profiles").
-    pub profiles: std::collections::BTreeMap<String, crate::task::profile::Profile>,
+    pub profiles: std::collections::BTreeMap<String, crate::profile::Profile>,
     /// Seconds one check may run before its process group is killed.
     pub check_timeout_secs: u64,
     /// Free disk a task needs before an agent turn or its checks; below it the task waits
@@ -382,7 +382,7 @@ impl Default for TaskConfig {
             scenario_free: Vec::new(),
             contracts: Vec::new(),
             env: Default::default(),
-            profiles: crate::task::profile::builtin(),
+            profiles: crate::profile::builtin(),
             check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,
             min_free_gb: 5,
             reclaim_below_gb: 15,
