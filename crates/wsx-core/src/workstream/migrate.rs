@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -279,6 +279,7 @@ pub fn ensure(store_root: &Path, legacy_root: &Path, now: u64) -> Result<Report>
     let projects = states.len();
     let result = (|| -> Result<()> {
         write_schema(&staging)?;
+        copy_legacy_sidecars(legacy_root, &staging)?;
         for state in states.values() {
             let path = projects_dir(&staging).join(format!("{}.json", state.project_id));
             let bytes = serde_json::to_vec_pretty(state)?;
@@ -334,6 +335,79 @@ pub fn ensure(store_root: &Path, legacy_root: &Path, now: u64) -> Result<Report>
         tasks,
         chats,
     })
+}
+
+/// Copy the non-task sidecars the surviving project tools still need into the staged unified
+/// store: project memory and skill records under `data/`, and direct runtime records (deploy
+/// history, approvals, stopped marker, follow-up logs) under `runtime/`. Locks and task-number
+/// folders are intentionally left in the backup; the migrator never writes them forward.
+fn copy_legacy_sidecars(legacy_root: &Path, staging: &Path) -> Result<()> {
+    for entry in fs::read_dir(legacy_root)
+        .with_context(|| format!("cannot read legacy store {}", legacy_root.display()))?
+    {
+        let entry = entry?;
+        let project_dir = entry.path();
+        if !project_dir.is_dir() {
+            continue;
+        }
+        let Some(name) = project_dir.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name == "chats"
+            || name == "agents"
+            || name == "copies"
+            || name.ends_with("-slot")
+            || ensure_safe_project_id(name).is_err()
+        {
+            continue;
+        }
+        for kind in ["memory", "skills"] {
+            let source = project_dir.join(kind);
+            if source.is_dir() {
+                copy_tree(&source, &staging.join("data").join(name).join(kind))?;
+            }
+        }
+        let runtime = staging.join("runtime").join(name);
+        for item in fs::read_dir(&project_dir)
+            .with_context(|| format!("cannot read {}", project_dir.display()))?
+        {
+            let item = item?;
+            let path = item.path();
+            if !item.file_type()?.is_file() {
+                continue;
+            }
+            let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if file.ends_with(".lock") || file.starts_with('.') {
+                continue;
+            }
+            ensure_private_dir(&runtime)?;
+            let target = runtime.join(file);
+            fs::copy(&path, &target).with_context(|| format!("cannot copy {}", path.display()))?;
+            let _ = fs::set_permissions(&target, fs::Permissions::from_mode(0o600));
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree(source: &Path, target: &Path) -> Result<()> {
+    ensure_private_dir(target)?;
+    for entry in
+        fs::read_dir(source).with_context(|| format!("cannot read {}", source.display()))?
+    {
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let to = target.join(&name);
+        if entry.file_type()?.is_dir() {
+            copy_tree(&path, &to)?;
+        } else if entry.file_type()?.is_file() {
+            fs::copy(&path, &to).with_context(|| format!("cannot copy {}", path.display()))?;
+            let _ = fs::set_permissions(&to, fs::Permissions::from_mode(0o600));
+        }
+    }
+    Ok(())
 }
 
 fn write_schema(root: &Path) -> Result<()> {
