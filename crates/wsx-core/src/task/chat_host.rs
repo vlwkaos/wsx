@@ -3,10 +3,10 @@
 //!
 //! The chat host is the only writer of these files; `wsx chat read` reads the log.
 
-use super::pictures::{self, Part};
 use super::status::answered_after_stop;
 use super::store::TaskDir;
 use super::{TaskRecord, TaskState, TurnUsage};
+use crate::pictures::{self, Part};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

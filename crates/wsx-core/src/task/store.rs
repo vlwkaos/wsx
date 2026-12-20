@@ -1,9 +1,10 @@
 //! Project runtime records under `$XDG_STATE_HOME/wsx/workstreams/runtime/<project-id>/`.
 //! ref: docs/tasks.md "Store"
 
-use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn};
+use super::{now_unix_ms, LogEntry, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn};
 use crate::config::global::is_agent_name;
 use crate::model::workspace::OwnerReminderConfig;
+use crate::text;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -134,7 +135,7 @@ pub fn parse_task_number(value: &str) -> Result<u32> {
     }
 }
 
-pub(super) fn create_private_dir(path: &Path) -> Result<()> {
+pub(crate) fn create_private_dir(path: &Path) -> Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => require_real_dir(path),
@@ -214,7 +215,7 @@ pub(super) fn open_if_exists(path: &Path) -> Result<Option<File>> {
     }
 }
 
-pub(super) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
     read_open_bounded(
         open_nofollow(path, OpenOptions::new().read(true))?,
         path,

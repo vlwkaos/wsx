@@ -9,8 +9,8 @@
 use super::chat::linked_files;
 use super::chat_host::{Author, ChatEntry, ChatEvent, Short};
 use super::chats;
-use super::pictures;
 use super::store::{contains_bytes, TaskDir, FIRST_READ_BYTES};
+use crate::pictures;
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Component, Path};

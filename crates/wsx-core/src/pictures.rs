@@ -1,8 +1,10 @@
 //! The pictures of a look (`Look`): a worker's images and short videos kept in the task's
 //! folder as `captures/`, which the chat's look message points at. ref: docs/tasks.md "Looks"
 
-use super::store::{create_private_dir, open_nofollow, read_bounded, TaskDir, HELD_LOOK_FILE};
-use super::view;
+use crate::task::store::{
+    create_private_dir, open_nofollow, read_bounded, TaskDir, HELD_LOOK_FILE,
+};
+use crate::task::view;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;

@@ -400,7 +400,7 @@ fn apply(source: &Source, manifest: Manifest, resolved: &mut Resolved) -> Result
 pub fn check_png(bytes: &[u8], size: u32) -> Result<()> {
     ensure!(
         bytes.len() as u64 <= MAX_ICON_BYTES
-            && wsx_core::task::pictures::png_size(bytes) == Some((size, size)),
+            && wsx_core::pictures::png_size(bytes) == Some((size, size)),
         "icon must be a {size}x{size} PNG of at most 1 MiB"
     );
     Ok(())

@@ -7,8 +7,8 @@ use super::chat_host::{
     Party, Quote, Short, Thread, STOPPED_BY_OWNER,
 };
 use super::compose;
-use super::pictures::Part;
 use super::store::{self, contains_bytes, ChatDir, FIRST_READ_BYTES};
+use crate::pictures::Part;
 use crate::routine::RunRecord;
 use anyhow::{bail, Result};
 use serde::Serialize;
