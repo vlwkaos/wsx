@@ -1,4 +1,4 @@
-//! Files of one task under `$XDG_STATE_HOME/wsx/tasks/<project-id>/<n>/`.
+//! Project runtime records under `$XDG_STATE_HOME/wsx/workstreams/runtime/<project-id>/`.
 //! ref: docs/tasks.md "Store"
 
 use super::{now_unix_ms, text, LogEntry, LogEvent, MessageKind, TaskRecord, TaskState, WaitOn};
@@ -35,7 +35,7 @@ const COUNTER_FILE: &str = "next";
 pub use crate::runtime::state_dir;
 
 pub(super) fn tasks_root() -> PathBuf {
-    state_dir().join("tasks")
+    crate::workspace::project_runtime_root()
 }
 
 /// The owner-only folder of host sockets: `<TMPDIR>/wsx-<uid>`, or `/tmp/wsx-<uid>` when

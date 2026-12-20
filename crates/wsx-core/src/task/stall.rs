@@ -354,7 +354,7 @@ fn holder_stall(own_project_id: &str, project: &str, id: u32, now_ms: u64) -> Op
 /// The record of `<project> t<id>`: this project first, else any project with that name.
 fn holder_record(own_project_id: &str, project: &str, id: u32) -> Option<(TaskDir, TaskRecord)> {
     let mut ids = vec![own_project_id.to_string()];
-    if let Ok(entries) = std::fs::read_dir(store::state_dir().join("tasks")) {
+    if let Ok(entries) = std::fs::read_dir(crate::workspace::project_runtime_root()) {
         ids.extend(
             entries
                 .filter_map(Result::ok)

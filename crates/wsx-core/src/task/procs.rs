@@ -271,7 +271,7 @@ impl State {
         self.known = next;
         Owners {
             tasks: self.known.values().cloned().collect(),
-            store: root_forms(&store::state_dir().join("tasks")),
+            store: root_forms(&crate::workspace::project_runtime_root()),
         }
     }
 }

@@ -99,6 +99,12 @@ pub fn workstreams_root() -> PathBuf {
     crate::runtime::state_dir().join("workstreams")
 }
 
+/// Unified-store runtime state for surviving project tools (deploy/approval records, locks,
+/// stopped marker): `workstreams/runtime/`. The legacy `tasks/` folder is migration input only.
+pub fn project_runtime_root() -> PathBuf {
+    workstreams_root().join("runtime")
+}
+
 /// Unified-store data folder for memory and skill records: `workstreams/data/<project-id>/`.
 /// This is deliberately under the unified store, never the legacy `tasks/` layout.
 pub fn project_data_dir(project_id: &str) -> Result<PathBuf> {
