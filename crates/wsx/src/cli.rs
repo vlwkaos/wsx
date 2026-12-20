@@ -293,10 +293,10 @@ pub fn run(cmd: Command) -> Result<()> {
             common,
             subcommand: Some(subcommand),
         } => crate::task::run(crate::task::Invocation::Chat(subcommand), common),
-        // ^ A bare `wsx chat` is the screen; `main` starts it, as it starts the workspace.
+        // ^ The old chat screen is gone; project conversations are the unified workstreams.
         Command::Chat {
             subcommand: None, ..
-        } => bail!("`wsx chat` with no subcommand opens the chat screen from a terminal"),
+        } => bail!("chat screen mode was removed; use `wsx workstream` or the workspace TUI"),
         Command::Workstream { common, subcommand } => {
             workstream::cmd_workstream(common, subcommand)
         }

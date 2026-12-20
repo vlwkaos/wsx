@@ -588,7 +588,8 @@ impl App {
         Ok(())
     }
 
-    /// `wsx chat`: chat mode, Home first, over every project of the workspace.
+    /// Legacy chat-mode entry kept only until the old TUI modules are removed.
+    #[allow(dead_code)]
     pub fn open_chats(&mut self) {
         let projects = self
             .workspace

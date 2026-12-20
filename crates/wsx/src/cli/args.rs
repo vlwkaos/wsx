@@ -40,13 +40,7 @@ pub struct Args {
 /// Whether the command is a screen, not a CLI answer: no command (the workspace) or a bare
 /// `wsx chat` (chat mode). An agent runs neither (`task::broker`).
 pub fn opens_screen(command: Option<&Command>) -> bool {
-    matches!(
-        command,
-        None | Some(Command::Chat {
-            subcommand: None,
-            ..
-        })
-    )
+    command.is_none()
 }
 
 #[derive(Subcommand)]

@@ -48,7 +48,6 @@ fn main() -> Result<()> {
     if cli::opens_screen(args.command.as_ref()) {
         return run_tui(
             args.mobile,
-            args.command.is_some(),
             args.followed_from
                 .map(|version| (version, args.follow_pane.map(wsx_core::runtime::PaneId))),
         );
@@ -113,7 +112,6 @@ fn reject_nested_tui(
 
 fn run_tui(
     mobile: bool,
-    chats: bool,
     followed: Option<(String, Option<wsx_core::runtime::PaneId>)>,
 ) -> Result<()> {
     let (mut session, mut terminal) = tui::init().context("terminal init failed")?;
@@ -125,9 +123,6 @@ fn run_tui(
             return Err(error);
         }
     };
-    if chats {
-        app.open_chats();
-    }
     if let Some((from_version, pane)) = followed {
         app.resume_after_follow(&from_version, pane);
     }
@@ -156,7 +151,6 @@ mod tests {
         for args in [
             cli::Args::try_parse_from(["wsx"]).unwrap(),
             cli::Args::try_parse_from(["wsx", "--mobile"]).unwrap(),
-            cli::Args::try_parse_from(["wsx", "chat"]).unwrap(),
         ] {
             let error =
                 reject_nested_tui(args.command.as_ref(), Some(OsStr::new("42"))).unwrap_err();
