@@ -268,7 +268,6 @@ fn coordinator_lead_turn_answers_front_messages_through_a_real_fake_adapter() {
         1,
     );
     state.owner_message_front("hello there", None, None, 2);
-    let mut state = state;
     store.save(&mut state, 2).unwrap();
 
     let lead = env.wsx_json(&["workstream", "lead", "--json"]);

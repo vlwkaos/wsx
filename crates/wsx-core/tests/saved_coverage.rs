@@ -74,7 +74,6 @@ const OTHER: &[(&str, usize, &str)] = &[
         2,
         "a copy's seed mark and a text log",
     ),
-    ("wsx/src/task/slot.rs", 1, "a turn's learned cost, a number"),
     // Typed files with no row yet: each needs a sample, a fixture and a read test.
     (
         "wsx-core/src/media_store.rs",
@@ -120,11 +119,6 @@ const OTHER: &[(&str, usize, &str)] = &[
     ("wsx-web/src/devices.rs", 2, "devices.json: no row yet"),
     ("wsx-web/src/push.rs", 1, "push subscriptions: no row yet"),
     ("wsx-web/src/queue.rs", 1, "the web queue: no row yet"),
-    (
-        "wsx/src/task/host.rs",
-        3,
-        "the handoff note, the check-run file (no row yet) and the report",
-    ),
 ];
 
 /// The calls that write a whole file: the primitives and the wrappers over them that a store

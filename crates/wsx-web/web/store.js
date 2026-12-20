@@ -11,7 +11,7 @@ import { readMap, useEffect, useState, writeMap } from "./lib.js";
  *   sessions: import("../web-types/replies").WorkspaceSession[],
  *   loaded: boolean, daemon: boolean, online: boolean, newBuild: string | null,
  *   build: import("../web-types/replies").SessionInfo["build"] | null,
- *   tasks: Record<number, import("../web-types/replies").Overview>,
+ *   tasks: Record<number, any>,
  *   skills: Record<number, import("../web-types/replies").Command[]>,
  *   push: import("../web-types/replies").PushView | null,
  *   bar: string, hiddenTabs: string[],

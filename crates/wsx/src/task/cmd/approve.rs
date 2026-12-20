@@ -1,13 +1,13 @@
 //! The owner's approvals: a request, `approve` and `deny` (docs/tasks.md "Approvals").
 
 use crate::runtime_util::print_json;
-use crate::task::{acting_as_chat, actor, project_entry};
-use anyhow::{bail, Context, Result};
+use crate::task::actor;
+use anyhow::{bail, Result};
 use serde_json::json;
 use std::path::Path;
 use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine};
 use wsx_core::task::ledger::default_ref;
-use wsx_core::task::owner::{self, action_name, find_request};
+use wsx_core::task::owner::{self, action_name};
 use wsx_core::task::{
     copy, now_unix_ms,
     store::{self},
@@ -48,23 +48,6 @@ pub(crate) fn after_landing(mut request: ApprovalLine, after: Option<u32>) -> Ap
     request
 }
 
-/// The lead's action that needs the owner: approved by the owner's message `owner_said`
-/// of its running turn (recorded; `false`: run it), else a request (`true`: the owner was
-/// asked); a request with `after` and the message is recorded waiting, and nothing runs now
-/// (`true`). ref: docs/tasks.md "Approvals"
-pub(crate) fn ask_owner(
-    project_id: &str,
-    request: ApprovalLine,
-    owner_said: Option<u64>,
-    json: bool,
-) -> Result<bool> {
-    Ok(submit(project_id, request, owner_said, json)?.1)
-}
-
-/// `ask_owner` for a push, deploy, release or discard: the owner sees only the newest
-/// request, so each waiting one of the same action that the new one covers is dropped
-/// ("replaced by <id>"). Requests that do not cover each other stay separate.
-/// ref: docs/tasks.md "Approvals"
 pub(crate) fn ask_covering(
     main: &Path,
     project_id: &str,
@@ -205,64 +188,4 @@ pub(crate) fn submit(
         println!("{message}");
     }
     Ok((id.to_string(), true))
-}
-
-pub(crate) fn owner_only(command: &str) -> Result<()> {
-    if acting_as_chat() {
-        bail!("wsx {command} is for the owner; a chat cannot decide its own requests");
-    }
-    Ok(())
-}
-
-/// Run an approved request's action as its own `wsx task` command, without the actor mark.
-pub(crate) fn approve(project: Option<&str>, id: &str, json: bool) -> Result<()> {
-    owner_only("chat approve")?;
-    let (name, main) = project_entry(project)?;
-    let exe = std::env::current_exe().context("cannot find the wsx binary")?;
-    let action = find_request(
-        &store::read_approvals(&store::project_id(&name, &main))?,
-        id,
-    )
-    .ok()
-    .and_then(|line| match line {
-        ApprovalLine::Request { action, .. } => Some(*action),
-        ApprovalLine::Decision { .. } | ApprovalLine::Ran { .. } => None,
-    });
-    let approved = owner::approve(&name, &main, id, &exe)?;
-    if json {
-        print_json(&json!({
-            "approval": id,
-            "approved": true,
-            "ok": approved.ok(),
-            "state": approved.decided.state,
-            "outcome": approved.decided.outcome,
-            "result": approved.result,
-        }))?;
-    } else {
-        println!("{id} approved; {}", approved.decided.outcome);
-    }
-    if !approved.ok() {
-        bail!(
-            "the approved {} failed; the decision and its outcome are recorded",
-            action.map_or("action", action_name)
-        );
-    }
-    Ok(())
-}
-
-pub(crate) fn deny(
-    project: Option<&str>,
-    id: &str,
-    note: Option<String>,
-    json: bool,
-) -> Result<()> {
-    owner_only("chat deny")?;
-    let (name, main) = project_entry(project)?;
-    owner::deny(&name, &main, id, note)?;
-    if json {
-        print_json(&json!({ "approval": id, "approved": false }))
-    } else {
-        println!("{id} denied");
-        Ok(())
-    }
 }

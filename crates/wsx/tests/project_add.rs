@@ -55,8 +55,6 @@ fn a_git_url_alone_clones_beside_the_current_project() {
     assert_eq!(answer["project"], "beta", "{answer}");
     assert_eq!(answer["path"], beta.to_str().unwrap(), "{answer}");
     assert!(beta.join(".git").exists() && beta.join("wsx.config.yml").exists());
-    let ledger = fixture.json(&["chat", "ledger", "-p", "beta", "--json"]);
-    assert_eq!(ledger["project"], "beta", "{ledger}");
 
     // ^ The same URL again is refused by name, and clones nothing more.
     let again = add(&fixture, &["project", "add", &url("beta"), "-p", "alpha"]);

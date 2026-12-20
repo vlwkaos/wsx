@@ -40,9 +40,9 @@ impl Installed {
         self.refused = Some(target.identity);
     }
 
-    /// The arguments the new process starts with: `chat` opens chat mode again, also behind a
-    /// shell (`--follow-pane`), whose Esc then goes back to the chat screen.
-    fn args(mobile: bool, pane: Option<runtime::PaneId>, chats: bool) -> Vec<String> {
+    /// The arguments the new process starts with: `--follow-pane` restores the terminal that was
+    /// open behind the workspace screen.
+    fn args(mobile: bool, pane: Option<runtime::PaneId>) -> Vec<String> {
         let mut args = Vec::new();
         if mobile {
             args.push("--mobile".to_string());
@@ -54,16 +54,13 @@ impl Installed {
         if let Some(pane) = pane {
             args.extend(["--follow-pane".to_string(), pane.0.to_string()]);
         }
-        if chats {
-            args.push("chat".to_string());
-        }
         args
     }
 
     /// Replace this process. Returns only when the installed wsx could not start.
-    pub fn exec(&self, mobile: bool, pane: Option<runtime::PaneId>, chats: bool) -> io::Error {
+    pub fn exec(&self, mobile: bool, pane: Option<runtime::PaneId>) -> io::Error {
         Command::new(&self.path)
-            .args(Self::args(mobile, pane, chats))
+            .args(Self::args(mobile, pane))
             .exec()
     }
 }
@@ -88,16 +85,14 @@ mod tests {
     use crate::cli::Args;
     use clap::Parser;
 
-    /// Chat mode follows as `wsx --followed-from V [--follow-pane N] chat`, which parses back to
-    /// the screen it came from.
+    /// A followed workspace window parses back with its follow pane and opens the workspace screen.
     #[test]
-    fn a_followed_chat_window_starts_chat_mode_again() {
-        let args = Installed::args(false, Some(runtime::PaneId(3)), true);
-        assert_eq!(args.last().map(String::as_str), Some("chat"));
+    fn a_followed_window_restores_the_workspace_and_pane() {
+        let args = Installed::args(false, Some(runtime::PaneId(3)));
         let parsed = Args::try_parse_from(std::iter::once("wsx".to_string()).chain(args)).unwrap();
         assert_eq!(parsed.follow_pane, Some(3));
-        assert!(crate::cli::opens_screen(parsed.command.as_ref()) && parsed.command.is_some());
-        let plain = Installed::args(true, None, false);
+        assert!(crate::cli::opens_screen(parsed.command.as_ref()) && parsed.command.is_none());
+        let plain = Installed::args(true, None);
         assert_eq!(plain, ["--mobile", "--followed-from", runtime::WSX_VERSION]);
     }
 }

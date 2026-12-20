@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Pi adapter: one `pi --mode rpc` process, JSONL commands on stdin, session events on stdout.
 //! ref: docs/tasks.md "Pi adapter"; Pi docs rpc.md, rpc-commands.md, json.md
 

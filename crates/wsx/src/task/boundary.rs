@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! The agent boundary: one macOS Seatbelt profile per role, applied by the task host and the
 //! chat host to the whole agent process tree (Bash, file tools, MCP servers, hooks), so any
 //! adapter runs in its own no-prompt mode inside it. A deny-list: reads and writes are open

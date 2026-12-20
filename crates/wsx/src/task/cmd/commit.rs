@@ -3,7 +3,7 @@
 //! land: its boundary denies the checkout (docs/tasks.md "Chat host", "Permissions").
 
 use crate::runtime_util::print_json;
-use crate::task::host::{light, run_check, run_mark};
+use crate::task::checks::{light, run_check, run_mark};
 use crate::task::{acting_as_chat, actor, owner_said, project_entry};
 use anyhow::{bail, Context, Result};
 use serde_json::json;

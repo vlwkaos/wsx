@@ -16,7 +16,7 @@ async function read(project) {
 
 /** @param {number} project @param {string} path @param {unknown} body */
 async function act(project, path, body) {
-  const reply = /** @type {any} */ (await api(`api/workstreams/${project}/${path}`, { method: "POST", json: body }));
+  const reply = /** @type {any} */ (await api(/** @type {any} */ (`api/workstreams/${project}/${path}`), { method: "POST", json: body }));
   return reply.state;
 }
 

@@ -5,7 +5,7 @@ use crate::runtime_util::print_json;
 use crate::task::args::{DeployArgs, PushArgs};
 use crate::task::{acting_as_chat, project_entry};
 use crate::task::{asks_owner, outward_said};
-use crate::task::{host, hosting};
+use crate::task::{checks, hosting};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::os::unix::io::AsRawFd;
@@ -221,28 +221,6 @@ fn last_deployed(project_id: &str, kind: DeployKind, commit: &str) -> Result<boo
         .is_some_and(|record| record.commit == commit))
 }
 
-/// Start the detached `deploy --if-new --quiet`, which waits for a quiet default branch, when
-/// the project deploys by itself and the last deploy did not run the default branch tip.
-/// `deploys.jsonl` and the branch say it is due, so a land, a chat host that starts and a
-/// waiter that died (a reboot, a replaced host) all start it the same way: a deploy is late by
-/// one quiet window at most, and a second waiter finds the first one's deploy done.
-/// ref: docs/tasks.md "Deploy and release"
-pub(crate) fn spawn_quiet_deploy(project: &str, project_id: &str, main: &Path) -> Result<()> {
-    let settings = match load_task_config(main) {
-        Ok(settings) if settings.deploy_auto && settings.deploy_command.is_some() => settings,
-        _ => return Ok(()),
-    };
-    let tip = copy::resolve_commit(main, &default_ref(main))?;
-    if last_deployed(project_id, DeployKind::Deploy, &tip)? {
-        return Ok(());
-    }
-    let quiet = settings.deploy_quiet_secs.to_string();
-    let args = [
-        "project", "deploy", "-p", project, "--if-new", "--quiet", &quiet, "--json",
-    ];
-    hosting::spawn_wsx(&args, store::follow_up_log(project_id)?, None)
-}
-
 /// `wsx project sync`: the default branch follows origin when the owner asks, with no approval and
 /// no `--force`, since it moves only when no commit or file is lost. ref: docs/tasks.md "Sync"
 pub(crate) fn sync(project: Option<&str>, json: bool) -> Result<()> {
@@ -416,7 +394,7 @@ pub(crate) fn deploy(
     // ^ Like wsx's own push, the command's git and ssh reach the login session's agent when
     // this host's environment has none that answers. ref: docs/tasks.md "Push"
     let (agent, no_key) = ssh_agent();
-    let mut env = host::kept_env();
+    let mut env = checks::kept_env();
     env.push(("WSX_DEPLOY_COMMIT".into(), commit.clone()));
     if let Some(socket) = agent {
         env.push((
@@ -433,7 +411,7 @@ pub(crate) fn deploy(
         !ran.as_ref().is_ok_and(|output| output.status.success()),
     );
     let (status, mut output) = match &ran {
-        Ok(output) => (Some(output.status), host::output_text(output)),
+        Ok(output) => (Some(output.status), checks::output_text(output)),
         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => (
             None,
             format!("timed out after {} s", DEPLOY_TIMEOUT.as_secs()),
@@ -553,7 +531,7 @@ fn run_in_wsxd(
             }
         };
     let result = run_result(&dir, pid);
-    let output = file_tail(&dir.join("stdout.log"), host::CHECK_OUTPUT_BYTES);
+    let output = file_tail(&dir.join("stdout.log"), checks::CHECK_OUTPUT_BYTES);
     let _ = std::fs::remove_dir_all(&dir);
     let result = result?;
     if result.spawn_failed {

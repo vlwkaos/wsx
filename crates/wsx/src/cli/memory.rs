@@ -345,7 +345,7 @@ fn one(scopes: &[String]) -> MemResult<Store> {
 /// `FROM_ENV`): no rules unless it may write one, and the transcripts only of its own project.
 fn stores(scopes: &[String]) -> MemResult<Vec<Store>> {
     let rules = std::env::var(wsx_core::task::policy::RULES_ENV).as_deref() != Ok("deny");
-    let own = std::env::var(crate::task::broker::FROM_ENV).ok();
+    let own = std::env::var("WSX_TASK_FROM").ok();
     Ok(scoped(scopes)?
         .into_iter()
         .map(|store| if rules { store } else { store.without_rules() })

@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Claude worker adapter: one `claude -p` process with stream JSON on stdin and stdout.
 //! ref: docs/tasks.md "Claude adapter"; knowledge "Headless Worker Transport"
 
@@ -244,10 +245,7 @@ impl Launch {
             .iter()
             .map(|(name, value)| (name.clone(), value.into()))
             .chain([
-                (
-                    super::broker::BROKER_ENV.into(),
-                    broker.as_os_str().to_owned(),
-                ),
+                ("WSX_TASK_BROKER".into(), broker.as_os_str().to_owned()),
                 // ^ What the worker starts and leaves running ends with the task.
                 (
                     wsx_core::process::OWNER_ENV.into(),

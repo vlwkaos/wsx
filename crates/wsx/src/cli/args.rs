@@ -37,8 +37,7 @@ pub struct Args {
     pub follow_pane: Option<u64>,
 }
 
-/// Whether the command is a screen, not a CLI answer: no command (the workspace) or a bare
-/// `wsx chat` (chat mode). An agent runs neither (`task::broker`).
+/// Whether the command is a screen, not a CLI answer: no command opens the workspace TUI.
 pub fn opens_screen(command: Option<&Command>) -> bool {
     command.is_none()
 }
@@ -120,26 +119,12 @@ pub enum Command {
         #[arg(long, global = true)]
         json: bool,
     },
-    /// Chat mode: Home (the open chats of every project), a chat. With a subcommand: say, read, search, approve (docs/tasks.md "Chats")
-    Chat {
-        #[command(flatten)]
-        common: crate::task::Common,
-        #[command(subcommand)]
-        subcommand: Option<crate::task::ChatGroup>,
-    },
     /// Unified workstreams: one Front, durable workstreams, grouped batches and proposals
     Workstream {
         #[command(flatten)]
         common: crate::task::Common,
         #[command(subcommand)]
         subcommand: WorkstreamCmd,
-    },
-    /// Headless worker tasks: one task's life from new to land or close (docs/tasks.md)
-    Task {
-        #[command(flatten)]
-        common: crate::task::Common,
-        #[command(subcommand)]
-        subcommand: crate::task::TaskCmd,
     },
     /// A project's code side: push, sync, commit, deploy, release, checks, routines (docs/tasks.md)
     Project {
@@ -369,10 +354,7 @@ impl Command {
                     | DaemonCmd::Adopt { json: true }
             ),
             Command::Routine { subcommand } => subcommand.json(),
-            Command::Chat { common, subcommand } => {
-                common.json || subcommand.as_ref().is_some_and(|sub| sub.prints_json())
-            }
-            Command::Task { common, .. } | Command::Workstream { common, .. } => common.json,
+            Command::Workstream { common, .. } => common.json,
             Command::Project { common, subcommand } => common.json || subcommand.prints_json(),
             Command::Memory { json, .. } | Command::LocalModel { json } => *json,
             _ => false,
@@ -1179,43 +1161,6 @@ pub enum MemoryCmd {
     List,
 }
 
-impl MemoryCmd {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Search { .. } => "search",
-            Self::Recall { .. } => "recall",
-            Self::Add { .. } => "add",
-            Self::Update { .. } => "update",
-            Self::Capture { .. } => "capture",
-            Self::Start { .. } => "start",
-            Self::Supersede { .. } => "supersede",
-            Self::Reindex => "reindex",
-            Self::Get { .. } => "get",
-            Self::Status => "status",
-            Self::List => "list",
-        }
-    }
-
-    /// What this command needs: the broker lets an agent run it only when its policy grants
-    /// one (`wsx_core::task::policy`). A `rule` record is judged again in the store.
-    pub fn needs(&self) -> &'static [wsx_core::task::policy::Capability] {
-        use wsx_core::task::policy::Capability::{Recall, Remember};
-        match self {
-            Self::Search { .. }
-            | Self::Recall { .. }
-            | Self::Get { .. }
-            | Self::Start { .. }
-            | Self::Status
-            | Self::List => &[Recall],
-            Self::Add { .. }
-            | Self::Update { .. }
-            | Self::Capture { .. }
-            | Self::Supersede { .. }
-            | Self::Reindex => &[Remember],
-        }
-    }
-}
-
 /// ref: docs/skills.md "Lifecycle"
 #[derive(Subcommand)]
 pub enum SkillCmd {
@@ -1293,36 +1238,4 @@ pub enum SkillCmd {
     },
     /// Mark idle skills stale, retire the stale, and rebuild the index
     Sweep,
-}
-
-impl SkillCmd {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::List { .. } => "list",
-            Self::Get { .. } => "get",
-            Self::History { .. } => "history",
-            Self::Evidence => "evidence",
-            Self::Check { .. } => "check",
-            Self::Propose { .. } => "propose",
-            Self::Revise { .. } => "revise",
-            Self::Activate { .. } => "activate",
-            Self::Retire { .. } => "retire",
-            Self::Restore { .. } => "restore",
-            Self::Sweep => "sweep",
-        }
-    }
-
-    /// What this command needs: reads are `recall`, every write is `skill` (the lead's and a
-    /// chat's; a worker has none).
-    pub fn needs(&self) -> &'static [wsx_core::task::policy::Capability] {
-        use wsx_core::task::policy::Capability::{Recall, Skill};
-        match self {
-            Self::List { .. }
-            | Self::Get { .. }
-            | Self::History { .. }
-            | Self::Evidence
-            | Self::Check { .. } => &[Recall],
-            _ => &[Skill],
-        }
-    }
 }

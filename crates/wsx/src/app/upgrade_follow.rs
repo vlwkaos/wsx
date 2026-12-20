@@ -273,11 +273,10 @@ impl App {
             _ => None,
         };
         let mobile = self.force_mobile;
-        let chats = false;
         // Shell modes first: a failed exec then returns to this TUI.
         let exec = saved.and_then(|()| {
             tui::with_raw_mode_disabled(terminal, || -> Result<()> {
-                Err(installed.exec(mobile, pane, chats).into())
+                Err(installed.exec(mobile, pane).into())
             })
         });
         let failure = match exec {

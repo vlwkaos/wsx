@@ -776,56 +776,6 @@ mod session_resolution_tests {
 }
 
 #[cfg(test)]
-mod task_global_args_tests {
-    use crate::cli::{Args, Command};
-    use crate::task::{ProjectGroup, TaskCmd};
-    use clap::{CommandFactory, Parser};
-
-    fn parse(argv: &[&str]) -> Command {
-        Args::try_parse_from(std::iter::once("wsx").chain(argv.iter().copied()))
-            .unwrap_or_else(|error| panic!("{argv:?}: {error}"))
-            .command
-            .unwrap_or_else(|| panic!("{argv:?} is no command"))
-    }
-
-    #[test]
-    fn project_and_json_go_before_or_after_any_subcommand() {
-        Args::command().debug_assert();
-        for argv in [
-            ["task", "show", "3", "-p", "demo", "--json"],
-            ["task", "-p", "demo", "--json", "show", "3"],
-            ["task", "--json", "show", "-p", "demo", "3"],
-        ] {
-            let Command::Task { common, subcommand } = parse(&argv) else {
-                panic!("{argv:?} is no task command");
-            };
-            assert_eq!(common.project.as_deref(), Some("demo"), "{argv:?}");
-            assert!(
-                common.json && matches!(subcommand, TaskCmd::Show { .. }),
-                "{argv:?}"
-            );
-        }
-        // ^ `digest`, `checkin` and `post` accept --json and ignore it.
-        parse(&["task", "digest", "-p", "demo", "--json"]);
-        parse(&["task", "post", "--json"]);
-        parse(&["chat", "checkin", "--in", "1h", "--why", "x", "--json"]);
-    }
-
-    #[test]
-    fn a_routine_takes_the_groups_flags_from_either_place() {
-        let Command::Project {
-            subcommand: ProjectGroup::Routine { mut action, .. },
-            ..
-        } = parse(&["project", "-p", "demo", "--json", "routine", "list"])
-        else {
-            panic!("not a routine");
-        };
-        action.inherit(Some("demo"), true);
-        assert!(action.json());
-    }
-}
-
-#[cfg(test)]
 mod secret_tests {
     use crate::cli::Args;
     use clap::Parser;

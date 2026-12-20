@@ -1,7 +1,6 @@
 //! `wsx project workflow`: show a workflow's steps and change one (docs/tasks.md "Workflow").
 //! A chat's command runs in its host, outside the boundary that keeps the owner's file from it.
 
-use super::chat::lifecycle;
 use crate::runtime_util::print_json;
 use crate::task::args::WorkflowCmd;
 use crate::task::claude::{config_root, shown_prompt, stored_prompt};
@@ -36,12 +35,12 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
             name,
             prompt,
             global,
-            said,
+            said: _,
         } => {
             let main = if global && !acting_as_chat() {
                 main_of(global)?
             } else {
-                Some(lifecycle("project workflow step", project, said.owner_said)?.1)
+                Some(project_entry(project)?.1)
             };
             // ^ A chat's command runs outside its boundary, and `show` prints what was stored: a
             // path would read it a file it may not. Its own shell opens the file for `-`.

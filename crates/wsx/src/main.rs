@@ -25,15 +25,13 @@ use app::App;
 use clap::Parser;
 
 fn main() -> Result<()> {
-    // ^ The lead agent's commands go to its host before anything else runs (broker.rs).
-    task::broker::forward_if_brokered();
     let args = cli::Args::parse();
     reject_nested_tui(
         args.command.as_ref(),
         std::env::var_os(wsx_core::runtime::WSX_PANE_ID_ENV).as_deref(),
     )?;
-    // ^ The mode is the command: `wsx` is the workspace (session mode), `wsx chat` chat mode. The TUI
-    // renders its config-backed shell before background runtime discovery completes.
+    // ^ `wsx` with no command opens the workspace TUI; a subcommand prints a CLI answer.
+    // The TUI renders its config-backed shell before background runtime discovery completes.
     if cli::opens_screen(args.command.as_ref()) {
         return run_tui(
             args.mobile,
@@ -62,14 +60,10 @@ fn main() -> Result<()> {
                     subcommand: cli::SessionCmd::Current { .. },
                 }
         )
-    ) || match &args.command {
-        Some(cli::Command::Chat { subcommand, .. }) => {
-            subcommand.as_ref().is_some_and(|sub| sub.without_daemon())
-        }
-        Some(cli::Command::Task { subcommand, .. }) => subcommand.without_daemon(),
-        Some(cli::Command::Project { .. }) | Some(cli::Command::Workstream { .. }) => true,
-        _ => false,
-    } {
+    ) || matches!(
+        args.command,
+        Some(cli::Command::Project { .. } | cli::Command::Workstream { .. })
+    ) {
         return cli::run(args.command.expect("matched Some"));
     }
     let cmd = args.command.expect("a command that opens no screen");

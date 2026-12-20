@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! The local model floor: the built-in stand-in, known to wsx without an `[[agents]]` entry or
 //! a list edit. It counts only while its endpoint answers. Serving
 //! belongs to projk; wsx starts no server. ref: docs/local-model.md, docs/tasks.md "Agents"

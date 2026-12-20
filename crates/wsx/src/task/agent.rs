@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! What a task host and a chat host need from any headless agent: one process per
 //! conversation, messages in, progress and turn results out. Each adapter (claude.rs) maps
 //! its own stream to these types; the hosts never read an adapter's wire format.
@@ -506,32 +507,6 @@ pub fn note_spend(adapter: &str, model: &str, micro_usd: u64, now_ms: u64) -> Op
         )),
         Err(error) => Some(format!("cannot record the budget: {error:#}")),
     }
-}
-
-/// Record a usage limit the agent reached: mark its account limited until it resets (or a
-/// backoff for this `attempt` when the reset is unknown), with the window the provider named.
-/// Returns when work may resume, and the message to say when the record failed.
-/// ref: docs/tasks.md "Claude adapter"
-pub fn record_limit(
-    adapter: &str,
-    model: &str,
-    reached: &UsageLimit,
-    attempt: u32,
-    now_ms: u64,
-) -> (u64, Option<String>) {
-    let until_ms = super::limit::resume_at(reached.resets_at, attempt, now_ms);
-    let backoff = super::limit::known_reset(reached.resets_at, now_ms).is_none();
-    let source = reached
-        .window
-        .as_deref()
-        .map(|window| store::LimitSource { window, model });
-    // ^ A provider's limit answers a signed-in account: a failed sign-in on record is over, so no
-    // probe the limit rejects reads as one that cannot sign in.
-    store::clear_sign_in_failed(&account(adapter, model));
-    let message = store::mark_limited(&account(adapter, model), until_ms, now_ms, backoff, source)
-        .err()
-        .map(|error| format!("cannot record the usage limit: {error:#}"));
-    (until_ms, message)
 }
 
 /// Longest stdout line the host reads; a longer one (a huge tool result) is skipped.
