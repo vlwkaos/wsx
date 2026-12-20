@@ -380,11 +380,8 @@ impl App {
     /// opened from (`terminal_return`, docs/tasks.md "TUI"), else the workspace. Every path
     /// out of Terminal mode asks it, so a stream that closes before its `Exited` message
     /// (the reattach finds the pane exited) still goes back to the chat.
-    pub(super) fn mode_after_terminal(&mut self, pane_id: Option<runtime::PaneId>) -> Mode {
-        match self.terminal_return.take() {
-            Some((pane, home)) if Some(pane) == pane_id => Mode::Chats { home },
-            _ => Mode::Workspace,
-        }
+    pub(super) fn mode_after_terminal(&mut self, _pane_id: Option<runtime::PaneId>) -> Mode {
+        Mode::Workspace
     }
 
     pub(super) fn clear_active_terminal_selection(&mut self) {
@@ -586,20 +583,6 @@ impl App {
             _ => bail!("Unexpected pane split response"),
         });
         Ok(())
-    }
-
-    /// Legacy chat-mode entry kept only until the old TUI modules are removed.
-    #[allow(dead_code)]
-    pub fn open_chats(&mut self) {
-        let projects = self
-            .workspace
-            .projects
-            .iter()
-            .map(|project| (project.name.clone(), project.path.clone()))
-            .collect();
-        self.mode = Mode::Chats {
-            home: Box::new(crate::home::Home::new(projects)),
-        };
     }
 
     /// `v`: the selected project's panels (docs/panels.md).
@@ -1372,126 +1355,7 @@ impl App {
             self.set_status("No shell: its session is hidden by the group");
             return Ok(());
         };
-        // ^ Leaving the shell goes back to the chat mode screen it was opened from.
-        let back = self.leave_chats();
-        let entered = self.switch_to_flat_session(target, terminal);
-        self.return_to_chats(back);
-        entered
-    }
-
-    /// The chat mode screen, taken out of the mode before a session is entered.
-    pub(super) fn leave_chats(&mut self) -> Option<Box<crate::home::Home>> {
-        match std::mem::replace(&mut self.mode, Mode::Workspace) {
-            Mode::Chats { home } => Some(home),
-            mode => {
-                self.mode = mode;
-                None
-            }
-        }
-    }
-
-    /// The screen `leave_chats` took: shown again when the session did not open, else where
-    /// leaving the shell goes (`terminal_return`).
-    pub(super) fn return_to_chats(&mut self, back: Option<Box<crate::home::Home>>) {
-        match (&self.mode, back) {
-            (Mode::Terminal { pane_id }, Some(home)) => {
-                self.terminal_return = Some((*pane_id, home))
-            }
-            (Mode::Workspace, Some(home)) => self.mode = Mode::Chats { home },
-            _ => {}
-        }
-    }
-
-    /// Enter the session a chat link names (docs/tasks.md "Session news"), as `S` enters a
-    /// shell: leaving it goes back to the chat. A session that is gone says so.
-    pub(super) fn action_open_session(
-        &mut self,
-        id: runtime::SessionId,
-        terminal: &mut Tui,
-    ) -> Result<()> {
-        let listed = self
-            .workspace
-            .projects
-            .iter()
-            .flat_map(|project| &project.worktrees)
-            .flat_map(|worktree| &worktree.sessions)
-            .any(|session| session.session_id == id);
-        if !listed {
-            self.set_status(format!("Session {}: gone", id.0));
-            return Ok(());
-        }
-        self.pending_shell = Some((id, Instant::now()));
-        self.open_pending_shell(terminal)
-    }
-
-    /// `S` in a chat (docs/tasks.md "TUI"): the project's shell in its main checkout,
-    /// or a shell in the task's working copy: one open there is entered, else one is created
-    /// as `s` creates an empty session. Unlike `wsx task hand`, the worker keeps running.
-    pub(super) fn action_task_shell(&mut self, terminal: &mut Tui) -> Result<()> {
-        let Some(view) = (match &self.mode {
-            Mode::Chats { home } => home.view.as_ref(),
-            _ => None,
-        }) else {
-            return Ok(());
-        };
-        let (path, worker) = match view.shell_target() {
-            Ok(target) => target,
-            Err(error) => {
-                self.set_status(format!("No shell: {error}"));
-                return Ok(());
-            }
-        };
-        let Some((pi, wi)) = self
-            .workspace
-            .projects
-            .iter()
-            .enumerate()
-            .find_map(|(pi, p)| {
-                p.worktrees
-                    .iter()
-                    .position(|worktree| wsx_core::fs_util::same_folder(&worktree.path, &path))
-                    .map(|wi| (pi, wi))
-            })
-        else {
-            self.set_status(format!("No shell: {} is not listed", path.display()));
-            return Ok(());
-        };
-        if worker.is_none() {
-            // ^ The main checkout's is the project's one shell (ops.rs `project_shell`).
-            let main = self.workspace.projects[pi].worktrees[wi].path.clone();
-            let client = self.runtime_client.clone();
-            let config = self.config.clone();
-            self.spawn_bg("open shell", move || {
-                let session_id = ops::project_shell(&client, &config, &main)?;
-                Ok(BgOutcome::SessionCreated {
-                    worktree: main,
-                    session_id,
-                    display_name: "shell".into(),
-                    open_shell: true,
-                })
-            });
-            return Ok(());
-        }
-        // ^ A shell by identity, not by label: no agent, nothing in its foreground, and not
-        // the task's own worker pane.
-        let shell = self.workspace.projects[pi].worktrees[wi]
-            .sessions
-            .iter()
-            .find(|session| {
-                !session.is_agentic()
-                    && !session.has_foreground_job()
-                    && session
-                        .panes
-                        .iter()
-                        .all(|pane| Some(pane.pane_id.0) != worker)
-            })
-            .map(|session| session.session_id);
-        if let Some(session_id) = shell {
-            self.pending_shell = Some((session_id, Instant::now()));
-            return self.open_pending_shell(terminal);
-        }
-        self.do_create_session(pi, wi, String::new(), None, true);
-        Ok(())
+        self.switch_to_flat_session(target, terminal)
     }
 
     pub(super) fn action_dismiss_attention(&mut self) {

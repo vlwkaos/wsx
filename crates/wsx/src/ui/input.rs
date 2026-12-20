@@ -118,6 +118,7 @@ impl InputState {
     /// Move the cursor one row up or down in the box as drawn at `width` cells (`soft_wrap`,
     /// after the prompt), to the same column as far as the row reaches: a long line that wraps
     /// is several rows. False on the first row going up and on the last going down.
+    #[allow(dead_code)]
     pub fn move_row(&mut self, up: bool, width: usize) -> bool {
         let text = format!("{}{}", self.prompt, self.buffer);
         let at = self.prompt.len() + self.cursor;

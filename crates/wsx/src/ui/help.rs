@@ -1,4 +1,4 @@
-//! The `?` popup: a scrolling list of keys. The Workspace and chat mode each have their own.
+//! The `?` popup: a scrolling list of Workspace keys.
 use crate::action::Action;
 use crate::app::{App, Mode};
 use crate::ui::{popup_block, popup_center, theme};
@@ -42,7 +42,6 @@ impl HelpView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Topic {
     Workspace,
-    Chats,
 }
 
 const WORKSPACE: &[&str] = &[
@@ -116,48 +115,10 @@ const WORKSPACE: &[&str] = &[
     "  Q             Hard quit TUI and wsxd",
 ];
 
-/// The sheet of chat mode: every key of every screen, printed from the tables the handlers read
-/// (`keys.rs`).
-pub(crate) fn chats_lines() -> Vec<String> {
-    use crate::keys::{help, Screen};
-    let mut lines = vec![
-        " Two modes: Normal, where letters act, and Write, where every key types.".to_string(),
-        " Esc leaves Write, then walks out one level at a time: sheet, thread, task,".into(),
-        " the chat list, Home. Enter or l goes back in.".into(),
-    ];
-    for (title, screen) in [
-        (" Home (the sidebar at a wide terminal)", Screen::Home),
-        (" Chat and thread", Screen::Chat),
-        (" Task beside the chat", Screen::Task),
-        (" Threads list", Screen::Threads),
-        (" Media list", Screen::Media),
-        (" File", Screen::File),
-        (" Question (y or n)", Screen::Confirm),
-        (" Closing a chat with changes", Screen::Unapplied),
-        (" Usage", Screen::Usage),
-        (" Write: message line, find, forms", Screen::Write),
-    ] {
-        lines.push(String::new());
-        lines.push(title.into());
-        lines.extend(help(screen));
-    }
-    lines.push(String::new());
-    lines.push(" Mouse".into());
-    lines.push("  wheel scrolls what is under it; click selects, opens a link".into());
-    lines
-}
-
 /// The popup over what shows now, when the Workspace or chat mode has it open.
 pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let (topic, view) = match &app.mode {
         Mode::Help(view) => (Topic::Workspace, view),
-        Mode::Chats { home } => match (
-            &home.help,
-            home.view.as_ref().and_then(|view| view.help.as_ref()),
-        ) {
-            (Some(view), _) | (None, Some(view)) => (Topic::Chats, view),
-            (None, None) => return,
-        },
         _ => return,
     };
     let width = area.width.clamp(40, 64);
@@ -168,7 +129,6 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
 
     let entries: Vec<String> = match topic {
         Topic::Workspace => WORKSPACE.iter().map(|line| line.to_string()).collect(),
-        Topic::Chats => chats_lines(),
     };
     let inner_width = (width as usize).saturating_sub(2);
     let lines: Vec<Line> = entries
@@ -228,7 +188,6 @@ pub fn render(frame: &mut Frame, area: Rect, app: &App) {
     let block = popup_block(
         Line::from(match topic {
             Topic::Workspace => " Help ",
-            Topic::Chats => " Help: Chats ",
         }),
         Line::styled(hint, Style::default().fg(theme::TEXT_MUTED)),
         Style::default().fg(theme::ACCENT),

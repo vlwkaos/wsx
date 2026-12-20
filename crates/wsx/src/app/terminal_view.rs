@@ -24,10 +24,7 @@ impl App {
     /// Where leaving the terminal goes: the chat a shell was opened from, else the workspace
     /// (`terminal_return`).
     fn terminal_back_word(&self) -> &'static str {
-        match (&self.terminal_return, &self.mode) {
-            (Some((pane, _)), Mode::Terminal { pane_id }) if pane == pane_id => "chat",
-            _ => "workspace",
-        }
+        "workspace"
     }
 
     pub fn terminal_prefix_pending(&self) -> bool {

@@ -242,11 +242,6 @@ impl App {
         if self.review.as_mut().is_some_and(|review| review.poll(due)) {
             self.needs_redraw = true;
         }
-        if let Mode::Chats { home } = &mut self.mode {
-            if home.poll(due) {
-                self.needs_redraw = true;
-            }
-        }
         if let Mode::Panels { view } = &mut self.mode {
             if view.poll(due) {
                 self.needs_redraw = true;
@@ -290,10 +285,7 @@ impl App {
         if due.has(Read::Fetch) {
             self.tick_git_fetch();
         }
-        let chat_works = matches!(&self.mode, Mode::Chats { home } if home.shows_working());
-        if due.has(Read::Animation)
-            && (!self.jobs.is_empty() || chat_works || self.has_working_agent())
-        {
+        if due.has(Read::Animation) && (!self.jobs.is_empty() || self.has_working_agent()) {
             self.spinner_frame = self.spinner_frame.wrapping_add(1);
             self.needs_redraw = true;
         }

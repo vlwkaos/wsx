@@ -7,69 +7,17 @@ use ratatui::{
 const BACKGROUND: Color = Color::Rgb(8, 9, 11);
 const PANEL: Color = Color::Rgb(14, 16, 20);
 const PANEL_ACTIVE: Color = Color::Rgb(19, 22, 28);
-/// What a drag selection in the chat's messages is lit with.
-pub const SELECTION: Color = Color::Rgb(52, 84, 150);
 const ROW_SELECTED: Color = Color::Rgb(36, 43, 55);
 const ROW_MOVE: Color = Color::Rgb(27, 58, 49);
 pub const TEXT: Color = Color::Rgb(224, 229, 237);
 pub const TEXT_MUTED: Color = Color::Rgb(143, 152, 166);
 pub const TEXT_SUBTLE: Color = Color::Rgb(99, 108, 123);
 pub const ACCENT: Color = Color::Rgb(102, 153, 255);
-/// The second accent: the bar of a post of wsx (the digest, `wsx task post`), apart from the asks bar's accent.
-pub const SECONDARY: Color = Color::Rgb(184, 140, 240);
 const ACCENT_MUTED: Color = Color::Rgb(92, 132, 208);
 pub const SUCCESS: Color = Color::Rgb(88, 190, 112);
 pub const WORKING: Color = Color::Rgb(137, 220, 158);
 pub const IDLE: Color = Color::Rgb(226, 190, 118);
 pub const DONE: Color = Color::Rgb(91, 199, 188);
-/// A lead's color: one of four, from the name of its project, the same for every message it writes,
-/// this chat's own lead's included. The owner's accent is not among them.
-pub fn lead_color(project: &str) -> Color {
-    let hash = project.chars().fold(0u32, |hash, char| {
-        hash.wrapping_mul(31).wrapping_add(char as u32)
-    });
-    [
-        IDLE,
-        DONE,
-        Color::Rgb(240, 137, 196),
-        Color::Rgb(169, 209, 106),
-    ][hash as usize % 4]
-}
-
-/// Whose color a message's writer takes: this chat's own lead has its project's, another chat's lead
-/// the project that runs that chat (the web's `chatPlace`), so a lead has one color in its own chat
-/// and in every other's. A chat no project is known for is colored by its bare name.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Leads {
-    own: String,
-    /// Each other chat's name and the name of the project that runs it.
-    peers: std::collections::HashMap<String, String>,
-}
-
-impl Leads {
-    pub fn new(own: &str) -> Self {
-        Self {
-            own: own.into(),
-            peers: Default::default(),
-        }
-    }
-
-    /// Fill in the project of each chat; false when nothing changed.
-    pub fn place(&mut self, peers: std::collections::HashMap<String, String>) -> bool {
-        let changed = self.peers != peers;
-        self.peers = peers;
-        changed
-    }
-
-    /// The color of the writer with peer key `chat:<name>` (none: this chat's own lead).
-    pub fn color(&self, peer: Option<&str>) -> Color {
-        let Some(key) = peer else {
-            return lead_color(&self.own);
-        };
-        let name = key.strip_prefix("chat:").unwrap_or(key);
-        lead_color(self.peers.get(name).map_or(name, String::as_str))
-    }
-}
 pub const BLOCKED: Color = Color::Rgb(234, 105, 126);
 pub const UNKNOWN: Color = Color::Rgb(99, 108, 123);
 pub const WARNING: Color = Color::Rgb(224, 151, 91);
@@ -149,11 +97,6 @@ pub fn selected_row(move_mode: bool) -> Style {
         .fg(TEXT)
         .bg(if move_mode { ROW_MOVE } else { ROW_SELECTED })
         .bold()
-}
-
-/// The background of `selected_row` alone, for a row whose words keep their own colours.
-pub fn selected_block() -> Style {
-    Style::default().bg(ROW_SELECTED)
 }
 
 pub fn accent_selection() -> Style {

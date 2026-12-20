@@ -80,8 +80,6 @@ impl KeyChord {
 pub(crate) enum EventMode {
     Normal,
     Input,
-    /// Chat mode: a text field's own chords edit, every other chord does nothing.
-    Chats,
     Workspace,
     Terminal,
 }
@@ -386,9 +384,7 @@ pub fn poll_event(
                 WorkspaceEscapeAction::Pending => Action::None,
             },
             Event::Key(key) => {
-                if mode == EventMode::Chats {
-                    translate_chat_key(key)
-                } else if mode == EventMode::Input {
+                if mode == EventMode::Input {
                     translate_input_key(key)
                 } else {
                     translate_key(key)
@@ -417,9 +413,7 @@ pub fn poll_event(
                 escape.reset();
                 Action::None
             }
-            Event::Paste(text) if matches!(mode, EventMode::Input | EventMode::Chats) => {
-                Action::Paste(text)
-            }
+            Event::Paste(text) if matches!(mode, EventMode::Input) => Action::Paste(text),
             Event::Paste(_) => Action::None,
             Event::Resize(_, _) if mode == EventMode::Workspace => {
                 escape.reset();
@@ -432,17 +426,6 @@ pub fn poll_event(
         Ok(Some(action))
     } else {
         Ok(None)
-    }
-}
-
-/// Chat mode: input mode's keys, but a chorded character (`^d`, `⌥x`) is no letter, so no action
-/// outside Write needs or answers to a modifier. AltGr (both) still types its character.
-pub(crate) fn translate_chat_key(key: KeyEvent) -> Action {
-    let chord =
-        key.modifiers.contains(KeyModifiers::CONTROL) != key.modifiers.contains(KeyModifiers::ALT);
-    match translate_input_key(key) {
-        Action::InputChar(_) if chord => Action::None,
-        action => action,
     }
 }
 

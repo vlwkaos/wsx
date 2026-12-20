@@ -224,12 +224,7 @@ impl App {
         };
         self.tree_selected = index;
         self.update_scroll();
-        // ^ A window that followed from chat mode goes back to its chat screen on leaving the shell.
-        let back = self.leave_chats();
-        let entered =
-            self.switch_terminal_session(project_idx, worktree_idx, session_idx, terminal);
-        self.return_to_chats(back);
-        entered
+        self.switch_terminal_session(project_idx, worktree_idx, session_idx, terminal)
     }
 
     // ^ docs/daemon-live-upgrade.md: checked when the daemon connection changes and on
@@ -253,17 +248,7 @@ impl App {
 
     // Unsent input, a pending operation or a half-typed prefix would be lost by a new process.
     pub(super) fn follow_is_safe_now(&self) -> bool {
-        // ^ Chat mode follows too, once no form, popup or unsent line is open; a shell opened
-        // from it keeps its chat screen in `terminal_return`, checked the same way.
-        let quiet = match &self.mode {
-            Mode::Workspace => true,
-            Mode::Terminal { .. } => self
-                .terminal_return
-                .as_ref()
-                .is_none_or(|(_, home)| home.is_idle()),
-            Mode::Chats { home } => home.is_idle(),
-            _ => false,
-        };
+        let quiet = matches!(&self.mode, Mode::Workspace | Mode::Terminal { .. });
         quiet
             && self.pending_terminal_entry.is_none()
             && !self.terminal_escape_chord.is_pending()
@@ -288,8 +273,7 @@ impl App {
             _ => None,
         };
         let mobile = self.force_mobile;
-        // ^ The new process opens chat mode again (`wsx chat`), also behind a shell.
-        let chats = matches!(self.mode, Mode::Chats { .. }) || self.terminal_return.is_some();
+        let chats = false;
         // Shell modes first: a failed exec then returns to this TUI.
         let exec = saved.and_then(|()| {
             tui::with_raw_mode_disabled(terminal, || -> Result<()> {

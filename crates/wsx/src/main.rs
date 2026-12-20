@@ -3,27 +3,16 @@
 
 mod action;
 mod app;
-mod attach;
-mod chat_areas;
-mod chat_view;
 mod cli;
 mod event;
 mod follow;
-mod home;
-mod hyperlink;
-mod keys;
-mod mentions;
-mod open_file;
 mod panel_view;
-mod picture;
 mod refresh;
 mod review;
 mod runtime_util;
 mod search;
 mod session_state;
 mod task;
-mod task_chat;
-mod task_new_chat;
 mod terminal_surface;
 #[cfg(test)]
 mod terminal_surface_tests;

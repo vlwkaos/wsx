@@ -1,19 +1,10 @@
 // Layout orchestration
 
-pub mod chat_head;
-pub mod chat_markdown;
-pub mod chat_picture;
-pub mod chat_select;
-mod chat_table;
-pub mod chat_transcript;
-pub mod chat_view;
 pub mod config_modal;
 pub mod confirm;
-mod diagram;
 pub mod global_settings;
 pub mod group_manager;
 pub mod help;
-pub mod home;
 pub mod input;
 pub mod integration_manager;
 pub mod layout;
@@ -24,8 +15,8 @@ pub mod preview;
 pub mod review;
 pub mod routine_editor;
 pub mod search_feedback;
-pub mod task_chat;
 pub mod terminal_title;
+#[allow(dead_code)]
 pub(crate) mod text;
 pub(crate) mod text_form;
 pub mod theme;
@@ -34,7 +25,6 @@ pub mod workspace_nav;
 pub mod workspace_tree;
 
 use crate::app::{App, GroupManagerPurpose, Mode, SPINNER_FRAMES};
-use crate::keys;
 use crate::ui::{
     config_modal::render_config_modal,
     confirm::render_confirm,
@@ -171,10 +161,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let status = status_bar_view(app);
     let main_area = layout.content;
     app.group_header_area = layout.header;
-    match &app.mode {
-        Mode::Chats { home } => home::render_header(frame, layout.header, home),
-        _ => render_workspace_header(frame, layout.header, app),
-    }
+    render_workspace_header(frame, layout.header, app);
 
     let terminal_mode = matches!(app.mode, Mode::Terminal { .. });
     let terminal_sidebar = app.effective_terminal_sidebar();
@@ -555,62 +542,6 @@ fn render_overlay(frame: &mut Frame, area: Rect, app: &mut App) {
             }
         }
         Mode::Panels { view } => panels::render(frame, area, view),
-        Mode::Chats { home } => {
-            // ^ From `chat.wide_columns` Home's list is a sidebar with the selected chat beside it.
-            let wide = area.width >= app.config.chat.wide_columns
-                && home.screen == crate::home::Screen::Home
-                && home.usage.is_none();
-            home.wide.set(wide);
-            home.areas.clear();
-            home.areas
-                .composer_lines
-                .set(usize::from(app.config.chat.composer_lines));
-            home.areas
-                .spinner
-                .set(SPINNER_FRAMES[app.spinner_frame % SPINNER_FRAMES.len()]);
-            home.areas
-                .window_margin
-                .set(usize::from(app.config.chat.window_margin));
-            home.areas
-                .picture_rows
-                .set(usize::from(app.config.chat.picture_rows));
-            home.areas
-                .page_entries
-                .set(usize::from(app.config.chat.page_entries));
-            let mut rest = area;
-            if wide {
-                let side = home::sidebar_width(area.width);
-                home::render_sidebar(
-                    frame,
-                    Rect {
-                        width: side,
-                        ..area
-                    },
-                    home,
-                );
-                rest = Rect {
-                    x: area.x + side,
-                    width: area.width - side,
-                    ..area
-                };
-            }
-            match &home.view {
-                // ^ The usage screen takes the whole pane, over the chat a wide terminal keeps open.
-                _ if home.usage.is_some() => home::render(frame, area, home),
-                Some(view) => {
-                    view.sidebar.set(wide);
-                    chat_view::render(frame, rest, view, &home.areas);
-                }
-                None if wide => {}
-                None => home::render(frame, area, home),
-            }
-            if let (true, Some((_, form))) = (wide, &home.new_chat) {
-                home::render_new_chat(frame, area, form, home.areas.composer_lines.get());
-            }
-            if let Some(form) = &home.line {
-                home::render_line_form(frame, area, form);
-            }
-        }
         Mode::Workspace
         | Mode::Terminal { .. }
         | Mode::Move { .. }
@@ -782,42 +713,6 @@ fn status_bar_view(app: &App) -> StatusBarView {
             hints.extend(["(R)un".into(), "Esc: close".into()]);
             ("PANELS", theme::ModeBadge::Info, hints)
         }
-        // ^ A text field of Home's own: Write, where every key types.
-        Mode::Chats { home } if home.new_chat.is_some() || home.line.is_some() => (
-            "WRITE",
-            theme::ModeBadge::Input,
-            keys::foot(
-                keys::Screen::Write,
-                &keys::Ctx {
-                    field: keys::Field::Form,
-                    ..keys::Ctx::default()
-                },
-            ),
-        ),
-        Mode::Chats { home } if home.usage.is_some() => (
-            "USAGE",
-            theme::ModeBadge::Info,
-            keys::foot(keys::Screen::Usage, &keys::Ctx::default()),
-        ),
-        Mode::Chats { home } if home.closing().is_some_and(|(_, unapplied)| unapplied > 0) => (
-            "NORMAL",
-            theme::ModeBadge::Info,
-            keys::foot(keys::Screen::Unapplied, &keys::Ctx::default()),
-        ),
-        Mode::Chats { home } if home.close_chat.is_some() => (
-            "NORMAL",
-            theme::ModeBadge::Info,
-            keys::foot(keys::Screen::Confirm, &keys::Ctx::default()),
-        ),
-        Mode::Chats { home } => match &home.view {
-            // ^ Home's own screens: the tab row names the screen, the badge names the mode.
-            None => (
-                "NORMAL",
-                theme::ModeBadge::Info,
-                keys::foot(keys::Screen::Home, &home.keys_ctx()),
-            ),
-            Some(view) => chat_view_status(view),
-        },
     };
     // ^ Global quit hints stay right-aligned; single-key labels complete the word after the key.
     let global_hints = match &app.mode {
@@ -1026,18 +921,6 @@ fn render_status_bar(frame: &mut Frame, area: Rect, app: &App, view: &StatusBarV
             Paragraph::new(release).alignment(Alignment::Right),
             release_area,
         );
-    }
-}
-
-/// The footer of the open chat: the table of the screen that has the keys, in its mode.
-fn chat_view_status(
-    view: &crate::chat_view::ChatView,
-) -> (&'static str, theme::ModeBadge, Vec<String>) {
-    let screen = view.screen();
-    let hints = keys::foot(screen, &view.ctx());
-    match screen {
-        keys::Screen::Write => ("WRITE", theme::ModeBadge::Input, hints),
-        _ => ("NORMAL", theme::ModeBadge::Info, hints),
     }
 }
 

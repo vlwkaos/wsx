@@ -518,10 +518,6 @@ pub enum Mode {
         routine_name: String,
         scroll: u16,
     },
-    /// Chat mode (`wsx chat`): Home and the chat a row opens.
-    Chats {
-        home: Box<crate::home::Home>,
-    },
     Panels {
         view: Box<crate::panel_view::PanelsView>,
     },
@@ -1239,7 +1235,6 @@ pub struct App {
     pending_shell: Option<(runtime::SessionId, Instant)>,
     /// The chat view a shell was opened from, and that shell's pane: leaving that terminal
     /// goes back to it, the chat or the task list (docs/tasks.md "TUI").
-    terminal_return: Option<(runtime::PaneId, Box<crate::home::Home>)>,
     last_stream_reattach: Option<Instant>,
     // ^ docs/daemon-live-upgrade.md: this TUI re-executes into a replaced install.
     installed: Option<crate::follow::Installed>,
@@ -1479,7 +1474,6 @@ impl App {
             pending_terminal_entry: None,
             pending_terminal_resume: None,
             pending_shell: None,
-            terminal_return: None,
             last_stream_reattach: None,
             installed: crate::follow::Installed::capture(),
             follow_check_pending: false,

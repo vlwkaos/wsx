@@ -6,7 +6,6 @@ use super::agent::{
     Block, Launch, TurnResult, UsageLimit,
 };
 use super::boundary::Boundary;
-use crate::ui::chat_markdown::{mentions, Mark};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::io::Read;
@@ -1120,4 +1119,72 @@ mod skill_tests {
             );
         }
     }
+}
+
+/// What a run of words is: plain, a task `#N`, or one of the owner's skills, by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mark<'a> {
+    Plain,
+    Task(u64),
+    Skill(&'a str),
+}
+
+/// `words` cut at its marks: a task `#N` and owner skills `/<name>` (or `owner:<name>`).
+fn mentions<'a>(words: &'a str, skills: &[String]) -> Vec<(&'a str, Mark<'a>)> {
+    let (mut out, mut plain) = (Vec::new(), 0);
+    for (at, char) in words.char_indices() {
+        if at < plain {
+            continue;
+        }
+        let before = words[..at].chars().next_back();
+        let found = match char {
+            '#' => task_at(&words[at..], before),
+            '/' | 'o' if before.is_none_or(char::is_whitespace) => skill_at(&words[at..], skills),
+            _ => None,
+        };
+        let Some((length, mark)) = found else {
+            continue;
+        };
+        if plain < at {
+            out.push((&words[plain..at], Mark::Plain));
+        }
+        out.push((&words[at..at + length], mark));
+        plain = at + length;
+    }
+    if plain < words.len() {
+        out.push((&words[plain..], Mark::Plain));
+    }
+    out
+}
+
+fn task_at(words: &str, before: Option<char>) -> Option<(usize, Mark<'_>)> {
+    let digits = words[1..].bytes().take_while(u8::is_ascii_digit).count();
+    let end = 1 + digits;
+    let fits = (1..=6).contains(&digits)
+        && before.is_none_or(|c| !c.is_alphanumeric() && c != '&')
+        && words[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+    let id = words[1..end].parse::<u64>().ok().filter(|id| *id > 0)?;
+    fits.then_some((end, Mark::Task(id)))
+}
+
+fn skill_at<'a>(words: &'a str, skills: &[String]) -> Option<(usize, Mark<'a>)> {
+    let rest = match words.strip_prefix('/') {
+        Some(rest) => rest.strip_prefix("owner:").unwrap_or(rest),
+        None => words.strip_prefix("owner:")?,
+    };
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let mut length = 0;
+    for (at, c) in rest.char_indices() {
+        let joins = matches!(c, '.' | ':') && length > 0 && rest[at + 1..].starts_with(part);
+        if !part(c) && !joins {
+            break;
+        }
+        length = at + 1;
+    }
+    let name = &rest[..length];
+    let known = !rest[length..].starts_with('/') && skills.iter().any(|skill| skill == name);
+    known.then_some((words.len() - rest.len() + length, Mark::Skill(name)))
 }

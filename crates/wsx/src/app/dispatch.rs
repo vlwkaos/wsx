@@ -5,14 +5,6 @@ impl App {
 
     pub(super) fn dispatch(&mut self, action: Action, terminal: &mut Tui) -> Result<()> {
         self.ensure_flat();
-        // ^ `⌥Enter` is a new line only in the chat's message line; elsewhere it is Enter.
-        let composing = matches!(&self.mode, Mode::Chats { home }
-            if home.view.as_ref().is_some_and(|view| view.chat.focus == crate::task_chat::Focus::Compose
-                && view.focus() == crate::chat_view::Region::Chat));
-        let action = match action {
-            Action::InputNewline if !composing => Action::Select,
-            action => action,
-        };
         if matches!(
             action,
             Action::Quit | Action::HardQuit | Action::MouseClick { .. }
@@ -130,118 +122,6 @@ impl App {
         if matches!(self.mode, Mode::RoutineEditor { .. }) {
             return self.dispatch_routine_editor(action);
         }
-        if let Mode::Chats { home } = &mut self.mode {
-            self.needs_redraw = true;
-            // ^ The mouse goes to the region drawn under it (`Home::mouse`); what a link opened is
-            // then entered or shown as a key's would be.
-            if matches!(
-                action,
-                Action::MouseClick { .. }
-                    | Action::MouseScroll { .. }
-                    | Action::MouseDrag { .. }
-                    | Action::MouseUp { .. }
-            ) {
-                home.mouse(&action);
-                let Some(view) = &mut home.view else {
-                    return Ok(());
-                };
-                if let Some(id) = view.chat.task.take() {
-                    view.open_task(id);
-                }
-                let session = view.chat.session.take();
-                // ^ What a drag selected goes to the terminal's clipboard.
-                if let Some(text) = view.chat.copied.take() {
-                    if let Err(error) = crate::tui::copy_to_clipboard(text.as_bytes()) {
-                        self.set_error(format!("Clipboard write failed: {error}"));
-                    }
-                }
-                if let Some(id) = session {
-                    return self.action_open_session(runtime::SessionId(id), terminal);
-                }
-                return Ok(());
-            }
-            // ^ Home, and a popup or form of Home's own over a chat, take their own
-            // keys; `q` or `Esc` on Home ends `wsx chat`.
-            if home.view.is_none() || home.overlay() {
-                if home.key(&action) {
-                    self.should_quit = true;
-                }
-                return Ok(());
-            }
-            let Some(view) = &mut home.view else {
-                return Ok(());
-            };
-            if let Some(help) = &mut view.help {
-                if !help.key(&action) {
-                    view.help = None;
-                }
-                return Ok(());
-            }
-            // ^ The region with the keys takes them (docs/tasks.md "TUI"), as its table
-            // (`keys.rs`) names them. Where a text field has them, every key types.
-            use crate::chat_view::Region;
-            use crate::keys::{self, Cmd, Screen};
-            let region = view.focus();
-            let screen = view.screen();
-            if screen != Screen::Write && region != Region::Rail {
-                match keys::lookup(screen, &view.ctx(), &action) {
-                    Some(Cmd::Help) => {
-                        view.help = Some(Default::default());
-                        return Ok(());
-                    }
-                    // ^ The task's shell while it has the keys, else the main checkout's.
-                    Some(Cmd::Shell) => return self.action_task_shell(terminal),
-                    Some(Cmd::Land | Cmd::Close) if screen == Screen::Chat => {
-                        view.thread_land();
-                        return Ok(());
-                    }
-                    Some(Cmd::In) => {
-                        view.region = Region::Task;
-                        return Ok(());
-                    }
-                    _ => {}
-                }
-            }
-            match region {
-                Region::Rail => {
-                    if home.rail_key(&action) {
-                        self.should_quit = true;
-                    }
-                    return Ok(());
-                }
-                Region::Task => {
-                    view.item_key(&action);
-                    return Ok(());
-                }
-                Region::Chat => {}
-            }
-            let (drawn, sidebar) = (view.task_drawn(), view.sidebar.get());
-            let mut leave = false;
-            // ^ Esc unwinds one layer: the task drawn beside the chat, then the chat.
-            if !view.chat.key(&action) {
-                if drawn {
-                    view.detail = None;
-                } else {
-                    leave = true;
-                }
-            }
-            // ^ A `#N` link (Enter on it) shows that task beside the chat.
-            if let Some(id) = view.chat.task.take() {
-                view.open_task(id);
-            }
-            // ^ A session link (Enter on it) is entered as `S` enters a shell.
-            let session = view.chat.session.take();
-            // ^ Esc from the chat goes back to the sidebar where one is drawn, else to the list.
-            if let (true, Some(view)) = (leave && sidebar, &mut home.view) {
-                view.region = Region::Rail;
-            } else if leave {
-                home.close_view();
-            }
-            if let Some(id) = session {
-                return self.action_open_session(runtime::SessionId(id), terminal);
-            }
-            return Ok(());
-        }
         if let Mode::Panels { view } = &mut self.mode {
             match action {
                 Action::InputEscape | Action::Quit | Action::Panels | Action::MachinePanels => {
@@ -329,8 +209,7 @@ impl App {
             Mode::RoutinePresetPicker { .. }
             | Mode::RoutineEditor { .. }
             | Mode::RoutineDetail { .. }
-            | Mode::Panels { .. }
-            | Mode::Chats { .. } => unreachable!(),
+            | Mode::Panels { .. } => unreachable!(),
         }
         Ok(())
     }
@@ -396,7 +275,6 @@ impl App {
                 if self.is_workspace_click(mouse) {
                     let compact_tree =
                         self.effective_terminal_sidebar() == TerminalSidebar::Compact;
-                    self.terminal_return = None;
                     self.leave_terminal_mode(pane_id);
                     self.handle_mouse_click(mouse.column, mouse.row, terminal, compact_tree)?;
                     self.needs_redraw = true;
@@ -411,7 +289,6 @@ impl App {
                 if self.is_workspace_click(mouse) {
                     let compact_tree =
                         self.effective_terminal_sidebar() == TerminalSidebar::Compact;
-                    self.terminal_return = None;
                     self.leave_terminal_mode(pane_id);
                     self.handle_mouse_click(mouse.column, mouse.row, terminal, compact_tree)?;
                     self.needs_redraw = true;
