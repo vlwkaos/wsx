@@ -41,6 +41,8 @@ const ICONS = {
   inbox: "M3.5 11.5 5.5 4.5h9l2 7v4a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM3.5 11.5h4l.5 1.5h4l.5-1.5h4",
   projects: "M3.5 6a1 1 0 0 1 1-1h3.5l1.5 2h5.5a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-10.5a1 1 0 0 1-1-1z",
   settings: "M3.5 6h5.5M13 6h3.5M11 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM3.5 14h2.5M10 14h6.5M8 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z",
+  streams: "M4 5.5h12M4 10h8M4 14.5h5",
+  pin: "M10 3.5l1.8 3.7 4 .6-2.9 2.8.7 4L10 12.6 6.4 14.6l.7-4L4.2 7.8l4-.6z",
 };
 // A line icon. The control around it carries the accessible name.
 export const Icon = ({ name }) => html`

@@ -1,7 +1,7 @@
 // Written by crates/wsx-web/tests/types.rs from the server's Rust types; run it with UPDATE_TYPES=1 to rewrite.
 // Do not edit.
 
-import type { AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeId, AgentExchangeState, AgentState, Attachment, AuditAction, AuditLine, BuildInfo, Capability, Card, Choices, Command, CommandSource, Commands, DaemonState, DeviceInfo, Done, Empty, Entry, ExchangeView, FileList, FileRead, FileSaved, Folder, HistoryChanged, Item, Kind, Level, Link, ListView, NameView, Num, PageToken, PairCode, PairState, PaneId, Panel, PanelDoc, PanelInfo, PanelList, PanelRun, PanelScope, PanelStatus, PanelView, ProjectAdded, ProjectId, ProjectRef, ProjectRemoved, ProjectView, PushView, Question, QuestionOption, QuestionRequest, Queue, QueuedView, Reminder, Saved, SecretChallenge, SecretProject, SecretSaved, SecretValue, SecretsList, Section, Sent, ServerEvent, SessionAgent, SessionId, SessionInfo, SessionRemoved, SessionView, SiteInfo, Started, Submitted, Suggestion, Suggestions, Switch, TerminalInfo, Timeline, TimelineItem, TimelineKind, ToolCall, ToolStatus, Working, Workspace, WorkspaceSession, WorkstreamActionReply, WorkstreamStateReply, WorktreeId, WorktreeLoss, WorktreeRemoved, WorktreeView } from "./replies";
+import type { AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeId, AgentExchangeState, AgentState, Attachment, AuditAction, AuditLine, BuildInfo, Capability, Card, Choices, Command, CommandSource, Commands, DaemonState, DeviceInfo, Done, Empty, Entry, ExchangeView, FileList, FileRead, FileSaved, Folder, HistoryChanged, Item, Kind, Level, Link, ListView, NameView, Num, PageToken, PairCode, PairState, PaneId, Panel, PanelDoc, PanelInfo, PanelList, PanelRun, PanelScope, PanelStatus, PanelView, ProjectAdded, ProjectId, ProjectRef, ProjectRemoved, ProjectView, PushView, Question, QuestionOption, QuestionRequest, Queue, QueuedView, Reminder, Saved, SecretChallenge, SecretProject, SecretSaved, SecretValue, SecretsList, Section, Sent, ServerEvent, SessionAgent, SessionId, SessionInfo, SessionRemoved, SessionView, SiteInfo, Started, Submitted, Suggestion, Suggestions, Switch, TerminalInfo, Timeline, TimelineItem, TimelineKind, ToolCall, ToolStatus, Working, Workspace, WorkspaceSession, WorkstreamActionReply, WorkstreamLastMessage, WorkstreamProjectSummary, WorkstreamProjectsReply, WorkstreamStateReply, WorktreeId, WorktreeLoss, WorktreeRemoved, WorktreeView } from "./replies";
 
 /** Method, path pattern and reply of each JSON route, most specific path first. */
 export type Routes = [
@@ -28,6 +28,7 @@ export type Routes = [
   ["POST", `api/chat/${string}/cancel`, ExchangeView],
   ["DELETE", `api/chat/${string}/queue/${string}`, Queue],
   ["GET", `api/workstreams/${string}`, WorkstreamStateReply],
+  ["GET", `api/workstreams`, WorkstreamProjectsReply],
   ["POST", `api/chat/${string}/send`, Submitted],
   ["DELETE", `api/worktrees/${string}`, WorktreeRemoved],
   ["GET", `api/worktrees/${string}`, WorktreeLoss],

@@ -202,6 +202,13 @@ activity: string | null, id: SessionId, label: string, project: ProjectRef, work
  */
 conversation?: boolean | null, };
 export type WorkstreamActionReply = { project: number, project_id: string, state: unknown, message: number | null, item: number | null, proposal: number | null, };
+export type WorkstreamLastMessage = { author: unknown, body: string, created_ms: number, };
+export type WorkstreamProjectSummary = { project: number, name: string, project_id: string, workstreams: number, active: number | null, active_title: string | null, queue: number, 
+/**
+ * Proposals that wait for an owner action (ready to land or pending review).
+ */
+proposals: number, last_message: WorkstreamLastMessage | null, last_at_ms: number, };
+export type WorkstreamProjectsReply = { projects: Array<WorkstreamProjectSummary>, };
 export type WorkstreamStateReply = { project: number, name: string, project_id: string, state: unknown, };
 export type WorktreeId = number;
 export type WorktreeLoss = { branch: string, sessions: number, dirty: Array<string>, dirty_total: number, unmerged: number, lost: string, };

@@ -89,8 +89,12 @@ start() {
   # ^ `web serve` never starts wsxd; `daemon recover` starts it through the normal bootstrap.
   # `daemon status` exits 0 also when wsxd is stopped: its Runtime line says which.
   daemon_running || wsx daemon recover >/dev/null
-  # ^ The project's first chat is its main chat: the lead (docs/tasks.md "Lead").
-  wsx chat list -p scratch --json | grep -q '"main": true' || wsx chat new lead -p scratch >/dev/null
+  # ^ The unified workstream store uses the chat design system: make sure its schema exists and
+  # seed one Front message on a fresh scratch state.
+  wsx workstream cutover --apply --json >/dev/null
+  if ! ls "$DEV/state/workstreams/projects"/*.json >/dev/null 2>&1; then
+    wsx workstream say "Hello from wsx dev" -p scratch --json >/dev/null
+  fi
   # ^ The page files are built into wsx: a rebuilt binary needs a new server.
   stop_web
   if serving; then
@@ -109,7 +113,7 @@ start() {
     fi
     sleep 0.25
   done
-  echo "wsx dev $(wsx --version | cut -d' ' -f2): web http://127.0.0.1:$PORT, project scratch, chat lead"
+  echo "wsx dev $(wsx --version | cut -d' ' -f2): web http://127.0.0.1:$PORT, project scratch, unified workstreams"
 }
 
 case "${1:-tui}" in

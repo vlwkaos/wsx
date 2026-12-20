@@ -281,12 +281,15 @@ function toWorker(message) {
   const worker = globalThis.navigator?.serviceWorker;
   worker?.ready.then((registration) => registration.active?.postMessage(message)).catch(() => {});
 }
-/** @typedef {{ screen: string, id?: number, tab?: string, chat?: string, room?: string | null, task?: number, sheet?: string, item?: string, thread?: string, tray?: string, old?: boolean, file?: string, sub?: string, add?: string | null }} Route */
+/** @typedef {{ screen: string, id?: number, tab?: string, chat?: string, room?: string | null, task?: number, sheet?: string, item?: string, thread?: string, tray?: string, old?: boolean, file?: string, sub?: string, add?: string | null, workstream?: number }} Route */
 /** @returns {Route} */
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");
   if (first === "s" && Number(second)) return { screen: "session", id: Number(second), tab: third === "terminal" ? "terminal" : "chat" };
-  if (first === "w" && Number(second)) return { screen: "workstreams", id: Number(second) };
+  if (first === "w" && Number(second)) {
+    const workstream = third === "ws" && Number(fourth) ? Number(fourth) : undefined;
+    return { screen: "workstreams", id: Number(second), ...(workstream ? { workstream } : {}) };
+  }
   const old = sheetOf(third === "t" ? "task" : third, fourth);
   if (first === "p" && Number(second) && old.sheet) return { screen: "project", id: Number(second), ...old };
   if (first === "c" && second) {

@@ -87,6 +87,7 @@ pub(crate) fn routes() -> Table {
         .delete("/api/chat/{session}/queue/{id}", queue_edit)
         .post("/api/chat/{session}/queue/{id}/retry", queue_edit)
         .post("/api/chat/{session}/queue/{id}/steer", queue_steer)
+        .get("/api/workstreams", ws_projects)
         .get("/api/workstreams/{project}", ws_overview)
         .post("/api/workstreams/{project}/say", ws_say)
         .post("/api/workstreams/{project}/items/{item}/route", ws_route)
@@ -2445,6 +2446,20 @@ struct WsSayInput {
     thread: Option<wsx_core::workstream::ThreadKey>,
     tags: Vec<String>,
     files: Vec<String>,
+    attachments: Vec<String>,
+}
+
+async fn ws_projects(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+) -> Outcome<Json<crate::workstreams::WorkstreamProjectsReply>> {
+    tasks_allowed(&app, false)?;
+    blocking(|| {
+        Ok(crate::workstreams::WorkstreamProjectsReply {
+            projects: crate::workstreams::summaries(&app)?,
+        })
+    })
+    .map(Json)
 }
 
 async fn ws_overview(
@@ -2453,7 +2468,10 @@ async fn ws_overview(
     UrlPath(project): UrlPath<u64>,
 ) -> Outcome<Json<crate::workstreams::WorkstreamStateReply>> {
     tasks_allowed(&app, false)?;
-    with_scope(&app, project, crate::workstreams::overview).map(Json)
+    with_scope(&app, project, |scope| {
+        crate::workstreams::overview(&app, scope)
+    })
+    .map(Json)
 }
 
 async fn ws_say(
@@ -2464,8 +2482,9 @@ async fn ws_say(
 ) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
-    with_scope(&app, project, move |scope| {
+    with_scope(&app, project, |scope| {
         crate::workstreams::say(
+            &app,
             scope,
             &input.text,
             input.workstream,
@@ -2473,6 +2492,7 @@ async fn ws_say(
             input.thread,
             input.tags,
             input.files,
+            input.attachments,
         )
     })
     .map(Json)
@@ -2501,8 +2521,8 @@ async fn ws_route(
     let workstream = input
         .workstream
         .ok_or_else(|| Fault::new(400, "missing_workstream", "workstream is required"))?;
-    with_scope(&app, project, move |scope| {
-        crate::workstreams::route_item(scope, item, workstream)
+    with_scope(&app, project, |scope| {
+        crate::workstreams::route_item(&app, scope, item, workstream)
     })
     .map(Json)
 }
@@ -2514,8 +2534,8 @@ async fn ws_backlog(
     Json(input): Json<WsActionInput>,
 ) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
     tasks_allowed(&app, true)?;
-    with_scope(&app, project, move |scope| {
-        crate::workstreams::backlog_item(scope, item, input.group)
+    with_scope(&app, project, |scope| {
+        crate::workstreams::backlog_item(&app, scope, item, input.group)
     })
     .map(Json)
 }
@@ -2528,8 +2548,8 @@ async fn ws_pin(
 ) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
     tasks_allowed(&app, true)?;
     let pinned = input.pinned.unwrap_or(true);
-    with_scope(&app, project, move |scope| {
-        crate::workstreams::pin_item(scope, item, pinned, input.priority)
+    with_scope(&app, project, |scope| {
+        crate::workstreams::pin_item(&app, scope, item, pinned, input.priority)
     })
     .map(Json)
 }
@@ -2542,8 +2562,8 @@ async fn ws_land(
 ) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
     tasks_allowed(&app, true)?;
     let target = input.target.unwrap_or_else(|| "main".into());
-    with_scope(&app, project, move |scope| {
-        crate::workstreams::land(scope, proposal, &target, input.pr_url)
+    with_scope(&app, project, |scope| {
+        crate::workstreams::land(&app, scope, proposal, &target, input.pr_url)
     })
     .map(Json)
 }
@@ -2559,8 +2579,8 @@ async fn ws_review(
         .level
         .ok_or_else(|| Fault::new(400, "missing_level", "reviewer level is required"))?;
     let accepted = input.accepted.unwrap_or(false);
-    with_scope(&app, project, move |scope| {
-        crate::workstreams::review(scope, proposal, level, accepted)
+    with_scope(&app, project, |scope| {
+        crate::workstreams::review(&app, scope, proposal, level, accepted)
     })
     .map(Json)
 }

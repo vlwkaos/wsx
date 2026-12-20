@@ -250,6 +250,7 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .tray[data-kind="you"] .icon { color: var(--color-attention); }
 .tray[data-tone="danger"] { color: var(--color-danger); }
 .tray[data-tone="attention"] { color: var(--color-attention); }
+.tray[data-tone="working"] { color: var(--color-working); }
 .field-note { min-height: calc(var(--font-size-sm) * 1.5); }
 .field-note[data-tone="danger"] { color: var(--color-danger); }
 .row-actions { flex: 0 0 auto; display: flex; align-items: center; gap: var(--space-3); }
@@ -347,7 +348,7 @@ button.row-open { padding: var(--space-2) 0; border: 0; background: none; text-a
 .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: calc(var(--space-1) / 2); }
 .list > .row + .row::before { display: none; }
 .list-row { box-sizing: border-box; min-height: var(--size-control); padding-inline: var(--space-2); border-radius: var(--radius-key); }
-.list-row:is([aria-selected="true"], [aria-current="page"]), a.list-row:active { background-color: var(--color-raised); }
+.list-row:is([aria-selected="true"], [aria-current="page"]), a.list-row:active, .row-link:has(.row-open[aria-current="page"]) { background-color: var(--color-raised); }
 .list-box {
   padding: var(--space-1); box-sizing: border-box; border: var(--border-width) solid var(--color-hairline);
   border-radius: calc(var(--radius-key) + var(--space-1)); background: var(--color-surface);
@@ -1175,6 +1176,9 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 .replying > .replying-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .replying[data-held] > .replying-words { overflow: visible; text-overflow: clip; white-space: normal; text-align: start; }
 .reservoir .row-actions { justify-content: flex-end; flex-wrap: wrap; column-gap: var(--space-2); }
+/* On a phone a row with more than one text action puts the text first and the actions on their own row. */
+.app:not([data-wide]) .reservoir .row-link:has(> .row-actions .button + .button) { grid-template-columns: minmax(0, 1fr); }
+.app:not([data-wide]) .reservoir .row-link:has(> .row-actions .button + .button) > .row-actions { padding-block: var(--space-1) var(--space-2); }
 /* ^ Drawn buttons: space-2 between them; their hit boxes grow up and down, not sideways. */
 /* A wide window: the actions sit beside the text on the row's own line, the text keeps the width left. */
 /* ^ The icon actions sit beside the text on every width, in one column as wide on every row: the text and the last
@@ -1216,6 +1220,7 @@ a.talk-name::after { content: ""; position: absolute; bottom: 0; left: 50%; tran
 /* Routines: the last run of an enabled routine failed (danger) or found something (attention). */
 .pill[data-tone="danger"] { color: var(--color-danger); }
 .pill[data-tone="attention"] { color: var(--color-attention); }
+.pill[data-tone="working"] { color: var(--color-working); }
 /* A device that cannot act has no composer: the pills have a bar of their own. */
 .pill-bar { flex: 0 0 auto; padding: var(--space-2) var(--column-inset); background: var(--color-surface); border-top: var(--border-width) solid var(--color-hairline); }
 /* ^ The label follows the count from 900 px, in the bar of a device that cannot act and in a composer with three pills. */
