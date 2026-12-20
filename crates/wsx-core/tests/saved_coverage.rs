@@ -38,16 +38,6 @@ const OTHER: &[(&str, usize, &str)] = &[
     ("wsx-core/src/memory/ir.rs", 1, "ir's own config.yml"),
     // A backup of a file a migration rewrote, which nothing reads.
     (
-        "wsx-core/src/task/chat_migrate.rs",
-        1,
-        "the `.pre-places` backup",
-    ),
-    (
-        "wsx-core/src/task/chat_topics.rs",
-        1,
-        "the `.pre-topics` backup",
-    ),
-    (
         "wsx-core/src/workspace.rs",
         1,
         "private unified-store files written directly after retired task/chat saved rows",

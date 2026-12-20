@@ -40,9 +40,7 @@ pub const AGENT_ENV: &[&str] = &[
     "RUSTUP_HOME",
 ];
 pub mod chat_host;
-pub mod chat_migrate;
 mod chat_older;
-pub mod chat_topics;
 pub mod failure;
 pub mod feed;
 pub mod history;
@@ -56,11 +54,9 @@ pub mod phase;
 pub mod pictures;
 pub mod policy;
 pub mod private_copy;
-pub mod procs;
 pub mod profile;
 pub mod replace;
 pub mod report;
-pub mod schedule;
 pub mod session_news;
 pub mod skills;
 pub mod stall;

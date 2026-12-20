@@ -220,11 +220,6 @@ fn is_cjk(c: char) -> bool {
         | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
-/// Drop the derived digest; the unified store makes search read current state directly.
-pub(crate) fn drop_digest(_project_id: &str) -> Result<()> {
-    Ok(())
-}
-
 /// Read the searchable docs of a project from the unified workstream store.
 pub(super) fn gather(target: &Target, _reindex: bool, _records_apart: bool) -> Result<Vec<Doc>> {
     let Some(state) = workspace::load_workstream(&target.project_id)

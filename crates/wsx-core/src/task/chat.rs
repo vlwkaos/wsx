@@ -568,11 +568,6 @@ fn owned_tasks_from(
     owned
 }
 
-/// Every task `dir`'s chat owns (`owned_tasks_from` with no limit).
-pub(super) fn owned_tasks(dir: &ChatDir) -> Vec<(store::TaskDir, super::TaskRecord)> {
-    owned_tasks_from(dir, 0, &HashSet::new())
-}
-
 /// Whether `text` names task `task` as `#<n>`.
 fn mentions(text: &str, task: u32) -> bool {
     let tag = format!("#{task}");

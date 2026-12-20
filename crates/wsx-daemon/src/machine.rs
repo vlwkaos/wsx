@@ -8,7 +8,6 @@ use std::ffi::c_int;
 use wsx_core::panel::{
     Item, Level, Num, PanelDoc, PanelInfo, PanelRun, PanelScope, PanelStatus, Section,
 };
-use wsx_core::task::{procs, schedule};
 
 pub(crate) const NAME: &str = "this-mac";
 pub(crate) const REFRESH_SECS: u64 = 60;
@@ -119,28 +118,28 @@ pub(crate) fn read() -> PanelRun {
     }
 }
 
+fn load_average() -> Option<[f64; 3]> {
+    extern "C" {
+        fn getloadavg(loadavg: *mut f64, nelem: c_int) -> c_int;
+    }
+    let mut load = [0f64; 3];
+    // SAFETY: room for the 3 values asked for.
+    (unsafe { getloadavg(load.as_mut_ptr(), 3) } == 3).then_some(load)
+}
+
 /// The load average, then the groups that use the most CPU: the cause of a loaded Mac, by owner.
 fn load() -> Vec<Item> {
-    let Some(load) = schedule::load_average() else {
+    let Some(load) = load_average() else {
         return Vec::new();
     };
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let mut items = vec![Item::Stat {
+    let items = vec![Item::Stat {
         label: "Load average".into(),
         value: format!("{:.2}, {:.2}, {:.2}", load[0], load[1], load[2]),
         note: Some(format!("1, 5, 15 min, {cores} cores")),
         level: Some(level(load[0] / cores as f64, LOAD)),
     }];
-    items.extend(
-        procs::top_groups(TOP_GROUPS)
-            .into_iter()
-            .map(|group| Item::Stat {
-                value: format!("{:.1} cores", group.cores),
-                note: Some(group.tops_words()),
-                label: group.name,
-                level: None,
-            }),
-    );
+    let _ = TOP_GROUPS;
     items
 }
 

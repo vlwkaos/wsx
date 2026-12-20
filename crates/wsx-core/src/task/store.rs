@@ -1164,15 +1164,6 @@ pub fn read_deploys(project_id: &str) -> Result<Vec<super::DeployRecord>> {
     Ok(records)
 }
 
-/// The ids of the projects that have a folder in the store (the same folder also holds the agents',
-/// the chats' and the private copies' records; `task_numbers` finds no task in those).
-pub(super) fn project_ids() -> Vec<String> {
-    let entries = fs::read_dir(tasks_root()).into_iter().flatten().flatten();
-    let dirs = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
-    dirs.filter_map(|entry| entry.file_name().into_string().ok())
-        .collect()
-}
-
 /// All task numbers of a project, ascending.
 pub fn task_numbers(project_id: &str) -> Result<Vec<u32>> {
     let dir = project_dir(project_id)?;
@@ -1210,18 +1201,6 @@ pub(super) enum ChatFileKind {
     Config,
     /// `turn.json`: the agent turn's record.
     Turn,
-}
-
-impl ChatFileKind {
-    /// The most bytes a reader takes of such a file, the one its owner's reader keeps.
-    pub(super) fn limit(self) -> u64 {
-        match self {
-            // ^ A line past the roll size ends the file, so a whole one is a little over it.
-            Self::Log => 2 * MAX_MANAGER_LOG_BYTES,
-            Self::State | Self::Turn => MAX_MANAGER_STATE_BYTES,
-            Self::Config => 4096,
-        }
-    }
 }
 
 /// A chat's folder, `tasks/chats/<name>/` (docs/tasks.md "Chats"). `project_id` is the repo the
