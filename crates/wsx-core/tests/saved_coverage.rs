@@ -56,13 +56,8 @@ const OTHER: &[(&str, usize, &str)] = &[
     ),
     (
         "wsx-core/src/task/chats.rs",
-        2,
+        4,
         "a chat's goal.md and closed mark",
-    ),
-    (
-        "wsx-core/src/task/chats_home.rs",
-        2,
-        "a chat's dismissed time and Home folder",
     ),
     (
         "wsx-core/src/task/copy.rs",
@@ -86,7 +81,7 @@ const OTHER: &[(&str, usize, &str)] = &[
         "skill versions: no row yet",
     ),
     (
-        "wsx-core/src/task/private_copy.rs",
+        "wsx-core/src/private_copy.rs",
         4,
         "a private copy's record: no row yet",
     ),

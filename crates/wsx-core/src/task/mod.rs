@@ -39,16 +39,15 @@ pub const AGENT_ENV: &[&str] = &[
 ];
 pub mod chat_host;
 pub mod ledger;
+pub use ledger::usage;
 pub mod needs;
 pub mod owner;
-pub mod private_copy;
 pub mod replace;
 pub mod skills;
 pub mod stall;
 pub mod status;
 pub mod store;
 pub mod thread;
-pub mod usage;
 pub mod view;
 
 use serde::{Deserialize, Serialize};

@@ -22,6 +22,7 @@ pub mod ops;
 pub mod panel;
 pub mod pictures;
 pub mod policy;
+pub mod private_copy;
 pub mod process;
 pub mod profile;
 pub mod project_search;

@@ -219,14 +219,14 @@ pub fn apply_copy(
     if status.is_ok_and(|status| status.busy) {
         bail!("not applied: chat {name} is at work; apply when its turn ends");
     }
-    match super::private_copy::apply(&dir, seen) {
+    match crate::private_copy::apply(&dir, seen) {
         Ok(files) => {
             // ^ The files are written: a note that cannot be appended does not undo them.
             let _ = copy_ended(&dir, true, files);
             Ok(files)
         }
         Err(error) => {
-            if let Some(conflict) = error.downcast_ref::<super::private_copy::Conflict>() {
+            if let Some(conflict) = error.downcast_ref::<crate::private_copy::Conflict>() {
                 let text = format!(
                     "Apply was refused: the project changed {} since your copy was made. Bring \
                      your copy up to date (`git pull` in it), keeping your change. A change the \
@@ -256,7 +256,7 @@ pub fn apply_copy(
 /// Drop a private chat's copy and its changes. Returns how many files it had changed.
 pub fn drop_copy(name: &str) -> Result<usize> {
     let dir = super::chats::open_chat(name)?;
-    let files = super::private_copy::discard(&dir)?;
+    let files = crate::private_copy::discard(&dir)?;
     copy_ended(&dir, false, files)?;
     Ok(files)
 }

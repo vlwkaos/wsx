@@ -35,7 +35,7 @@ const COUNTER_FILE: &str = "next";
 
 pub use crate::runtime::state_dir;
 
-pub(super) fn tasks_root() -> PathBuf {
+pub(crate) fn tasks_root() -> PathBuf {
     crate::workspace::project_runtime_root()
 }
 
@@ -338,7 +338,7 @@ fn read_back<T>(
     Ok(entries)
 }
 
-pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     crate::fs_util::write_atomic(
         path,
         bytes,

@@ -5,8 +5,8 @@
 //! config: it reads the files with a scratch git folder of wsx's own, which borrows the
 //! project's objects. What the owner decides on is kept outside the chat's folder.
 
-use super::store::{self, ChatDir};
 use crate::fs_util::{write_atomic, AtomicWrite};
+use crate::task::store::{self, ChatDir};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -175,7 +175,7 @@ pub fn ensure(dir: &ChatDir, main: &Path) -> Result<Option<(PathBuf, bool)>> {
     if exists(dir) {
         return Ok(Some((copy, false)));
     }
-    let Ok(base) = super::copy::resolve_commit(main, "HEAD") else {
+    let Ok(base) = crate::task::copy::resolve_commit(main, "HEAD") else {
         return Ok(None);
     };
     let main = main.canonicalize().context("cannot find the project")?;
@@ -248,7 +248,7 @@ impl Open {
         let scratch = Scratch(copies_root().join(format!(
             "scratch-{}-{nonce}-{}",
             std::process::id(),
-            super::now_unix_ms()
+            crate::task::now_unix_ms()
         )));
         let made = Command::new("git")
             .args(["init", "--bare", "--quiet", "--template="])
@@ -262,7 +262,7 @@ impl Open {
             );
         }
         let copy = path(dir);
-        let objects = super::copy::git_common_dir(&record.main)?.join("objects");
+        let objects = crate::task::copy::git_common_dir(&record.main)?.join("objects");
         let base = record.base.clone();
         let mut open = Self {
             record,
@@ -328,7 +328,7 @@ impl Open {
     fn advanced(&self) -> String {
         let newer = || -> Option<String> {
             let theirs = head_of(&self.copy)?;
-            let ours = super::copy::resolve_commit(&self.record.main, "HEAD").ok()?;
+            let ours = crate::task::copy::resolve_commit(&self.record.main, "HEAD").ok()?;
             // ^ The copy's commits are read here only, and what they name is checked against
             // the project's own.
             let mut both = self.objects.clone().into_os_string();
@@ -359,7 +359,8 @@ impl Open {
         // ^ A repository made inside the copy: counted and shown, never applied.
         let mut nested = Vec::new();
         if new_files {
-            let exclude = super::copy::git_common_dir(&self.record.main)?.join("info/exclude");
+            let exclude =
+                crate::task::copy::git_common_dir(&self.record.main)?.join("info/exclude");
             let mut list = vec!["ls-files", "--others", "--exclude-standard", "-z"];
             let exclude = exclude
                 .exists()

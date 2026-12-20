@@ -1985,7 +1985,7 @@ fn note_row(entry: &ChatEntry, names: &Names) -> Option<ChatRow> {
             format!("\u{2442} Fork to {to} undone"),
         )),
         ChatEvent::CopyEnded { applied, files } => {
-            let files = super::private_copy::files(*files as usize);
+            let files = crate::private_copy::files(*files as usize);
             Some(ChatRow::new(
                 RowKind::Note,
                 row_key(entry, "copy"),

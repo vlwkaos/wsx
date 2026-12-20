@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use wsx_core::local;
 use wsx_core::policy::{Policy, Role, RunnerFile, DENIED_EXEC};
+use wsx_core::private_copy::COPY_DIR;
 use wsx_core::task::chats;
-use wsx_core::task::private_copy::COPY_DIR;
 use wsx_core::task::{copy, store, TaskRecord};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";

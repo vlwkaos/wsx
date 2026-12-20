@@ -829,7 +829,7 @@ fn write_goal(dir: &ChatDir, goal: &str) -> Result<()> {
 /// holds changes the owner has not applied or dropped is refused (`private_copy`).
 pub fn close(name: &str) -> Result<Option<String>> {
     let dir = open_chat(name)?;
-    super::private_copy::close(&dir)?;
+    crate::private_copy::close(&dir)?;
     store::write_atomic(&dir.path.join(CLOSED_FILE), b"closed by the owner")?;
     let main = store::main_chat(&dir.project_id);
     if main.as_deref() == Some(name) {
@@ -1017,7 +1017,7 @@ fn row(dir: &ChatDir, project_id: &str, main: Option<&str>, registered: &Registe
         naming: naming(dir, project_id, is_main, registered),
         private: is_private(dir),
         // ^ Counted for any chat with a copy, whatever its `chat.json`, which its agent can write.
-        unapplied: match super::private_copy::pending(dir) {
+        unapplied: match crate::private_copy::pending(dir) {
             Ok(count @ 1..) => Some(count),
             _ => None,
         },
