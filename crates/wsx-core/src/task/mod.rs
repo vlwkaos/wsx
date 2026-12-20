@@ -39,13 +39,10 @@ pub const AGENT_ENV: &[&str] = &[
 pub mod chat_host;
 pub mod ledger;
 pub use ledger::usage;
-pub mod needs;
 pub mod owner;
 pub mod replace;
 pub mod stall;
-pub mod status;
 pub mod store;
-pub mod thread;
 pub mod view;
 
 use serde::{Deserialize, Serialize};
@@ -2416,6 +2413,3542 @@ pub mod skills {
         .unwrap();
             assert_eq!(new.skills[0].step, "review");
             assert_eq!(new.skills[0].read, ["vet"]);
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub mod thread {
+    //! Threads of a chat: a view over its rows, keyed by the root row's key. Each entry stores the
+    //! thread it is in; what a thread is (its root, state, bar) is derived here, so the web and the
+    //! TUI draw one rule. ref: docs/design/chat-places.md
+
+    use self::feed::{plain, title_of, LINE_CHARS};
+    use super::chat::{ChatRow, Last, RowKind, Speaker, TaskChip};
+    use super::chat_host::{
+        first_line, Author, ChatEntry, ChatEvent, Quote, Thread, STOPPED_BY_OWNER,
+    };
+    use super::needs::{self, Ask, Card, TopicTask, Word};
+    use super::owner::Asked;
+    use super::view::clip;
+    use serde::Serialize;
+    use std::collections::{HashMap, HashSet};
+
+    /// Where a thread stands, derived from its rows: nothing stores it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum ThreadState {
+        /// A row of it asks the owner.
+        YourTurn,
+        /// A message of the owner in it waits or was read and has no answer, or its task is still
+        /// in progress.
+        LeadWorking,
+        /// A message of the owner in it waits for the lead, which is at its usage limit.
+        Held,
+        /// The lead wrote last, nothing asks and its task is not in progress.
+        Done,
+    }
+
+    impl ThreadState {
+        pub fn words(self) -> &'static str {
+            match self {
+                Self::YourTurn => "Your turn",
+                Self::LeadWorking => "Lead working",
+                Self::Held => "Waits for the lead",
+                Self::Done => "Done",
+            }
+        }
+    }
+
+    /// Where one owner message stands, derived from the log alone (`message_states`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum MessageState {
+        /// Logged, for the next turn.
+        Waiting,
+        /// A turn holds it and has not answered it.
+        Read,
+        /// The lead is at its usage limit (`limit` with a time, not yet lifted): the message waits
+        /// for it, also when a stand-in answered meanwhile.
+        Held,
+        /// A reply names it.
+        Answered,
+    }
+
+    /// The state of each owner message of `log`: `Delivered` makes it read, a reply that names it
+    /// (not a stand-in's) answered, and a turn that ends with no reply leaves it waiting. None for
+    /// a message moved to another chat, and for one a stop or a later turn passed by: no turn
+    /// takes it again. ref: docs/tasks.md "Chat host"
+    pub fn message_states<'a>(
+        log: impl IntoIterator<Item = &'a ChatEntry>,
+    ) -> HashMap<u64, MessageState> {
+        let Delivery {
+            mut states, others, ..
+        } = delivery(log);
+        states.retain(|id, _| !others.contains(id));
+        states
+    }
+
+    /// The messages a restarted chat host queues again: each one, of any author, that no turn ended
+    /// with, except what the account's limit holds (`held`) and what a stand-in answered.
+    pub fn to_queue(log: &[ChatEntry], held: &[u64]) -> HashSet<u64> {
+        let Delivery {
+            states, stood_in, ..
+        } = delivery(log);
+        states
+            .into_iter()
+            .filter(|(id, state)| {
+                *state != MessageState::Answered && !stood_in.contains(id) && !held.contains(id)
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    #[derive(Default)]
+    struct Delivery {
+        states: HashMap<u64, MessageState>,
+        /// The messages that are not the owner's: events and other chats' words.
+        others: HashSet<u64>,
+        /// What a stand-in's reply answered: its turn is held, so the screens' state stays.
+        stood_in: HashSet<u64>,
+    }
+
+    /// The one walk of `message_states` and `to_queue`: which messages a turn still takes.
+    fn delivery<'a>(log: impl IntoIterator<Item = &'a ChatEntry>) -> Delivery {
+        let mut found = Delivery::default();
+        let (mut taken, mut routed) = (HashSet::new(), Vec::new());
+        // ^ The usage limit lasts from a `limit` with a time to the one without or the lead's next reply.
+        let mut limited = false;
+        for entry in log {
+            let states = &mut found.states;
+            match &entry.event {
+                ChatEvent::Message { id, from, .. } => {
+                    states.insert(*id, MessageState::Waiting);
+                    if *from != Author::Owner {
+                        found.others.insert(*id);
+                    }
+                }
+                ChatEvent::Delivered { ids } => {
+                    for id in ids {
+                        if let Some(state) = states.get_mut(id) {
+                            taken.insert(*id);
+                            if *state != MessageState::Answered {
+                                *state = MessageState::Read;
+                            }
+                        }
+                    }
+                }
+                ChatEvent::Reply {
+                    answers,
+                    usage,
+                    provisional,
+                    ..
+                } => {
+                    if provisional.is_some() {
+                        found.stood_in.extend(answers);
+                        continue;
+                    }
+                    limited = limited && usage.is_none();
+                    for id in answers {
+                        if let Some(state) = states.get_mut(id) {
+                            *state = MessageState::Answered;
+                        }
+                    }
+                    // ^ A turn's own reply: its last entry has the usage; a post has none.
+                    if usage.is_some() {
+                        drop_unanswered(states, &taken);
+                    }
+                }
+                // ^ The owner's stop is a cut: before it, only owner messages never delivered stay.
+                // ref: docs/tasks.md "Stop all"
+                ChatEvent::Stopped { reason } if reason == STOPPED_BY_OWNER => {
+                    limited = false;
+                    drop_unanswered(states, &taken);
+                    states.retain(|id, state| {
+                        *state == MessageState::Answered || !found.others.contains(id)
+                    });
+                }
+                ChatEvent::Limit { until, .. } => {
+                    limited = until.is_some();
+                    for state in states.values_mut() {
+                        if *state == MessageState::Read && limited {
+                            *state = MessageState::Waiting;
+                        }
+                    }
+                }
+                ChatEvent::Stopped { .. } => {
+                    // ^ A hold's `stopped` comes before its `limit`, which sets the limit again.
+                    limited = false;
+                    for state in states.values_mut() {
+                        if *state == MessageState::Read {
+                            *state = MessageState::Waiting;
+                        }
+                    }
+                }
+                ChatEvent::Routed { message, .. } => routed.push(*message),
+                _ => {}
+            }
+        }
+        for id in routed {
+            found.states.remove(&id);
+        }
+        if limited {
+            for state in found.states.values_mut() {
+                if *state == MessageState::Waiting {
+                    *state = MessageState::Held;
+                }
+            }
+        }
+        found
+    }
+
+    /// Forget the messages a turn took and did not answer: no turn takes them again.
+    fn drop_unanswered(states: &mut HashMap<u64, MessageState>, taken: &HashSet<u64>) {
+        states.retain(|id, state| *state == MessageState::Answered || !taken.contains(id));
+    }
+
+    /// Give each owner message among `rows` its state, and each thread's root the state that follows.
+    pub(super) fn set_message_states(rows: &mut [ChatRow], states: &HashMap<u64, MessageState>) {
+        for row in rows
+            .iter_mut()
+            .filter(|row| row.author == Some(Speaker::Owner))
+        {
+            row.message_state = row.id.and_then(|id| states.get(&id).copied());
+        }
+        set_states(rows);
+    }
+
+    /// The places with an owner message a turn holds and has not answered: a thread by its root's
+    /// key, the main chat as `None`. The chats draw their typing dots there.
+    pub fn reading(rows: &[ChatRow]) -> Vec<Option<&str>> {
+        places_in(rows, MessageState::Read)
+    }
+
+    /// The places `reading` finds for the messages in `state`.
+    fn places_in(rows: &[ChatRow], state: MessageState) -> Vec<Option<&str>> {
+        let mut places: Vec<Option<&str>> = rows
+            .iter()
+            .filter(|row| row.message_state == Some(state))
+            .map(|row| row.thread.as_deref())
+            .collect();
+        places.sort_unstable();
+        places.dedup();
+        places
+    }
+
+    /// Where the lead answers while its turn reads messages of threads alone: the main chat's end
+    /// names the first such thread and opens it.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Replying {
+        pub thread: String,
+        /// A task's `#n`, else its root's first words.
+        pub title: String,
+        /// The other threads the turn reads.
+        pub more: usize,
+        /// The lead does not read them: its usage limit holds the messages there.
+        pub held: bool,
+    }
+
+    /// None while nothing is read, or while the main chat is read too: its own typing says it. With
+    /// no turn reading, the threads that hold a message for the lead's limit, the same way.
+    pub fn replying(rows: &[ChatRow]) -> Option<Replying> {
+        let mut places = reading(rows);
+        let held = places.is_empty();
+        if held {
+            // ^ A held message of the main chat is marked where it is: only threads are named.
+            places = places_in(rows, MessageState::Held);
+            places.retain(Option::is_some);
+        }
+        // ^ The main chat (`None`) sorts first.
+        let key = (*places.first()?)?;
+        let title = rows
+            .iter()
+            .find(|row| row.key == key)
+            .map(title_of)
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| key.to_string());
+        Some(Replying {
+            thread: key.to_string(),
+            title,
+            more: places.len() - 1,
+            held,
+        })
+    }
+
+    /// How much of a thread root's first line names the thread outside its chat.
+    const THREAD_WORDS: usize = 32;
+
+    /// The key of a task's card row: the row of its topic's thread that stands for the task. A row
+    /// key, never a thread's.
+    pub fn card_key(task: u32) -> String {
+        format!("task-{task}")
+    }
+
+    /// Group `rows` (time order) into the threads their entries name (`ChatRow::thread`, set from the
+    /// stored field): a post about a task folds into one row, its newest, a root older than the rows
+    /// read gets a line in its place, and each root gets its thread's state. No place is worked out
+    /// here. ref: docs/design/chat-places.md "Read path"
+    pub(super) fn place(rows: &mut Vec<ChatRow>) {
+        fold_tasks(rows);
+        add_roots(rows);
+        set_states(rows);
+    }
+
+    /// A thread whose root is older than the rows read still has its way in: a line in the root's
+    /// place, which a page fills with the root's words (`quoted_id`).
+    fn add_roots(rows: &mut Vec<ChatRow>) {
+        let keys: HashSet<&str> = rows.iter().map(|row| row.key.as_str()).collect();
+        let mut missing: Vec<ChatRow> = Vec::new();
+        for row in rows.iter() {
+            let Some(key) = row.thread.as_deref().filter(|key| !keys.contains(key)) else {
+                continue;
+            };
+            let Ok(Thread::Message(id) | Thread::Reply(id)) = key.parse() else {
+                continue;
+            };
+            if missing.iter().all(|root| root.key != key) {
+                let words = "An earlier message".into();
+                missing.push(ChatRow {
+                    quoted_id: Some(id),
+                    ..ChatRow::line(key.to_string(), row.unix_ms, words)
+                });
+            }
+        }
+        for root in missing {
+            let at = rows.partition_point(|row| row.unix_ms < root.unix_ms);
+            rows.insert(at, root);
+        }
+    }
+
+    /// The key of the thread entry `id` of `log` is in, else of the one it roots as a reply.
+    pub fn of_reply(log: &[ChatEntry], id: u64) -> String {
+        let entry = log.iter().find(|entry| entry.id() == Some(id));
+        let thread = entry.and_then(ChatEntry::thread);
+        thread.unwrap_or(Thread::Reply(id)).to_string()
+    }
+
+    pub(super) fn first_words(text: &str, chars: usize) -> String {
+        clip(&first_line(text), chars)
+    }
+
+    /// The entry that speaks for the newest reply `counts` accepts: of the entries written with it,
+    /// one that asks, else that reply. A pointer speaks for nothing.
+    pub fn news(log: &[ChatEntry], counts: impl Fn(&ChatEntry) -> bool) -> Option<&ChatEntry> {
+        let end = log.iter().rposition(|entry| {
+            matches!(entry.event, ChatEvent::Reply { see: None, .. }) && counts(entry)
+        })?;
+        let together = log[..=end]
+            .iter()
+            .rev()
+            .take_while(|entry| matches!(entry.event, ChatEvent::Reply { .. }));
+        let mut asking = together.filter(|entry| {
+            matches!(entry.event, ChatEvent::Reply { asks: true, .. }) && counts(entry)
+        });
+        Some(asking.next().unwrap_or(&log[end]))
+    }
+
+    /// A reply as one line outside its chat (Home's row and its news): its first words, and for one
+    /// in a thread, `in thread: <root>` ahead of them and the key a tap opens.
+    pub fn preview(log: &[ChatEntry], entry: &ChatEntry, chars: usize) -> (String, Option<String>) {
+        let words = first_words(entry.text().unwrap_or_default(), chars);
+        let Some((key, root)) = within(log, entry) else {
+            return (words, None);
+        };
+        let said = format!("in thread: {root} · {words}");
+        (clip(&said, chars), Some(key))
+    }
+
+    /// The thread `entry` is in, as its key and the first words of its root; none in the main chat.
+    pub fn within(log: &[ChatEntry], entry: &ChatEntry) -> Option<(String, String)> {
+        let thread = entry.thread()?;
+        let (Thread::Message(id) | Thread::Reply(id)) = thread;
+        let root = log
+            .iter()
+            .find(|entry| entry.id() == Some(id))
+            .and_then(ChatEntry::text)
+            .map_or_else(String::new, |text| first_words(text, THREAD_WORDS));
+        Some((thread.to_string(), root))
+    }
+
+    /// The words a thread's bar shows of its newest row: a pointer has only its quote line.
+    pub fn bar_words(row: &ChatRow) -> &str {
+        match row.text.is_empty() {
+            true => row.quoted.as_deref().unwrap_or_default(),
+            false => &row.text,
+        }
+    }
+
+    /// Set `thread_state` on each root that has replies: `Asks` when a row of the thread asks, else
+    /// `Working` when an owner message of it waits or was read and has no answer, else `Done`.
+    fn set_states(rows: &mut [ChatRow]) {
+        let mut members: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, row) in rows.iter().enumerate() {
+            if let Some(root) = &row.thread {
+                members.entry(root.clone()).or_default().push(index);
+            }
+        }
+        for (root, replies) in members {
+            let Some(at) = rows.iter().position(|row| row.key == root) else {
+                continue;
+            };
+            let group: Vec<&ChatRow> = replies
+                .iter()
+                .map(|&i| &rows[i])
+                .chain([&rows[at]])
+                .collect();
+            let unanswered = |row: &&ChatRow| {
+                matches!(
+                    row.message_state,
+                    Some(MessageState::Waiting | MessageState::Read)
+                )
+            };
+            let held = |row: &&ChatRow| row.message_state == Some(MessageState::Held);
+            let state = if group.iter().any(|row| row.asks) {
+                ThreadState::YourTurn
+            } else if group.iter().any(unanswered) {
+                ThreadState::LeadWorking
+            } else if group.iter().any(held) {
+                ThreadState::Held
+            } else {
+                ThreadState::Done
+            };
+            rows[at].thread_state = Some(state);
+        }
+    }
+
+    /// Set `unread` on each thread root whose newest lead row is newer than the owner's last row in
+    /// the thread and than the thread's last `ThreadRead` of `log` (`chat::mark_read`). `log` is the
+    /// whole log: a mark is no row, so the chat's window does not hold it.
+    pub fn mark_unread(rows: &mut [ChatRow], log: &[ChatEntry]) {
+        let mut read: HashMap<&str, u64> = HashMap::new();
+        for entry in log {
+            if let ChatEvent::ThreadRead { key } = &entry.event {
+                read.insert(key, entry.unix_ms);
+            }
+        }
+        let roots: Vec<(usize, String)> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.thread_state.is_some())
+            .map(|(index, row)| (index, row.key.clone()))
+            .collect();
+        for (at, root) in roots {
+            let seen = read.get(root.as_str()).copied().unwrap_or(0);
+            let own = |row: &&ChatRow| row.author == Some(Speaker::Owner);
+            let members = || {
+                rows.iter()
+                    .filter(|row| row.thread.as_deref() == Some(&root))
+            };
+            // ^ A muted line (an event, a quiet post) is nothing to read. A lead's message elsewhere
+            // that links to the thread brings it up again.
+            let lead = members()
+                .chain(rows.iter().filter(|row| brings_up(row, &root)))
+                .filter(|row| !own(row) && row.kind == RowKind::Message)
+                .map(|row| row.unix_ms)
+                .max();
+            let owner = members()
+                .filter(own)
+                .map(|row| row.unix_ms)
+                .max()
+                .unwrap_or(0);
+            rows[at].unread = lead.is_some_and(|lead| lead > owner.max(seen));
+        }
+    }
+
+    /// Whether `row` is the lead's word of the thread `key` outside it: a message that links to it.
+    fn brings_up(row: &ChatRow, key: &str) -> bool {
+        row.author == Some(Speaker::Agent)
+            && row.kind == RowKind::Message
+            && row.about.as_ref().is_some_and(|about| about.thread == key)
+            && row.thread.as_deref() != Some(key)
+    }
+
+    /// Whether the owner read the thread `key` at or after `unix_ms` (`chat::mark_read`).
+    pub fn read_since(log: &[ChatEntry], key: &str, unix_ms: u64) -> bool {
+        log.iter().any(|entry| {
+            entry.unix_ms >= unix_ms
+                && matches!(&entry.event, ChatEvent::ThreadRead { key: of } if of == key)
+        })
+    }
+
+    /// Where a thread is in its life: the one value that decides the Threads list, the Home feed, a
+    /// chat's own feed and pushes. It is read from the stored log, tasks and asks; `Past` also from
+    /// the clock, so no second copy of it is stored. ref: docs/design/approve-feedback/README.md
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum ThreadLife {
+        /// Something waits on the owner or the lead, or a message the owner has not read.
+        Active,
+        /// Nothing waits and all is read: listed by its newest message among the others.
+        Quiet,
+        /// Quiet with no message for `tasks.chats.threadPastDays`: not listed, found by
+        /// `wsx chat search` and the list's "Past threads".
+        Past,
+    }
+
+    /// Where a thread opens, decided by what the owner reads next: the one rule both clients follow
+    /// (docs/web-client-tasks.md "Task in its topic"). The web's `ThreadPage` reads it from the thread's
+    /// root and does not decide it; the TUI's thread opens at its head (`ui::chat_head`) for `Top`,
+    /// and at its newest line for the others, where an ask is.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum Opens {
+        /// At the row that asks: the owner's turn is there.
+        Ask,
+        /// At the top: a landed or closed task, whose title, what changed and proof come first.
+        Top,
+        /// At the newest message: the thread is still going.
+        End,
+    }
+
+    impl Opens {
+        /// A thread that asks opens at its ask; a landed or closed task at its top; any other at its
+        /// end. A task's detail (`TaskDetail::opens`) names the same rule for a task whose root is not
+        /// among the rows read.
+        pub fn pick(asks: bool, ended: bool) -> Self {
+            match (asks, ended) {
+                (true, _) => Self::Ask,
+                (_, true) => Self::Top,
+                _ => Self::End,
+            }
+        }
+    }
+
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+    /// Set `life` on each thread root of `rows`, after its state (`mark_asks`, `task_roots`) and
+    /// `unread` (`mark_unread`) are set. A new message of anyone in the thread, or the lead's word of
+    /// it outside, starts its days again.
+    pub fn set_life(rows: &mut [ChatRow], now: u64, past_days: u32) {
+        let mut newest: HashMap<String, u64> = HashMap::new();
+        let mut last: HashMap<String, Last> = HashMap::new();
+        for row in rows.iter() {
+            let said = match &row.turn {
+                Some(turn) if row.kind == RowKind::Line => turn.line.as_str(),
+                _ => bar_words(row),
+            };
+            let own = row.thread.as_deref().unwrap_or(&row.key);
+            let linked = row.about.as_ref().map(|about| about.thread.as_str());
+            for key in [Some(own), linked.filter(|key| brings_up(row, key))] {
+                let Some(key) = key else { continue };
+                let at = newest.entry(key.to_string()).or_default();
+                *at = (*at).max(row.unix_ms);
+                // ^ The root's words are the thread's title: its last line is what came after.
+                let older = last.get(key).is_some_and(|last| last.unix_ms > row.unix_ms);
+                if key == row.key || older || said.trim().is_empty() {
+                    continue;
+                }
+                // ^ The lead is who answers in a thread: only the others are named.
+                let line = Last {
+                    who: row
+                        .name
+                        .clone()
+                        .filter(|_| row.author != Some(Speaker::Agent)),
+                    line: plain(said, LINE_CHARS),
+                    unix_ms: row.unix_ms,
+                };
+                last.insert(key.to_string(), line);
+            }
+        }
+        let past = u64::from(past_days).saturating_mul(DAY_MS);
+        for row in rows.iter_mut().filter(|row| row.thread_state.is_some()) {
+            let at = newest.get(&row.key).copied().unwrap_or(row.unix_ms);
+            row.last = last.remove(&row.key);
+            // ^ Line 2 is what waits on the owner, else what happened last: a task that waits or works
+            // says so in it, counted; a question of the thread stands in it when no task asks; a
+            // thread of tasks all done keeps the last message.
+            let waits = row
+                .tasks
+                .iter()
+                .any(|task| matches!(task.word, Word::YourTurn | Word::Stopped));
+            let works = row.tasks.iter().any(|task| task.word == Word::InProgress);
+            let asked = row.thread_state == Some(ThreadState::YourTurn);
+            if waits || (works && !asked) {
+                let unix_ms = row.last.as_ref().map_or(at, |last| last.unix_ms);
+                row.last = Some(Last {
+                    who: None,
+                    line: tasks_line(&row.tasks),
+                    unix_ms,
+                });
+            }
+            let asks = row.thread_state == Some(ThreadState::YourTurn);
+            row.opens = Some(Opens::pick(asks, false));
+            row.life = Some(if is_open(row) || row.unread {
+                ThreadLife::Active
+            } else if now.saturating_sub(at) < past {
+                ThreadLife::Quiet
+            } else {
+                ThreadLife::Past
+            });
+        }
+    }
+
+    /// What a topic's tasks come to, in the words of its Threads line: "1 task needs your answer
+    /// (#718)", "3 tasks, all put into main", "3 tasks: 1 needs your answer, 2 put into main". The count first,
+    /// the numbers while they are few. The one place these words are made: the web and the TUI draw
+    /// the line as it is.
+    pub fn tasks_line(tasks: &[TaskChip]) -> String {
+        let count = |words: &[Word]| {
+            tasks
+                .iter()
+                .filter(|task| words.contains(&task.word))
+                .count()
+        };
+        let asks = count(&[Word::YourTurn]);
+        let stopped = count(&[Word::Stopped]);
+        let working = count(&[Word::InProgress]);
+        let live = count(&[Word::Live]);
+        let total = tasks.len();
+        let noun = |n: usize| if n == 1 { "task" } else { "tasks" };
+        let verb = |n: usize, one: &str, many: &str| {
+            if n == 1 {
+                one.to_string()
+            } else {
+                many.to_string()
+            }
+        };
+        let parts: Vec<(usize, String)> = [
+            (asks, verb(asks, "needs your answer", "need your answer")),
+            (stopped, verb(stopped, "is stopped", "are stopped")),
+            (working, "in progress".to_string()),
+            (live, "put into main".to_string()),
+        ]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .collect();
+        let numbers = || {
+            let ids: Vec<String> = tasks.iter().map(|task| format!("#{}", task.id)).collect();
+            format!(" ({})", ids.join(", "))
+        };
+        match parts.as_slice() {
+            [(_, what)] if live == total && total > 1 => format!("{total} tasks, all {what}"),
+            [(_, what)] if live == total => format!("{total} task, {what}"),
+            [(_, what)] if total <= 3 => format!("{total} {} {what}{}", noun(total), numbers()),
+            [(_, what)] => format!("{total} tasks {what}"),
+            parts => {
+                let said: Vec<String> = parts
+                    .iter()
+                    .map(|(n, what)| format!("{n} {what}"))
+                    .collect();
+                format!("{total} tasks: {}", said.join(", "))
+            }
+        }
+    }
+
+    /// The threads of `rows`: those whose turn is the owner's (a question, a stopped task) first,
+    /// then every other one by its newest message, so a reply in a thread brings it up; the past
+    /// ones last. A reader leaves the past ones behind "Past threads".
+    pub fn listed(rows: &[ChatRow]) -> Vec<&ChatRow> {
+        let owners = |row: &ChatRow| row.thread_state == Some(ThreadState::YourTurn);
+        let newest = |row: &ChatRow| {
+            row.last
+                .as_ref()
+                .map_or(0, |last| last.unix_ms)
+                .max(row.unix_ms)
+        };
+        let mut list: Vec<&ChatRow> = rows.iter().filter(|row| row.life.is_some()).collect();
+        list.sort_by_key(|row| {
+            (
+                row.life == Some(ThreadLife::Past),
+                !owners(row),
+                std::cmp::Reverse(newest(row)),
+            )
+        });
+        list
+    }
+
+    /// The open threads of `rows`: the owner's turn or the lead's. The Threads pill counts them.
+    pub fn open_count(rows: &[ChatRow]) -> usize {
+        rows.iter().filter(|row| is_open(row)).count()
+    }
+
+    fn is_open(row: &ChatRow) -> bool {
+        matches!(
+            row.thread_state,
+            Some(ThreadState::YourTurn | ThreadState::LeadWorking)
+        )
+    }
+
+    /// A look that still waits for the owner: the newest look of a task (`Short::look`) with no owner message
+    /// in the task's topic, and no owner quote of the task, after it. Nothing is stored; a task
+    /// that ended asks nothing (the caller reads open tasks only).
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Look {
+        pub task: u32,
+        pub unix_ms: u64,
+        /// The worker's words.
+        pub say: String,
+    }
+
+    /// The looks of `log` that wait, one at most for each task (the newest), oldest first. The owner
+    /// answers by writing in the task's topic (`topic_of`), or by quoting the task.
+    pub fn waiting_looks(log: &[ChatEntry], topic_of: impl Fn(u32) -> Option<Thread>) -> Vec<Look> {
+        let mut waiting: Vec<Look> = Vec::new();
+        for entry in log {
+            let ChatEvent::Message { from, short, .. } = &entry.event else {
+                continue;
+            };
+            match from {
+                Author::Events => {
+                    for look in short.iter().filter(|short| !short.pictures.is_empty()) {
+                        let Some(task) = look.task else { continue };
+                        waiting.retain(|waits| waits.task != task);
+                        waiting.push(Look {
+                            task,
+                            unix_ms: entry.unix_ms,
+                            say: look.text.clone(),
+                        });
+                    }
+                }
+                Author::Owner => {
+                    let quoted = match entry.quote() {
+                        Some(Quote::Task { task, .. }) => Some(*task),
+                        _ => None,
+                    };
+                    let thread = entry.thread();
+                    waiting.retain(|waits| {
+                        Some(waits.task) != quoted
+                            && (thread.is_none() || topic_of(waits.task) != thread)
+                    });
+                }
+                _ => {}
+            }
+        }
+        waiting
+    }
+
+    /// A thread that asks the owner says so on its root, and holds its asks whole. A task's root is
+    /// one row saying what to do; another thread's is the message that asked. `rows`: the chat's
+    /// newest window; `asks`: the chat's (`needs::Attention::of`).
+    pub fn mark_asks(rows: &mut Vec<ChatRow>, asks: &[Ask]) {
+        // ^ A task asks in its topic: its card row (`task_cards`) says what it needs, and the topic's
+        // root says it is the owner's turn.
+        for ask in asks.iter().filter(|ask| ask.task.is_some()) {
+            let Some(task) = ask.task else { continue };
+            if matches!(ask.kind.card(), Card::Look) {
+                continue;
+            }
+            let at = rows
+                .iter()
+                .rposition(|row| row.task == Some(task) && (row.kind == RowKind::Line || row.post))
+                .unwrap_or_else(|| {
+                    let at = rows.partition_point(|row| row.unix_ms <= ask.since_unix_ms);
+                    rows.insert(
+                        at,
+                        ChatRow::line(card_key(task), ask.since_unix_ms, ask.line.clone()),
+                    );
+                    at
+                });
+            let card = &mut rows[at];
+            card.kind = RowKind::Line;
+            card.key = card_key(task);
+            card.thread = Some(ask.thread.clone());
+            card.task = Some(task);
+            card.text = ask.line.clone();
+            card.note = Some(ask.check.clone()).filter(|check| !check.is_empty());
+            card.need = Some(match ask.lands.as_str() {
+                "" => ask.title.clone(),
+                lands => format!("{lands} · {}", ask.title),
+            });
+            card.turn = Some(Box::new(ask.clone()));
+        }
+        for turn in needs::rows(asks) {
+            let key = turn.thread.clone();
+            let at = rows
+                .iter()
+                .rposition(|row| row.key == key)
+                .unwrap_or_else(|| {
+                    let at = rows.partition_point(|row| row.unix_ms <= turn.since_unix_ms);
+                    let root = ChatRow::line(key.clone(), turn.since_unix_ms, turn.line.clone());
+                    rows.insert(at, root);
+                    at
+                });
+            let root = &mut rows[at];
+            root.thread = None;
+            root.thread_state = Some(ThreadState::YourTurn);
+            // ^ The row of this thread that carries `ask`'s buttons, by the kind's card.
+            let in_thread = |row: &ChatRow| row.key == key || row.thread.as_deref() == Some(&key);
+            let mut nth = 0;
+            for ask in asks
+                .iter()
+                .filter(|ask| ask.chat == turn.chat && ask.thread == key)
+            {
+                let card = ask.kind.card();
+                nth += usize::from(card != Card::Look);
+                match card {
+                    Card::Look => continue,
+                    Card::Carrier => {
+                        let carried = ask.id.as_deref().is_some_and(|id| {
+                            rows.iter().any(|row| {
+                                in_thread(row) && row.approvals.iter().any(|asked| asked == id)
+                            })
+                        });
+                        if carried {
+                            continue;
+                        }
+                    }
+                    Card::Reply => {
+                        let said = |row: &ChatRow| {
+                            ask.ask.is_some() && row.id == ask.ask && in_thread(row)
+                        };
+                        if let Some(reply) = rows.iter_mut().find(|row| said(row)) {
+                            // ^ Also the root of a question of no task: its thread draws the buttons.
+                            // A task's card says its need instead.
+                            if reply.thread.is_some() || ask.task.is_none() {
+                                reply.turn = Some(Box::new(ask.clone()));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if ask.text.is_empty() && ask.options.is_empty() {
+                    continue;
+                }
+                let choices: String = ask
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(nth, option)| format!("\n{}) {option}", nth + 1))
+                    .collect();
+                let name = ask
+                    .task
+                    .map_or_else(|| "wsx".into(), |task| format!("#{task}"));
+                let mut row = ChatRow::line(
+                    format!("ask-{key}-{}", nth - 1),
+                    ask.since_unix_ms,
+                    format!("{}\n{choices}", ask.text).trim().to_string(),
+                );
+                row.kind = RowKind::Message;
+                row.author = Some(Speaker::Agent);
+                row.name = Some(name);
+                row.thread = Some(key.clone());
+                row.turn = Some(Box::new(ask.clone()));
+                rows.push(row);
+            }
+        }
+    }
+
+    /// The key of the line a press leaves in a thread, where its buttons were: `done-<what>`.
+    const DONE_KEY: &str = "done-";
+
+    /// A question the owner dismissed keeps one line in its thread.
+    pub(super) fn dismissed_rows(rows: &mut Vec<ChatRow>, log: &[ChatEntry]) {
+        for entry in log {
+            let ChatEvent::Answered {
+                id,
+                dismissed: true,
+            } = entry.event
+            else {
+                continue;
+            };
+            let Some(asked) = rows.iter().find(|row| row.id == Some(id)) else {
+                continue;
+            };
+            let key = asked
+                .thread
+                .clone()
+                .unwrap_or_else(|| Thread::Reply(id).to_string());
+            let mut row = ChatRow::line(
+                format!("{DONE_KEY}reply-{id}"),
+                entry.unix_ms,
+                "Dismissed".into(),
+            );
+            row.thread = Some(key);
+            let at = rows.partition_point(|other| other.unix_ms <= entry.unix_ms);
+            rows.insert(at, row);
+        }
+    }
+
+    /// A landed or closed task's card says so in its topic, where its button was.
+    fn ended_rows(rows: &mut Vec<ChatRow>, tasks: &[TopicTask]) {
+        for task in tasks {
+            let key = card_key(task.id);
+            let Some(ended) = task.ended else { continue };
+            if rows.iter().all(|row| row.key != key) {
+                continue;
+            }
+            let mut row = ChatRow::line(
+                format!("{DONE_KEY}{key}"),
+                task.since_unix_ms,
+                format!("{ended} #{}", task.id),
+            );
+            row.thread = Some(task.topic.to_string());
+            let at = rows.partition_point(|other| other.unix_ms <= task.since_unix_ms);
+            rows.insert(at, row);
+        }
+    }
+
+    /// A task's decided approval stays in its thread, where its ask was.
+    fn decided_rows(rows: &mut Vec<ChatRow>, approvals: &[Asked], tasks: &[TopicTask]) {
+        for asked in approvals.iter().filter(|asked| asked.done.is_some()) {
+            let Some(key) = asked
+                .task
+                .and_then(|task| tasks.iter().find(|of| of.id == task))
+                .map(|task| task.topic.to_string())
+            else {
+                continue;
+            };
+            let there = rows.iter().any(|row| {
+                row.thread.as_ref() == Some(&key) && row.approvals.contains(&asked.approval)
+            });
+            // ^ A task whose topic is not among the rows is old: its approval is too.
+            if there || rows.iter().all(|row| row.key != key) {
+                continue;
+            }
+            let at = rows.partition_point(|row| row.unix_ms <= asked.asked_unix_ms);
+            let mut row = ChatRow::line(
+                format!("{DONE_KEY}{}", asked.approval),
+                asked.asked_unix_ms,
+                asked.done.clone().unwrap_or_default(),
+            );
+            row.thread = Some(key);
+            row.approvals = vec![asked.approval.clone()];
+            rows.insert(at, row);
+        }
+    }
+
+    /// A task's own rows (its looks and its state lines) are rows of its topic's thread, never of the
+    /// main chat. The one place a row gets its task's topic: `chat::read_for` calls it on every read, so
+    /// no client draws a row of a task unplaced, and `arrange` again for rows that came by another way.
+    pub fn place_tasks(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+        for task in tasks {
+            for row in rows.iter_mut().filter(|row| {
+                row.task == Some(task.id)
+                    && row.thread.is_none()
+                    && matches!(row.kind, RowKind::Message | RowKind::Line)
+            }) {
+                row.thread = Some(task.topic.to_string());
+            }
+        }
+    }
+
+    /// Give each of the chat's tasks its card: the task's newest line (or post) is the row that stands
+    /// for it in its topic's thread, saying the task's word, and its looks are rows of that thread.
+    /// A task with no line in the window has no card here: its topic's chip says it.
+    fn task_cards(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+        place_tasks(rows, tasks);
+        for task in tasks {
+            let topic = task.topic.to_string();
+            let Some(at) = rows.iter().rposition(|row| {
+                row.task == Some(task.id) && (row.kind == RowKind::Line || row.post)
+            }) else {
+                continue;
+            };
+            let card = &mut rows[at];
+            card.key = card_key(task.id);
+            card.thread = Some(topic);
+            card.word = Some(task.word);
+            card.opens = Some(Opens::pick(false, task.ended.is_some()));
+        }
+    }
+
+    /// The rows as the chats list them: each ask marked on its thread (`mark_asks`), each task a
+    /// card in its topic (`task_cards`) and each thread's life (`set_life`). The web and the TUI draw this.
+    pub fn arrange(
+        rows: &mut Vec<ChatRow>,
+        asks: &[Ask],
+        approvals: &[Asked],
+        tasks: &[TopicTask],
+        now: u64,
+        past_days: u32,
+    ) {
+        mark_asks(rows, asks);
+        task_cards(rows, tasks);
+        decided_rows(rows, approvals, tasks);
+        ended_rows(rows, tasks);
+        for row in rows.iter_mut().filter(|row| !row.approvals.is_empty()) {
+            let own = approvals
+                .iter()
+                .filter(|asked| row.approvals.contains(&asked.approval));
+            row.asked = own.cloned().collect();
+        }
+        topics(rows, tasks);
+        set_life(rows, now, past_days);
+        name_tasks(rows, tasks);
+    }
+
+    /// A task's card says what it is about (`#<n> <title>`, as its `quote`, which the lists and the
+    /// feed draw before its `text`); one that waits for the owner stands at its ask's words, without
+    /// the `#<n>: ` the name line has (`last`).
+    fn name_tasks(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+        for task in tasks {
+            let key = card_key(task.id);
+            let Some(card) = rows.iter_mut().find(|row| row.key == key) else {
+                continue;
+            };
+            if card.kind == RowKind::Line {
+                card.quote = Some(task.name());
+            }
+            if let Some(turn) = &card.turn {
+                let own = format!("#{}: ", task.id);
+                let line = turn.line.strip_prefix(&own).unwrap_or(&turn.line);
+                card.last = Some(Last {
+                    who: None,
+                    line: line.to_string(),
+                    unix_ms: turn.since_unix_ms,
+                });
+            }
+        }
+    }
+
+    /// A task is a chip on its topic's row of the Threads list: the thread's `tasks` hold them, the
+    /// owner's turn first (a task that asks or stopped), then working, then the rest newest first, and
+    /// the thread stands at the most urgent one (`YourTurn`, active while any task is open). A topic
+    /// that is not among the rows has no chips here (`chat::read_for` reads every topic's root).
+    fn topics(rows: &mut [ChatRow], tasks: &[TopicTask]) {
+        let mut by_topic: HashMap<String, Vec<&TopicTask>> = HashMap::new();
+        for task in tasks.iter().filter(|task| task.word != Word::Closed) {
+            by_topic
+                .entry(task.topic.to_string())
+                .or_default()
+                .push(task);
+        }
+        for (topic, mut group) in by_topic {
+            let Some(root) = rows.iter().position(|row| row.key == topic) else {
+                continue;
+            };
+            let rank = |task: &TopicTask| match task.word {
+                Word::YourTurn | Word::Stopped => 0,
+                Word::InProgress => 1,
+                _ => 2,
+            };
+            group.sort_by_key(|task| (rank(task), std::cmp::Reverse(task.since_unix_ms)));
+            let row = &mut rows[root];
+            let open = group.iter().any(|task| rank(task) < 2);
+            if rank(group[0]) == 0 {
+                row.thread_state = Some(ThreadState::YourTurn);
+            } else if open && row.thread_state != Some(ThreadState::YourTurn) {
+                row.thread_state = Some(ThreadState::LeadWorking);
+            }
+            // ^ A thread with tasks and no replies is listed too.
+            row.thread_state.get_or_insert(ThreadState::Done);
+            row.opens = Some(Opens::pick(
+                row.thread_state == Some(ThreadState::YourTurn),
+                false,
+            ));
+            if open {
+                row.life = Some(ThreadLife::Active);
+            } else {
+                row.life.get_or_insert(ThreadLife::Quiet);
+            }
+            row.tasks = group
+                .iter()
+                .map(|task| TaskChip {
+                    id: task.id,
+                    title: task.title.clone(),
+                    word: task.word,
+                })
+                .collect();
+        }
+    }
+
+    /// What is open in a chat now, placed, for a view that holds the rows of earlier reads and
+    /// replaces this with each read: the rows to lay over its own (a task's card, an ask in its
+    /// thread, a thread that asks) and the Threads list. `rows`: the chat's
+    /// newest window, arranged (`arrange`). A mark has the
+    /// `kind` it is drawn as (`Need`, `Ask`). A task's card carries its `task` and its topic as
+    /// `thread`: the view puts it in place of the task's one line, whatever read holds it.
+    pub fn open_now(rows: Vec<ChatRow>) -> (Vec<ChatRow>, Vec<ChatRow>) {
+        let threads = listed(&rows).into_iter().cloned().collect();
+        let marks: Vec<ChatRow> = rows
+            .into_iter()
+            .filter(|row| {
+                row.turn.is_some()
+                    || row.word.is_some()
+                    || row.key.starts_with(DONE_KEY)
+                    || (row.thread.is_none() && row.thread_state == Some(ThreadState::YourTurn))
+            })
+            // ^ The list's line: on a placed row it would only draw the row again at each read. What
+            // asks draws as a card (a task's card) or in its thread (an ask).
+            .map(|row| ChatRow {
+                last: None,
+                kind: match (&row.turn, &row.thread, row.task) {
+                    (Some(_), _, Some(_)) if row.kind == RowKind::Line => RowKind::Need,
+                    (Some(_), Some(_), _) => RowKind::Ask,
+                    _ => row.kind,
+                },
+                ..row
+            })
+            .collect();
+        (marks, threads)
+    }
+
+    /// Rows follow their tasks, the one place a task's word reaches them (the read, `chat::read_for`,
+    /// and the feed's, both before `arrange`): a topic is in progress while one of its tasks is, not
+    /// when the lead wrote last; a task's card and a root no log entry wrote say its `#<n> <title>`
+    /// unless it asks (`mark_asks` words it); a card of its topic
+    /// says its title.
+    pub fn follow_tasks(rows: &mut [ChatRow], words: &HashMap<u32, Word>, tasks: &[TopicTask]) {
+        for row in rows.iter_mut() {
+            let task = row.task.filter(|_| row.kind == RowKind::Line);
+            if row.thread_state == Some(ThreadState::Done)
+                && task.is_some_and(|task| words.get(&task) == Some(&Word::InProgress))
+            {
+                row.thread_state = Some(ThreadState::LeadWorking);
+            }
+            let named = tasks.iter().find(|task| row.task == Some(task.id));
+            if let (Some(task), Some(unnamed), None) = (named, &row.unnamed, &row.turn) {
+                row.text = format!("{}{unnamed}", task.name());
+            }
+        }
+    }
+
+    /// Keep only the newest post about each task (a pushed need is the task's row again).
+    fn fold_tasks(rows: &mut Vec<ChatRow>) {
+        let mut seen = HashSet::new();
+        let mut keep: Vec<bool> = rows
+            .iter()
+            .rev()
+            .map(|row| {
+                row.post
+                    .then_some(row.task)
+                    .flatten()
+                    .is_none_or(|task| seen.insert(task))
+            })
+            .collect();
+        keep.reverse();
+        let mut keep = keep.into_iter();
+        rows.retain(|_| keep.next().unwrap_or(true));
+    }
+
+    /// Whether `row` shows in the main chat: it is in no thread, or its root is not among `shown`
+    /// (the keys of the rows the chat draws). A task's root stays as the record of
+    /// the task, also once it needs nothing; only the cards for the owner's turn come and go. A thread
+    /// that asks shows as its root's bar, where the root is.
+    pub fn in_main(row: &ChatRow, shown: &HashSet<&str>) -> bool {
+        row.thread
+            .as_deref()
+            .is_none_or(|root| !shown.contains(root))
+    }
+
+    /// The root of the thread that `key` names: the key of a root, of a row in it, or of a task of it
+    /// (its card, a row of its topic; else its chip on the root, `ChatRow::tasks`, for a task with no
+    /// line in the window). Where a message written in that thread goes, and what its page shows.
+    pub fn root_key<'a>(rows: &'a [ChatRow], key: &'a str) -> &'a str {
+        match rows
+            .iter()
+            .find(|row| row.key == key)
+            .and_then(|row| row.thread.as_deref())
+        {
+            Some(above) => root_key(rows, above),
+            None => rows
+                .iter()
+                .find(|row| row.tasks.iter().any(|task| card_key(task.id) == key))
+                .map_or(key, |root| root.key.as_str()),
+        }
+    }
+
+    /// The rows of the thread that `key` names: its root's key, or the key of a row in it. The root
+    /// first, then its rows in time order, a task's card among them.
+    pub fn rows_of<'a>(rows: &'a [ChatRow], key: &str) -> Vec<&'a ChatRow> {
+        let root = root_key(rows, key);
+        let mut shown: Vec<&ChatRow> = rows
+            .iter()
+            .filter(|row| row.key == root || row.thread.as_deref() == Some(root))
+            .collect();
+        shown.sort_by_key(|row| (row.key != root, row.unix_ms));
+        shown
+    }
+
+    /// What a thread's root shows under it: how many replies, and the newest one.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Bar<'a> {
+        pub replies: usize,
+        pub newest: &'a ChatRow,
+        pub state: Option<ThreadState>,
+        pub unread: bool,
+    }
+
+    /// The bar of each thread with replies, by its root's key.
+    pub fn bars(rows: &[ChatRow]) -> HashMap<&str, Bar<'_>> {
+        let mut bars: HashMap<&str, Bar> = HashMap::new();
+        for row in rows {
+            let Some(root) = row.thread.as_deref() else {
+                continue;
+            };
+            let bar = bars.entry(root).or_insert(Bar {
+                replies: 0,
+                newest: row,
+                state: None,
+                unread: false,
+            });
+            bar.replies += 1;
+            if row.unix_ms >= bar.newest.unix_ms {
+                bar.newest = row;
+            }
+        }
+        for row in rows {
+            if let Some(bar) = bars.get_mut(row.key.as_str()) {
+                (bar.state, bar.unread) = (row.thread_state, row.unread);
+            }
+        }
+        bars
+    }
+
+    #[allow(dead_code)]
+    mod feed {
+        //! The activity feed: what was last said to the owner in each place of a chat (the main chat or
+        //! one thread). Read from the stored chat rows alone, so nothing keeps a second copy of them; Home
+        //! reads every chat's, a chat its own. ref: docs/web-client-tasks.md "Activity"
+        use crate::task::chat::{ChatRow, RowKind, Speaker, Window};
+        use crate::task::store::ChatDir;
+        use crate::task::thread::{first_words, ThreadLife};
+        use serde::Serialize;
+        use std::collections::HashMap;
+
+        /// One place's newest line.
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+        pub struct Event {
+            /// The thread's key; none for the main chat.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub thread: Option<String>,
+            /// The thread's first words, a task's `#n title`, else "main".
+            pub title: String,
+            pub who: String,
+            pub line: String,
+            pub unix_ms: u64,
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            pub unread: bool,
+        }
+
+        /// The most places a feed holds.
+        const EVENTS: usize = 30;
+        pub(super) const LINE_CHARS: usize = 90;
+        const TITLE_CHARS: usize = 40;
+
+        /// The first line of `text` without its markdown marks.
+        pub(super) fn plain(text: &str, chars: usize) -> String {
+            first_words(&text.replace(['*', '`'], ""), chars)
+        }
+
+        /// A thread's name outside it: the first words of its root.
+        pub(super) fn title_of(root: &ChatRow) -> String {
+            plain(root.quote.as_deref().unwrap_or(&root.text), TITLE_CHARS)
+        }
+
+        /// The feed of a chat from its arranged rows (`thread::arrange`), the newest first: replies, posts
+        /// and asks; not the owner's own messages, quiet lines or pointers to an answer elsewhere, and
+        /// nothing of a past thread (`ThreadLife`).
+        pub fn of_chat(rows: &[ChatRow]) -> Vec<Event> {
+            let mut newest: HashMap<Option<&str>, (&ChatRow, &str)> = HashMap::new();
+            for row in rows {
+                let said = match &row.turn {
+                    Some(turn) if row.kind == RowKind::Line => turn.line.as_str(),
+                    _ if row.kind == RowKind::Message && row.author != Some(Speaker::Owner) => {
+                        row.text.as_str()
+                    }
+                    _ => continue,
+                };
+                if said.trim().is_empty() || row.pointer || row.queued {
+                    continue;
+                }
+                // ^ A thread's root that asks is in its own thread.
+                let own = row.turn.is_some().then_some(row.key.as_str());
+                let place = row.thread.as_deref().or(own);
+                let entry = newest.entry(place).or_insert((row, said));
+                if row.unix_ms >= entry.0.unix_ms {
+                    *entry = (row, said);
+                }
+            }
+            let root_of =
+                |place: Option<&str>| place.and_then(|key| rows.iter().find(|row| row.key == key));
+            newest.retain(|place, _| {
+                root_of(*place).is_none_or(|root| root.life != Some(ThreadLife::Past))
+            });
+            let mut events: Vec<Event> = newest
+                .into_iter()
+                .map(|(place, (row, said))| {
+                    let root = root_of(place);
+                    let title = match place {
+                        None => "main".into(),
+                        Some(key) => root
+                            .map(title_of)
+                            .filter(|title| !title.is_empty())
+                            .unwrap_or_else(|| key.to_string()),
+                    };
+                    Event {
+                        thread: place.map(str::to_string),
+                        title,
+                        who: row.name.clone().unwrap_or_default(),
+                        line: plain(said, LINE_CHARS),
+                        unix_ms: row.unix_ms,
+                        unread: root.is_some_and(|root| root.unread),
+                    }
+                })
+                .collect();
+            events.sort_by(|a, b| b.unix_ms.cmp(&a.unix_ms).then(a.thread.cmp(&b.thread)));
+            events.truncate(EVENTS);
+            events
+        }
+
+        /// The feed of the chat `dir` (none: the lead's, not made yet) of project `ids` (name, store id),
+        /// read as its chat view reads it.
+        pub fn read(
+            dir: Option<&ChatDir>,
+            ids: (&str, &str),
+            settings: &crate::model::workspace::TaskConfig,
+        ) -> anyhow::Result<Vec<Event>> {
+            let mut read = crate::task::chat::read_for(dir, ids, settings, &Window::Tail, |_| {})?;
+            let asked = crate::task::owner::asked(&read.approvals);
+            let (now, past) = (crate::task::now_unix_ms(), settings.chats_thread_past_days);
+            let rows = &mut read.page.rows;
+            crate::task::thread::arrange(rows, &read.asks, &asked, &read.tasks, now, past);
+            Ok(of_chat(rows))
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub mod needs {
+    //! What a project needs from the owner: the one rule (`own_ask`), the one list of asks (`Ask`),
+    //! the task words (`word`) and their one reading (`Attention`) behind the web's For you and Home rows, the chat rows, the TUI's
+    //! items and Workspace marks, the ledger and the push. ref: docs/tasks.md "Asks"
+    use super::{
+        chat,
+        chat_host::{pending_approvals, waiting_approvals, ApprovalLine, ChatEntry, Thread},
+        chats, owner,
+        status::{self, Holder},
+        store::{self, ChatDir, TaskDir},
+        thread, view, DeployKind, DeployRecord, TaskRecord, TaskState, WaitOn,
+    };
+    use crate::config::project::load_task_config;
+    use crate::model::workspace::TaskConfig;
+    use std::cell::OnceCell;
+    use std::collections::HashMap;
+
+    /// The word the owner reads for a task, by whose move it is; the store keeps the rest.
+    /// ref: docs/tasks.md "Words"
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum Word {
+        YourTurn,
+        #[default]
+        InProgress,
+        /// Only the owner can move it on, and its lead has tried.
+        Stopped,
+        /// Landed, and deployed where the project has a deploy command.
+        Live,
+        /// Ended without landing: no list holds it.
+        Closed,
+    }
+
+    impl Word {
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::YourTurn => "your_turn",
+                Self::InProgress => "in_progress",
+                Self::Stopped => "stopped",
+                Self::Live => "live",
+                Self::Closed => "closed",
+            }
+        }
+
+        pub fn words(self) -> &'static str {
+            match self {
+                Self::YourTurn => "Your turn",
+                Self::InProgress => "In progress",
+                Self::Stopped => "Stopped",
+                Self::Live => "Live",
+                Self::Closed => "Closed",
+            }
+        }
+    }
+
+    /// Which landed tasks of a project are live: all of them where it has no deploy command
+    /// (`tasks.deploy.command`), else those a successful deploy put live (`deploys.jsonl`).
+    #[derive(Debug, Clone, Default)]
+    pub struct Live(Option<Vec<DeployRecord>>);
+
+    impl Live {
+        pub fn read(project_id: &str, settings: &TaskConfig) -> Self {
+            Self(settings.deploy_command.is_some().then(|| {
+                let mut records = store::read_deploys(project_id).unwrap_or_default();
+                records
+                    .retain(|deploy| deploy.kind == DeployKind::Deploy && deploy.exit == Some(0));
+                records
+            }))
+        }
+
+        pub fn has(&self, record: &TaskRecord) -> bool {
+            // ^ A task that changed nothing in the repository has nothing a deploy could carry.
+            let Some(deploys) = self.0.as_ref().filter(|_| record.paths_total > 0) else {
+                return true;
+            };
+            let started = |deploy: &DeployRecord| deploy.unix_ms.saturating_sub(deploy.duration_ms);
+            let landed = record.state_unix_ms;
+            deploys
+                .iter()
+                .enumerate()
+                .any(|(nth, deploy)| match &deploy.live {
+                    Some(live) => {
+                        // ^ Landed before the oldest deploy read: its own record is out of the window.
+                        live.contains(&record.id) || (nth == 0 && landed <= started(deploy))
+                    }
+                    // ^ A record from before `live`: a deploy that started after the land has it.
+                    None => landed <= started(deploy),
+                })
+        }
+    }
+
+    /// The word of a task: `own` is what it asks by its record (`own_ask`), `asks` what the project
+    /// asks (its approvals, questions and looks count too).
+    pub fn word(record: &TaskRecord, own: Option<AskKind>, asks: &[Ask], live: &Live) -> Word {
+        let of_task = asks.iter().filter(|ask| ask.task == Some(record.id));
+        let mut stopped = false;
+        for kind in own.into_iter().chain(of_task.map(|ask| ask.kind)) {
+            if kind != AskKind::Stopped {
+                return Word::YourTurn;
+            }
+            stopped = true;
+        }
+        match record.state {
+            _ if stopped => Word::Stopped,
+            TaskState::Closed => Word::Closed,
+            TaskState::Landed if live.has(record) => Word::Live,
+            _ => Word::InProgress,
+        }
+    }
+
+    /// What the owner does about an ask, the most urgent first.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum AskKind {
+        /// Answer it.
+        #[default]
+        Question,
+        /// Free the disk or sign in again; the task then goes on by itself.
+        Fix,
+        /// Say what a stopped task does: try again or close.
+        Stopped,
+        /// Approve or deny.
+        Approval,
+        /// Land a ready task, or close one that changed nothing.
+        Land,
+        /// Look at what a task showed and answer in words.
+        Look,
+    }
+
+    impl AskKind {
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Question => "question",
+                Self::Fix => "fix",
+                Self::Stopped => "stopped",
+                Self::Approval => "approval",
+                Self::Land => "land",
+                Self::Look => "look",
+            }
+        }
+
+        /// Where its buttons are drawn in its thread (`Card`): one answer for each kind, so a kind
+        /// added later has to say where its ask lives.
+        pub(super) fn card(self) -> Card {
+            match self {
+                Self::Look => Card::Look,
+                Self::Approval => Card::Carrier,
+                Self::Question | Self::Fix | Self::Stopped | Self::Land => Card::Reply,
+            }
+        }
+
+        /// The ask of a task in a state that waits on the owner.
+        fn of(state: TaskState) -> Option<Self> {
+            match state {
+                TaskState::Waiting => Some(Self::Question),
+                TaskState::Failed => Some(Self::Stopped),
+                TaskState::Ready => Some(Self::Land),
+                _ => None,
+            }
+        }
+    }
+
+    /// Where an ask is drawn in its thread (`thread::mark_asks`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Card {
+        /// A look is a row of its thread already.
+        Look,
+        /// The row that carries the approval; else a row made for the ask.
+        Carrier,
+        /// The lead's reply that asks (`Ask::ask`); else a row made for the ask.
+        Reply,
+    }
+
+    /// A button wsx puts on an ask's bubble; the choices the ask itself ends with are its `options`.
+    /// Serialized with its words (`label`, and `doing` while it runs): web and TUI draw them as they
+    /// are, so a button says the same everywhere.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[cfg_attr(
+        feature = "ts",
+        ts(type = "{ press: string, label: string, doing: string }")
+    )]
+    pub enum Press {
+        Deny,
+        Approve,
+        Dismiss,
+        /// Put the ready change into the default branch.
+        Land,
+        /// The task changed nothing: end it.
+        Close,
+        /// A pull request task's end: it is merged on the remote, and this ends the task here.
+        Merged,
+    }
+
+    impl Press {
+        /// The key the web sends back as the action.
+        fn press(self) -> &'static str {
+            match self {
+                Self::Deny => "deny",
+                Self::Approve => "approve",
+                Self::Dismiss => "dismiss",
+                Self::Land => "land",
+                Self::Close => "close",
+                Self::Merged => "merged",
+            }
+        }
+
+        /// What the button says: what it does, in plain words.
+        pub fn label(self) -> &'static str {
+            match self {
+                Self::Deny => "Deny",
+                Self::Approve => "Approve",
+                Self::Dismiss => "Dismiss",
+                Self::Land => "Put into main",
+                Self::Close => "Close: it changed nothing",
+                Self::Merged => "I merged it: end the task",
+            }
+        }
+
+        /// `label`, with the task it is for named by its number: "Put #718 into main". A client
+        /// that shows one press for one chosen task says this.
+        pub fn label_for(self, task: u32) -> String {
+            match self {
+                Self::Land => format!("Put #{task} into main"),
+                Self::Close => format!("Close #{task}: it changed nothing"),
+                Self::Merged => format!("I merged #{task}: end the task"),
+                Self::Deny | Self::Approve | Self::Dismiss => self.label().to_string(),
+            }
+        }
+
+        /// What it says while the host runs it.
+        pub fn doing(self) -> &'static str {
+            match self {
+                Self::Deny => "Denying…",
+                Self::Approve => "Approving…",
+                Self::Dismiss => "Dismissing…",
+                Self::Land => "Putting into main…",
+                Self::Close => "Closing…",
+                Self::Merged => "Ending…",
+            }
+        }
+    }
+
+    impl serde::Serialize for Press {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeStruct;
+            let mut press = serializer.serialize_struct("Press", 3)?;
+            press.serialize_field("press", self.press())?;
+            press.serialize_field("label", self.label())?;
+            press.serialize_field("doing", self.doing())?;
+            press.end()
+        }
+    }
+
+    impl AskKind {
+        /// The one table of what each kind offers where it is answered, read by the web and the TUI.
+        /// No default arm: a new kind does not compile until it says. `closes`: the task changed
+        /// nothing; `of_task`: the question is a task's own.
+        pub fn buttons(self, (closes, merges): (bool, bool), of_task: bool) -> &'static [Press] {
+            match self {
+                Self::Approval => &[Press::Deny, Press::Approve],
+                // ^ A task's question stands until its task goes on: only another one can be dropped.
+                Self::Question if !of_task => &[Press::Dismiss],
+                Self::Question => &[],
+                Self::Land if closes => &[Press::Close],
+                Self::Land if merges => &[Press::Merged],
+                Self::Land => &[Press::Land],
+                // ^ Its choices are its `options`.
+                Self::Stopped => &[],
+                // ^ The owner frees the disk or signs in; the task then goes on by itself.
+                Self::Fix => &[],
+                // ^ The owner answers a look in words.
+                Self::Look => &[],
+            }
+        }
+    }
+
+    /// The one rule for what a task asks by its own record: an open task needs the owner when it
+    /// waits on the owner (`status::waits_on`), on disk or on a failed sign-in, which nobody else can
+    /// act on. Every count, list, band and push of a task reads this. ref: docs/tasks.md "Status"
+    pub fn own_ask(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<AskKind> {
+        // ^ Ended, or the owner works on it by hand.
+        if !record.state.is_open() || record.waits_on(WaitOn::Hand) {
+            return None;
+        }
+        match status::waits_on(dir, record, land_auto).map(|on| on.kind) {
+            Some(Holder::Owner) => match status::lead_ask(record) {
+                // ^ The lead's question is a question, whatever stopped the task; a ready one's
+                // keeps its own button (`AskKind::buttons`).
+                Some(_) if record.state != TaskState::Ready => Some(AskKind::Question),
+                None if status::stopped(dir, record) => Some(AskKind::Stopped),
+                _ => AskKind::of(record.state),
+            },
+            // ^ Only the owner can free the disk or sign an account in again. A usage limit ends by
+            // itself.
+            Some(Holder::Disk) => Some(AskKind::Fix),
+            Some(Holder::Limit) if sign_in_asks_owner(record).is_some() => Some(AskKind::Fix),
+            _ => None,
+        }
+    }
+
+    /// Whether what a task asks is news for a push: an answer, or what only the owner can fix. Not
+    /// a ready task (the page shows it) or a stopped one (the reminder reaches it).
+    pub fn pushes(own: Option<AskKind>) -> bool {
+        matches!(own, Some(AskKind::Question | AskKind::Fix))
+    }
+
+    /// When the failed sign-in of a task's account began, once it asks the owner: one failure from
+    /// the first try to the success, so a reader pushes it once (`pushes`). ref: docs/tasks.md "Agents"
+    pub fn sign_in_asks_owner(record: &TaskRecord) -> Option<u64> {
+        store::sign_in_asks_owner(&store::account(&record.adapter, &record.model))
+    }
+
+    /// One thing that waits for the owner. Derived at each read; nothing stores it. An ask always
+    /// says what the owner does: a line, and for all but a look a text or an action.
+    /// ref: docs/design/owner-state/README.md "The model"
+    #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Ask {
+        /// The open chat that owns it (`chats::owner`).
+        pub chat: String,
+        pub kind: AskKind,
+        pub task: Option<u32>,
+        /// The key of the thread it is answered in: the task's topic, else the thread of the message
+        /// that asks (`reply-<id>`).
+        pub thread: String,
+        /// Its row: "#598: pick 4 layout choices", an approval's action, a question's line, a look's
+        /// words.
+        pub line: String,
+        /// The task's title; empty without one.
+        pub title: String,
+        /// Of a task that waits to land (`status::ReadyAsk`): what to check first, and what lands.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        pub check: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        pub lands: String,
+        /// It changed nothing: its button is Close, not Land.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub close: bool,
+        /// Its deliverable is a pull request: its button is Merged, which ends the task.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub merge: bool,
+        pub since_unix_ms: u64,
+        /// The ask whole, in markdown; empty for a look.
+        pub text: String,
+        /// The choices the ask ends with, each a button that sends its words.
+        pub options: Vec<String>,
+        /// wsx's own buttons of its kind (`AskKind::buttons`).
+        pub buttons: &'static [Press],
+        /// The id of the reply that asks it: it is then the ask, and an answer quotes it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ask: Option<u64>,
+        /// The approval's id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub id: Option<String>,
+    }
+
+    /// The longest "what to do" of a task's first line.
+    const ASK_CHARS: usize = 70;
+    /// How many choices make buttons, and the longest one.
+    const OPTIONS: std::ops::RangeInclusive<usize> = 2..=6;
+    const OPTION_CHARS: usize = 80;
+
+    /// The first line of `text` as "what to do": no markdown marks, no `#<n>:` of its own.
+    pub(super) fn what(task: u32, text: &str) -> Option<String> {
+        let line = text
+            .lines()
+            .map(|line| line.trim_start_matches(['#', '>', '-', '*', ' ']).trim())
+            .find(|line| !line.is_empty())?;
+        let own = format!("{task}");
+        let line = line
+            .strip_prefix(&own)
+            .and_then(|rest| rest.strip_prefix(": ").or_else(|| rest.strip_prefix(' ')))
+            .unwrap_or(line);
+        Some(view::clip(&line.replace(['*', '`'], ""), ASK_CHARS))
+    }
+
+    /// `text` and the choices of the list it ends with; a list that is too long, too short or has a
+    /// long item is part of the words.
+    fn split_options(text: &str) -> (String, Vec<String>) {
+        let lines: Vec<&str> = text.trim_end().lines().collect();
+        let item = |line: &str| {
+            let line = line.trim_end();
+            let numbered = || {
+                let (n, rest) = line.split_once(". ")?;
+                (!n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit())).then_some(rest)
+            };
+            line.strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .or_else(numbered)
+                .map(|rest| rest.replace(['*', '`'], "").trim().to_string())
+        };
+        let mut options: Vec<String> = lines.iter().rev().map_while(|line| item(line)).collect();
+        options.reverse();
+        let fits = OPTIONS.contains(&options.len())
+            && options
+                .iter()
+                .all(|option| !option.is_empty() && option.chars().count() <= OPTION_CHARS);
+        if !fits {
+            return (text.trim().to_string(), Vec::new());
+        }
+        let words = lines[..lines.len() - options.len()].join("\n");
+        (words.trim().to_string(), options)
+    }
+
+    /// The choices of a stopped task: each is sent to its chat as the owner's answer.
+    const STOPPED_CHOICES: [&str; 2] = ["Try again", "Close it"];
+
+    /// What a stopped task says: why in a line, and the whole the owner reads, which ends with what
+    /// its lead did. Never empty.
+    fn halted(dir: &TaskDir, record: &TaskRecord, summary: &str) -> (String, String) {
+        let why = match &record.waiting {
+            Some(waiting) if !waiting.reason.trim().is_empty() => waiting.reason.trim().to_string(),
+            _ if record.state == TaskState::Failed => "it failed".into(),
+            _ => "it cannot go on".into(),
+        };
+        let mut read = vec![why.clone()];
+        if record.state == TaskState::Failed && !summary.trim().is_empty() {
+            read.push(summary.trim().to_string());
+        }
+        // ^ A task of the owner's own has no lead, and someone's own stop asked none to try.
+        let asked = status::wakes_its_chat(dir, record);
+        match asked.then(|| status::lead_tried(record)).flatten() {
+            Some(words) if words.trim().is_empty() => {
+                read.push("Its chat has not answered.".into())
+            }
+            Some(words) => read.push(format!("Its chat said: {}", words.trim())),
+            None => {}
+        }
+        (why, read.join("\n\n"))
+    }
+
+    /// A task's own ask, `chat` still to be set.
+    fn task_ask(dir: &TaskDir, record: &TaskRecord, kind: AskKind) -> Ask {
+        let result = view::read_result(dir);
+        let summary = result
+            .as_ref()
+            .and_then(|result| result["result"]["summary"].as_str())
+            .unwrap_or_default();
+        let waiting = record.waiting.as_ref();
+        let reason = waiting.map(|waiting| waiting.reason.as_str());
+        // ^ A stop the lead could not answer is asked in the lead's own words.
+        let lead = status::lead_ask(record);
+        let led = lead.as_ref().map(|ask| ask.text.as_str());
+        // ^ A question, the lead's or the result's own, keeps its words.
+        let ready = (kind == AskKind::Land && led.is_none()).then(|| {
+            let outcomes = result.as_ref().map(view::check_outcomes);
+            status::ready_ask(dir, record, &outcomes.unwrap_or_default())
+        });
+        let halted = (kind == AskKind::Stopped).then(|| halted(dir, record, summary));
+        let words = match kind {
+            _ if led.is_some() => what(record.id, led.unwrap_or_default()),
+            AskKind::Land => ready.as_ref().map(|ready| ready.row.clone()),
+            AskKind::Stopped => halted
+                .as_ref()
+                .and_then(|(why, _)| what(record.id, &format!("stopped: {why}"))),
+            AskKind::Fix if record.waits_on(WaitOn::Limit) => {
+                Some(format!("sign {} in again", record.adapter))
+            }
+            AskKind::Fix => Some("free disk space".into()),
+            _ => what(record.id, reason.unwrap_or_default()),
+        };
+        let whole = led.or(reason).unwrap_or(summary);
+        let (mut text, mut options) = split_options(whole);
+        if let Some((_, read)) = halted {
+            (text, options) = (read, STOPPED_CHOICES.map(str::to_string).to_vec());
+        }
+        if let Some(ready) = &ready {
+            let lands = match (ready.lands.as_str(), &record.pull_request) {
+                ("", _) => String::new(),
+                (lands, Some(pr)) => format!("{} has {lands}.\n\n", status::pull_request_name(pr)),
+                (lands, None) => format!("Lands {lands} {}.\n\n", status::target(record)),
+            };
+            text = format!("**{}**\n\n{lands}{text}", ready.head);
+        }
+        let (check, lands, close, merge) = ready.map_or_else(Default::default, |ready| {
+            (ready.check, ready.lands, ready.close, ready.merge)
+        });
+        Ask {
+            chat: String::new(),
+            kind,
+            task: Some(record.id),
+            thread: record
+                .topic
+                .map(|topic| topic.to_string())
+                .unwrap_or_default(),
+            line: format!(
+                "#{}: {}",
+                record.id,
+                words.unwrap_or_else(|| "answer it".into())
+            ),
+            title: view::readable_title(dir, record).unwrap_or_default(),
+            check,
+            lands,
+            close,
+            merge,
+            since_unix_ms: lead.as_ref().map_or_else(
+                || record.state_unix_ms.max(record.created_unix_ms),
+                |ask| ask.unix_ms,
+            ),
+            text,
+            options,
+            // ^ Set once the ask's thread is known (`Attention::read`).
+            buttons: &[],
+            ask: lead.as_ref().map(|ask| ask.id),
+            id: None,
+        }
+    }
+
+    fn title_of(project_id: &str, task: u32) -> String {
+        TaskDir::open(project_id, task)
+            .ok()
+            .and_then(|dir| view::readable_title(&dir, &dir.read_record().ok()?))
+            .unwrap_or_default()
+    }
+
+    /// An approval's ask. One of a task is in the task's topic thread; any other in the thread of the
+    /// reply that asked it, else in one of its own.
+    fn approval_ask(dir: &ChatDir, line: &ApprovalLine, log: &[ChatEntry]) -> Option<Ask> {
+        let ApprovalLine::Request {
+            id,
+            task,
+            unix_ms,
+            run,
+            ..
+        } = line
+        else {
+            return None;
+        };
+        let label = owner::approval_label(line);
+        let why = run.as_ref().map_or("", |run| run.why.as_str());
+        let thread = match (task, chat::asked_by(log, *unix_ms)) {
+            (Some(task), _) if chat::task_topic(dir, *task).is_some() => {
+                chat::task_topic(dir, *task).map_or_else(String::new, |topic| topic.to_string())
+            }
+            (_, Some(reply)) => thread::of_reply(log, reply),
+            (_, None) => format!("approval-{id}"),
+        };
+        Some(Ask {
+            chat: dir.chat.clone(),
+            kind: AskKind::Approval,
+            task: *task,
+            thread,
+            title: task.map_or_else(String::new, |task| title_of(&dir.project_id, task)),
+            text: format!("{label}\n\n{why}").trim().to_string(),
+            line: label,
+            since_unix_ms: *unix_ms,
+            id: Some(id.clone()),
+            ..Ask::default()
+        })
+    }
+
+    /// The For you list: one row for each thread that asks (and each task of it, a task being data of
+    /// its topic), with its most urgent ask. `asks` in `Attention`'s order. The one place a count of "your turn" comes from.
+    pub fn rows(asks: &[Ask]) -> Vec<Ask> {
+        let mut rows: Vec<Ask> = Vec::new();
+        for ask in asks {
+            let same = |other: &Ask| {
+                other.chat == ask.chat && other.thread == ask.thread && other.task == ask.task
+            };
+            if rows.iter().any(same) {
+                continue;
+            }
+            rows.push(ask.clone());
+        }
+        rows
+    }
+
+    /// What an open chat has for the owner, as the Tasks and For you marks count it, by the one
+    /// ownership rule (`chats::owner`): the tasks the chat made, its own approvals and open
+    /// questions, and the looks of its tasks. ref: docs/web-client-tasks.md "Home"
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(default)]
+    pub struct ChatCounts {
+        pub running: usize,
+        /// The Tasks tray: every open task, also one that waits, and the approved actions that run
+        /// when a task lands.
+        pub open: usize,
+        /// The For you rows (`rows`), one per thread or task that asks.
+        pub turns: usize,
+        /// Of `turns`, those that wait for the owner.
+        pub needs: usize,
+        /// Of `turns`, the questions.
+        pub asks: usize,
+        /// The Threads pill's count; set by the web's overview only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub threads: Option<usize>,
+    }
+
+    impl ChatCounts {
+        /// Whether anything waits for the owner.
+        pub fn waits(&self) -> bool {
+            self.needs > 0
+        }
+    }
+
+    /// What waits for the owner and what runs in a project's open chats, read once: the asks and the
+    /// counts of every chat, by the one ownership rule (`chats::owner`). Every screen reads this, so
+    /// they cannot disagree. ref: docs/tasks.md "Asks"
+    #[derive(Debug, Clone, Default)]
+    pub struct Attention {
+        /// Every ask of every open chat, the most urgent kind first, then the one that has waited
+        /// longest.
+        pub asks: Vec<Ask>,
+        /// The counts of every open chat, by name.
+        pub counts: HashMap<String, ChatCounts>,
+        /// What no open chat owns (a project whose main chat is closed or unset): in the project's
+        /// total, in no chat's row and in no For you row.
+        pub unowned: ChatCounts,
+        /// The word of every task of the project.
+        pub words: HashMap<u32, Word>,
+        /// Each open chat's tasks, by chat name.
+        pub tasks: HashMap<String, Vec<TopicTask>>,
+    }
+
+    /// What Home shows of one project: its `Attention` and one row per open chat (`chats::open_rows`)
+    /// with that attention's counts. Files only, no git and no task's result: the TUI's Home and the
+    /// web's Home both read it, so they list the same chats. ref: docs/web-client-tasks.md "Home"
+    pub struct Home {
+        pub attention: Attention,
+        pub chats: Vec<(ChatDir, chats::ChatRow)>,
+    }
+
+    impl Home {
+        pub fn read(project_id: &str, land_auto: bool) -> Self {
+            let attention = Attention::read(project_id, land_auto);
+            let chats = chats::open_rows(project_id, &attention);
+            Self { attention, chats }
+        }
+    }
+
+    /// A task as data of its topic thread: what the Threads list needs of one with no row in the
+    /// chat's window.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct TopicTask {
+        pub id: u32,
+        pub title: String,
+        pub word: Word,
+        /// When it came to its state.
+        pub since_unix_ms: u64,
+        /// "Landed" or "Closed": the line its thread keeps where Land or Close was.
+        pub ended: Option<&'static str>,
+        /// The thread it belongs to (`TaskRecord::topic`): a task not filed in one is no thread data.
+        pub topic: Thread,
+    }
+
+    impl TopicTask {
+        /// What it is called in its topic: `#<n> <title>`.
+        pub(super) fn name(&self) -> String {
+            let name = format!("#{} {}", self.id, self.title);
+            name.trim_end().to_string()
+        }
+    }
+
+    /// The tasks with a pending approval of their own: such a task asks through the approval, with
+    /// Approve and Deny, and not a second time.
+    fn approving(approvals: &[ApprovalLine]) -> Vec<u32> {
+        pending_approvals(approvals)
+            .into_iter()
+            .filter_map(|line| match line {
+                ApprovalLine::Request { task, .. } => *task,
+                _ => None,
+            })
+            .collect()
+    }
+
+    impl Attention {
+        pub fn read(project_id: &str, land_auto: bool) -> Self {
+            let mut attention = Self::default();
+            let dirs = chats::open_chats(project_id);
+            let open = chats::open_names();
+            let main = store::main_chat(project_id);
+            let approvals = store::read_approvals(project_id).unwrap_or_default();
+            let approving = approving(&approvals);
+            // ^ The lead's questions that are a task's ask: not an ask of their own.
+            let mut told: Vec<(String, u64)> = Vec::new();
+            // ^ Each task and what it asks by its record: its word needs the project's other asks too.
+            let mut tasks: Vec<(TaskRecord, Option<AskKind>)> = Vec::new();
+            for (dir, record) in view::project_tasks(project_id).unwrap_or_default() {
+                let Ok(record) = record else { continue };
+                // ^ A task no open chat owns is nobody's ask, but the project's marks count it.
+                let owner = chats::owner(record.owner_chat(), &open, main.as_deref())
+                    .filter(|owner| dirs.iter().any(|dir| dir.chat == *owner));
+                let own = own_ask(&dir, &record, land_auto);
+                tasks.push((record.clone(), own));
+                // ^ The word is set once every ask is known.
+                if let (Some(owner), Some(topic)) = (owner, record.topic) {
+                    let thread = TopicTask {
+                        id: record.id,
+                        title: view::readable_title(&dir, &record).unwrap_or_default(),
+                        word: Word::default(),
+                        since_unix_ms: record.state_unix_ms,
+                        ended: match record.state {
+                            TaskState::Landed => Some("Landed"),
+                            TaskState::Closed => Some("Closed"),
+                            _ => None,
+                        },
+                        topic,
+                    };
+                    let own = attention.tasks.entry(owner.to_string()).or_default();
+                    own.push(thread);
+                }
+                if !record.state.is_open() {
+                    continue;
+                }
+                let counts = match owner {
+                    Some(owner) => attention.counts.entry(owner.to_string()).or_default(),
+                    None => &mut attention.unowned,
+                };
+                counts.open += 1;
+                counts.running += usize::from(own.is_none());
+                let Some(kind) = own else { continue };
+                // ^ A task no chat owns, or not filed in a topic yet, is counted but asks nowhere.
+                let (Some(owner), Some(_)) = (owner, record.topic) else {
+                    counts.needs += usize::from(!approving.contains(&record.id));
+                    continue;
+                };
+                told.extend(status::lead_ask(&record).map(|ask| (owner.to_string(), ask.id)));
+                if !approving.contains(&record.id) {
+                    attention.asks.push(Ask {
+                        chat: owner.to_string(),
+                        ..task_ask(&dir, &record, kind)
+                    });
+                }
+            }
+            let now = super::now_unix_ms();
+            let requests = |lines: Vec<&ApprovalLine>| {
+                lines
+                    .into_iter()
+                    .filter(|line| matches!(line, ApprovalLine::Request { .. }))
+                    .count()
+            };
+            let (mut owned_pending, mut owned_waiting) = (0, 0);
+            for dir in &dirs {
+                let viewer = chats::Viewer::named(&dir.chat, open.clone(), main.as_deref());
+                let own = chats::approvals_of(approvals.clone(), &viewer);
+                owned_pending += requests(pending_approvals(&own));
+                owned_waiting += requests(waiting_approvals(&own));
+                // ^ The tail of the log: read once for each open chat, for an ask whose thread the log decides
+                // and for the looks that wait (`thread::waiting_looks`).
+                let log = OnceCell::new();
+                let log = || {
+                    log.get_or_init(|| {
+                        chat::read_chat(dir, &chat::Window::Tail).unwrap_or_default()
+                    })
+                };
+                for line in pending_approvals(&own) {
+                    attention.asks.extend(approval_ask(dir, line, log()));
+                }
+                let mut asked = chat::asking(dir, now).unwrap_or_default();
+                asked.retain(|ask| !told.contains(&(dir.chat.clone(), ask.id)));
+                for ask in asked {
+                    let thread = ask.thread.unwrap_or(Thread::Reply(ask.id));
+                    attention.asks.push(Ask {
+                        chat: dir.chat.clone(),
+                        thread: thread.to_string(),
+                        text: ask.text.trim().to_string(),
+                        line: ask.quote,
+                        since_unix_ms: ask.unix_ms,
+                        ask: Some(ask.id),
+                        ..Ask::default()
+                    });
+                }
+                // ^ A look waits while its task is open: a task that ended asks nothing.
+                let topic_of = |task: u32| {
+                    tasks
+                        .iter()
+                        .find(|(record, _)| record.id == task)
+                        .and_then(|(record, _)| record.topic)
+                };
+                for look in thread::waiting_looks(log(), topic_of) {
+                    if !tasks
+                        .iter()
+                        .any(|(record, _)| record.id == look.task && record.state.is_open())
+                    {
+                        continue;
+                    }
+                    let Some(topic) = topic_of(look.task) else {
+                        continue;
+                    };
+                    attention.asks.push(Ask {
+                        chat: dir.chat.clone(),
+                        kind: AskKind::Look,
+                        task: Some(look.task),
+                        thread: topic.to_string(),
+                        title: title_of(project_id, look.task),
+                        line: format!(
+                            "#{}: {}",
+                            look.task,
+                            what(look.task, &look.say).unwrap_or_default()
+                        ),
+                        since_unix_ms: look.unix_ms,
+                        ..Ask::default()
+                    });
+                }
+                let counts = attention.counts.entry(dir.chat.clone()).or_default();
+                // ^ The approved actions run when their task lands: a running item of the chat.
+                let waiting = requests(waiting_approvals(&own));
+                counts.running += waiting;
+                counts.open += waiting;
+            }
+            attention
+                .asks
+                .sort_by_key(|ask| (ask.kind, ask.since_unix_ms));
+            for row in rows(&attention.asks) {
+                let counts = attention.counts.entry(row.chat).or_default();
+                counts.turns += 1;
+                counts.needs += 1;
+                counts.asks += usize::from(row.kind == AskKind::Question);
+            }
+            // ^ What no open chat owns still counts in the project's marks.
+            let loose = requests(pending_approvals(&approvals)).saturating_sub(owned_pending);
+            let waiting = requests(waiting_approvals(&approvals)).saturating_sub(owned_waiting);
+            attention.unowned.needs += loose;
+            attention.unowned.running += waiting;
+            attention.unowned.open += waiting;
+            for ask in &mut attention.asks {
+                ask.buttons = ask.kind.buttons((ask.close, ask.merge), ask.task.is_some());
+            }
+            let settings = tasks
+                .first()
+                .map(|(record, _)| load_task_config(&record.project_path).unwrap_or_default());
+            let live =
+                settings.map_or_else(Live::default, |settings| Live::read(project_id, &settings));
+            attention.words = tasks
+                .iter()
+                .map(|(record, own)| (record.id, word(record, *own, &attention.asks, &live)))
+                .collect();
+            for thread in attention.tasks.values_mut().flatten() {
+                thread.word = attention.words.get(&thread.id).copied().unwrap_or_default();
+            }
+            attention
+        }
+
+        /// The asks of one chat.
+        pub fn of(&self, chat: &str) -> Vec<Ask> {
+            let own = self.asks.iter().filter(|ask| ask.chat == chat);
+            own.cloned().collect()
+        }
+
+        /// The counts of all the project's open chats and what none owns, together: the Workspace
+        /// row's marks.
+        pub fn total(&self) -> ChatCounts {
+            self.counts
+                .values()
+                .chain([&self.unowned])
+                .fold(ChatCounts::default(), |all, own| ChatCounts {
+                    running: all.running + own.running,
+                    open: all.open + own.open,
+                    turns: all.turns + own.turns,
+                    needs: all.needs + own.needs,
+                    asks: all.asks + own.asks,
+                    threads: None,
+                })
+        }
+    }
+}
+
+#[allow(dead_code)]
+pub mod status {
+    //! A task's status in words: a short label for a row or a pill, and a sentence that says what
+    //! the task waits for, why, how long, and what comes next. The web client, the TUI, `wsx task`
+    //! and the lead's events all show these words; none makes its own. Decisions never read
+    //! them: they test the record. ref: docs/tasks.md "Status"
+
+    use super::chat_host::ApprovalLine;
+    use super::needs::what;
+    use super::store::TaskDir;
+    use super::view::{check_outcomes, clip, read_result, readable_title, resolving_conflict};
+    use super::{
+        AfterKind, LogEvent, PullRequest, ReviewVerdict, TaskRecord, TaskState, WaitOn, Waiting,
+    };
+    use crate::config::project::load_task_config;
+    use serde::Serialize;
+    use serde_json::Value;
+
+    const FACT_CHARS: usize = 240;
+    /// The reason the host gives a stop the owner asked for. ref: crates/wsx/src/task/host.rs `stop`
+    pub const STOPPED_BY_REQUEST: &str = "stopped by request";
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Status {
+        /// Which row of the table in docs/tasks.md "Status" matched: "check_slot", "review",
+        /// "owner". A client picks its tone or icon by it, never by the words.
+        pub kind: &'static str,
+        /// "Waiting for the check slot", "Ready: check 2 things, then put it into main".
+        pub label: String,
+        /// The label, how long, the facts and what comes next: "Waiting for the scenario test
+        /// slot for 4 min: #233 runs its scenario tests now, 2 more tasks ahead. Its scenario
+        /// tests start when the slot is free."
+        pub sentence: String,
+        /// When the wait the sentence counts began: a page that shows the sentence reads it again
+        /// as minutes pass.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub since_unix_ms: Option<u64>,
+        /// What an open task that waits for another task (`wsx task after`) adds to its row, in few
+        /// words (`kind_words`): "its checks fail".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub wait: Option<String>,
+        /// The open tasks that wait for this one (`Facts::waiters`); the sentence names them too.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub waited_by: Vec<Waiter>,
+        /// Who the open task waits on now (`waits_on`); none for a landed or closed one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub waits_on: Option<WaitsOn>,
+        /// Where the label and the time end in `sentence`, and the facts `words` put after them.
+        #[serde(skip)]
+        head_len: usize,
+        #[serde(skip)]
+        facts: String,
+    }
+
+    impl Status {
+        /// The sentence after the label and the time, for a page that shows the label and the age
+        /// itself: the facts, then what comes next, and the notes added after them.
+        pub fn rest(&self) -> String {
+            let tail = self.sentence[self.head_len..].trim_start_matches([':', '.']);
+            // ^ A question to the owner is shown on its own line, so the rest starts after it.
+            let tail = if self.asks() {
+                tail.trim_start()
+                    .strip_prefix(clip(&self.facts, FACT_CHARS).as_str())
+                    .unwrap_or(tail)
+            } else {
+                tail
+            };
+            upper_first(tail.trim_start_matches('.').trim_start())
+        }
+
+        /// The question a task that waits for the owner's answer, or for an approval, asks (`rest` leaves it out).
+        pub fn ask(&self) -> Option<String> {
+            (self.asks() && !self.facts.is_empty()).then(|| upper_first(&self.facts))
+        }
+
+        fn asks(&self) -> bool {
+            matches!(self.kind, "owner" | "approval")
+        }
+    }
+
+    fn upper_first(text: &str) -> String {
+        let mut chars = text.chars();
+        chars.next().map_or(String::new(), |first| {
+            first.to_uppercase().chain(chars).collect()
+        })
+    }
+
+    /// Who holds an open task now: whose deed, or which resource, it waits on.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    #[serde(rename_all = "snake_case")]
+    pub enum Holder {
+        Owner,
+        /// The lead of the chat that owns it, woken to answer it (`wakes_its_chat`).
+        Lead,
+        /// The review job of a ready task runs (docs/tasks.md "Review").
+        Review,
+        /// Another task's landing (`after`): `WaitsOn::task` names it.
+        Task,
+        /// Its own host: the worker's turn runs.
+        Host,
+        /// Its checks or its own check-run run now.
+        Check,
+        /// Its checks or its own check-run wait in a queue for the machine's slot.
+        /// `WaitsOn::since_unix_ms` is when it began to wait.
+        Queue,
+        Limit,
+        Disk,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct WaitsOn {
+        pub kind: Holder,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub task: Option<u32>,
+        pub since_unix_ms: u64,
+    }
+
+    /// The one rule of who an open task waits on, read from its `state`, `waiting`, `hold` and
+    /// `after`; none for a landed or closed task. A ready task waits for its review job while the
+    /// project lands by itself (`land_auto`, `tasks.land.auto`), checks prove it and no review of
+    /// this revision has ended (`under_review`); a held one and a stopped landing wait on the owner,
+    /// a wait on its check-run is the check's. A stop its chat is woken to answer (`wakes_its_chat`:
+    /// blocked, an orphan, an interrupted turn, a plan, a failure, a result that asks, nothing to
+    /// land) waits on that chat's lead until the lead has tried (`lead_tried`) or asks the owner
+    /// about it (`lead_ask`). One parked on another task (`after`) waits on that task, unless the
+    /// lead asks. ref: docs/tasks.md "Status", "Landing", "Review"
+    pub fn waits_on(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> Option<WaitsOn> {
+        let entered = entered(record);
+        let on = |kind| WaitsOn {
+            kind,
+            task: None,
+            since_unix_ms: entered,
+        };
+        let after = || {
+            record.after.as_ref().map(|after| WaitsOn {
+                kind: Holder::Task,
+                task: Some(after.task),
+                since_unix_ms: after.since_unix_ms,
+            })
+        };
+        let asked = || {
+            lead_ask(record).map(|ask| WaitsOn {
+                kind: Holder::Owner,
+                task: None,
+                since_unix_ms: ask.unix_ms,
+            })
+        };
+        let answerer = || {
+            asked().unwrap_or_else(|| {
+                let leads = lead_chat(record).is_some()
+                    && wakes_its_chat(dir, record)
+                    && lead_tried(record).is_none();
+                on(if leads { Holder::Lead } else { Holder::Owner })
+            })
+        };
+        Some(
+            match (record.state, record.waiting.as_ref().map(|w| w.on)) {
+                (TaskState::Landed | TaskState::Closed, _) => return None,
+                (TaskState::Checking, _) | (_, Some(WaitOn::CheckSlot)) => {
+                    match queued_since(dir, record, entered) {
+                        Some(since_unix_ms) => WaitsOn {
+                            kind: Holder::Queue,
+                            task: None,
+                            since_unix_ms,
+                        },
+                        None => on(Holder::Check),
+                    }
+                }
+                (_, Some(WaitOn::CheckRun)) => on(Holder::Check),
+                (_, Some(WaitOn::Disk)) => on(Holder::Disk),
+                (_, Some(WaitOn::Load)) => on(Holder::Queue),
+                (_, Some(WaitOn::Limit)) => on(Holder::Limit),
+                (_, Some(WaitOn::Hand | WaitOn::LandStopped)) => on(Holder::Owner),
+                (_, Some(WaitOn::Plan)) => asked().or_else(after).unwrap_or_else(answerer),
+                (_, Some(WaitOn::Owner)) if owner_waits_after(dir, record) => {
+                    asked().or_else(after).unwrap_or(on(Holder::Owner))
+                }
+                (_, Some(WaitOn::Owner)) => answerer(),
+                (TaskState::Ready, None) if record.hold.is_some() => on(Holder::Owner),
+                (TaskState::Ready, None) if record.after.is_some() => {
+                    asked().or_else(after).unwrap_or(on(Holder::Owner))
+                }
+                (TaskState::Ready, None) => match under_review(dir, record, land_auto) {
+                    true => on(Holder::Review),
+                    false => answerer(),
+                },
+                (TaskState::Failed, None) => answerer(),
+                (TaskState::Working | TaskState::Waiting, None) => on(Holder::Host),
+            },
+        )
+    }
+
+    /// When the task entered its state; its creation in a record from before that field.
+    fn entered(record: &TaskRecord) -> u64 {
+        record.state_unix_ms.max(record.created_unix_ms)
+    }
+
+    /// The open chat whose lead answers for the task (`chats::owner`), none when no chat is open.
+    fn lead_chat(record: &TaskRecord) -> Option<super::store::ChatDir> {
+        let main = super::store::main_chat(&record.project_id);
+        let open = super::chats::open_names();
+        let chat = super::chats::owner(record.owner_chat(), &open, main.as_deref())?;
+        super::store::ChatDir::existing(chat).ok()?
+    }
+
+    /// How far back a chat log is read for what its lead did about a stop: a task that waits longer
+    /// reads as one whose lead has not answered, and the log is not read whole at each look.
+    const STOP_READ_MS: u64 = 30 * 24 * 3_600_000;
+
+    fn since_stop(since: u64) -> u64 {
+        since.max(super::now_unix_ms().saturating_sub(STOP_READ_MS))
+    }
+
+    /// The open question to the owner by that lead that answers an event of this task and names it
+    /// alone (`chat::lead_asked`), asked since the task stopped. Older than a chat question may be: it
+    /// asks while the task stays so, up to `STOP_READ_MS`.
+    pub fn lead_ask(record: &TaskRecord) -> Option<super::chat::OpenAsk> {
+        super::chat::lead_asked(
+            &lead_chat(record)?,
+            record.id,
+            since_stop(record.state_unix_ms),
+        )
+        .ok()?
+    }
+
+    /// The lead's try at the task's stop: the words of its reply to an event of this task since the
+    /// task entered its state, empty when it had `tasks.ownerReminder.firstHours` and gave none (a
+    /// usage limit, a closed laptop). None while it may still try.
+    /// ref: docs/design/owner-state/README.md "Who holds a stop"
+    pub fn lead_tried(record: &TaskRecord) -> Option<String> {
+        let since = entered(record);
+        let chat = lead_chat(record)?;
+        if let Ok(Some(words)) = super::chat::lead_replied(&chat, record.id, since_stop(since)) {
+            return Some(words);
+        }
+        let hours = load_task_config(&record.project_path)
+            .unwrap_or_default()
+            .owner_reminder
+            .first_hours;
+        let waited = super::now_unix_ms().saturating_sub(since);
+        (waited >= hours.saturating_mul(3_600_000)).then(String::new)
+    }
+
+    /// Whether the owner's move on a task that waits on the owner and has no question is `Stopped`:
+    /// its checks failed, someone stopped it, or its lead tried a stop and asks nothing. A task
+    /// whose worker stopped to ask (`blocked`) keeps the worker's question and its choices, whoever
+    /// made it and whatever its lead did.
+    pub fn stopped(dir: &TaskDir, record: &TaskRecord) -> bool {
+        match (record.state, record.waiting.as_ref().map(|w| w.on)) {
+            (TaskState::Failed, _) => true,
+            (TaskState::Waiting, Some(WaitOn::Owner))
+                if stop_reason(dir).as_deref() == Some(STOPPED_BY_REQUEST) =>
+            {
+                true
+            }
+            (TaskState::Waiting, Some(WaitOn::Owner | WaitOn::Plan)) => {
+                wakes_its_chat(dir, record)
+                    && lead_chat(record).is_some()
+                    && !matches!(turn_end(dir), Some(TurnEnd::Blocked))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the task's project lands by itself (`tasks.land.auto`); an unreadable config does
+    /// not. ref: docs/tasks.md "Landing"
+    pub fn land_auto(record: &TaskRecord) -> bool {
+        // ^ A pull request is merged on the remote by the owner: nothing lands by itself.
+        record.pull_request.is_none()
+            && load_task_config(&record.project_path).is_ok_and(|settings| settings.land_auto)
+    }
+
+    /// Whether a ready task is the review job's: the project lands by itself, it changed the
+    /// repository, checks prove it, nothing holds it, and no review of this revision has ended. The host starts the job
+    /// on these same terms (host.rs `start_review`). ref: docs/tasks.md "Review"
+    pub fn under_review(dir: &TaskDir, record: &TaskRecord, land_auto: bool) -> bool {
+        land_auto
+            && record.state == TaskState::Ready
+            && record.waiting.is_none()
+            && record.hold.is_none()
+            && record.after.is_none()
+            && !record.nothing_to_land()
+            && !record.checks.is_empty()
+            && last_review(dir, record.revision).is_none()
+    }
+
+    /// The review that ended on `revision`, if any: its verdict and findings.
+    fn last_review(dir: &TaskDir, revision: u32) -> Option<(ReviewVerdict, Vec<String>)> {
+        dir.last_event(|event| match event {
+            LogEvent::Review {
+                revision: of,
+                verdict,
+                findings,
+                ..
+            } if *of == revision => Some((*verdict, findings.clone())),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// When the task's checks began to wait for the check slot (`waiting` on `check_slot`, since
+    /// its `check_queued`), or none while they run. The one place that tells a queued check from a
+    /// running one. ref: docs/tasks.md "Status"
+    fn queued_since(dir: &TaskDir, record: &TaskRecord, entered: u64) -> Option<u64> {
+        record
+            .waits_on(WaitOn::CheckSlot)
+            .then(|| slot_since(dir, entered))
+    }
+
+    /// An open task that waits for another task to land, and why.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+    #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+    pub struct Waiter {
+        pub task: u32,
+        pub because: AfterKind,
+    }
+
+    /// The open tasks of `records` that wait for task `id`, by number.
+    pub fn waiters<'a>(records: impl IntoIterator<Item = &'a TaskRecord>, id: u32) -> Vec<Waiter> {
+        let mut found: Vec<Waiter> = records
+            .into_iter()
+            .filter(|record| record.state.is_open())
+            .filter_map(|record| {
+                let after = record.after.as_ref().filter(|after| after.task == id)?;
+                Some(Waiter {
+                    task: record.id,
+                    because: after.because,
+                })
+            })
+            .collect();
+        found.sort_by_key(|waiter| waiter.task);
+        found
+    }
+
+    /// Why a task waits for `other`, as a phrase: "its checks fail on main until #283 lands".
+    fn because_phrase(kind: AfterKind, other: u32) -> String {
+        match kind {
+            AfterKind::Needs => format!("it builds on #{other}'s change"),
+            AfterKind::Files => {
+                format!("it changes the same files as #{other}, so it lands after it")
+            }
+            AfterKind::Check => format!("its checks fail on main until #{other} lands"),
+        }
+    }
+
+    /// `because_phrase` as a sentence: "Its checks fail on main until #283 lands."
+    fn because_sentence(kind: AfterKind, other: u32) -> String {
+        let phrase = because_phrase(kind, other);
+        let mut chars = phrase.chars();
+        let first = chars.next().map(|c| c.to_uppercase().to_string());
+        format!("{}{}.", first.unwrap_or_default(), chars.as_str())
+    }
+
+    /// The reason of a wait in few words, for a row and for "Waited for by #279 (same files)".
+    pub fn kind_words(kind: AfterKind) -> &'static str {
+        match kind {
+            AfterKind::Needs => "builds on it",
+            AfterKind::Files => "same files",
+            AfterKind::Check => "its checks fail",
+        }
+    }
+
+    /// "Waited for by #279, #282."; the kinds follow each number when they differ.
+    fn waited_by_sentence(waiters: &[Waiter]) -> String {
+        let differ = waiters
+            .iter()
+            .any(|waiter| waiter.because != waiters[0].because);
+        let list: Vec<String> = waiters
+            .iter()
+            .map(|waiter| match differ {
+                true => format!("#{} ({})", waiter.task, kind_words(waiter.because)),
+                false => format!("#{}", waiter.task),
+            })
+            .collect();
+        format!("Waited for by {}.", list.join(", "))
+    }
+
+    /// What a caller knows beyond the task's own files.
+    #[derive(Default)]
+    pub struct Facts<'a> {
+        /// The project's pending approval requests (`chat_host::pending_approvals`).
+        pub approvals: &'a [&'a ApprovalLine],
+        /// `stall::stuck`: it asks the task host, so only a view of one task passes it.
+        pub stuck: Option<&'a str>,
+        /// For a landed task: whether the project's last deploy has it. None when the project
+        /// does not deploy or the caller does not know.
+        pub deployed: Option<bool>,
+        /// `waiters` of the project's tasks; none when the caller has no list of them.
+        pub waiters: &'a [Waiter],
+    }
+
+    /// The status of one task now.
+    pub fn status(dir: &TaskDir, record: &TaskRecord, facts: &Facts, now_ms: u64) -> Status {
+        status_with_result(dir, record, facts, None, now_ms)
+    }
+
+    /// `status` for a caller that has read `result.json` already: `Some(&None)` is a task
+    /// without one, `None` lets the status read it when it needs it.
+    pub fn status_with_result(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        facts: &Facts,
+        result: Option<&Option<Value>>,
+        now_ms: u64,
+    ) -> Status {
+        let land_auto = record.state == TaskState::Ready && land_auto(record);
+        let waits_on = waits_on(dir, record, land_auto);
+        let mut status = status_of(dir, record, facts, result, waits_on, now_ms);
+        status.waits_on = waits_on;
+        if let (Some(after), true) = (&record.after, record.state.is_open()) {
+            // ^ A ready row already says "Waiting for #m to land"; the reason is what it adds.
+            status.wait = Some(
+                match record.state == TaskState::Ready || status.kind == "after" {
+                    true => kind_words(after.because).to_string(),
+                    false => format!(
+                        "then waits for #{}: {}",
+                        after.task,
+                        kind_words(after.because)
+                    ),
+                },
+            );
+        }
+        if !facts.waiters.is_empty() && record.state.is_open() {
+            status.sentence.push(' ');
+            status.sentence.push_str(&waited_by_sentence(facts.waiters));
+            status.waited_by = facts.waiters.to_vec();
+        }
+        status
+    }
+
+    /// What wsx ran on the task's latest revision: the caller's read of `result.json`, else a read.
+    fn outcomes(dir: &TaskDir, result: Option<&Option<Value>>) -> Vec<(String, &'static str)> {
+        match result {
+            Some(read) => read.as_ref().map(check_outcomes),
+            None => read_result(dir).map(|read| check_outcomes(&read)),
+        }
+        .unwrap_or_default()
+    }
+
+    fn status_of(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        facts: &Facts,
+        result: Option<&Option<Value>>,
+        waits_on: Option<WaitsOn>,
+        now_ms: u64,
+    ) -> Status {
+        let entered = entered(record);
+        let main = &record.default_branch;
+        let approval = facts.approvals.iter().find_map(|line| match line {
+            ApprovalLine::Request {
+                task: Some(task),
+                unix_ms,
+                ..
+            } if *task == record.id => Some((super::owner::approval_label(line), *unix_ms)),
+            _ => None,
+        });
+        if let (Some((label, asked)), true) = (approval, record.state.is_open()) {
+            return words(
+                "approval",
+                "Waiting for your approval",
+                Some(asked),
+                &format!("its chat asks: {label}"),
+                "It goes on when you approve or deny it.",
+                now_ms,
+            );
+        }
+        if let (Some(why), true) = (facts.stuck, record.state.is_open()) {
+            return words(
+                "stuck",
+                "Stuck",
+                None,
+                why,
+                "Its chat hears of the stall and decides what to do.",
+                now_ms,
+            );
+        }
+        let lead = waits_on.is_some_and(|on| on.kind == Holder::Lead);
+        let tried = waits_on.is_some_and(|on| on.kind == Holder::Owner)
+            && record.state.is_open()
+            && stopped(dir, record)
+            && lead_ask(record).is_none();
+        let mut status = match (record.state, record.waiting.as_ref()) {
+            (TaskState::Failed, _) if lead => words(
+                "lead",
+                "Waiting for its chat",
+                Some(entered),
+                "it failed",
+                "Its chat answers it, or asks you.",
+                now_ms,
+            ),
+            // ^ Someone's own stop keeps its words (`waiting_on`).
+            (TaskState::Waiting, Some(waiting)) if tried && stop_reason(dir).is_none() => words(
+                "stopped",
+                "Stopped",
+                Some(entered),
+                &waiting.reason,
+                "Try again or close it.",
+                now_ms,
+            ),
+            (_, Some(waiting)) if lead => words(
+                "lead",
+                "Waiting for its chat",
+                Some(entered),
+                &waiting.reason,
+                "Its chat answers it, or asks you.",
+                now_ms,
+            ),
+            // ^ A check wait holds in any state, a stopped landing and a question also in Ready; every
+            // other wait only in Waiting.
+            (state, Some(waiting))
+                if state == TaskState::Waiting
+                    || matches!(
+                        waiting.on,
+                        WaitOn::CheckSlot | WaitOn::LandStopped | WaitOn::Owner
+                    ) =>
+            {
+                waiting_on(dir, record, waiting, entered, now_ms)
+            }
+            (TaskState::Checking, _) => words(
+                "checking",
+                "Running checks",
+                Some(entered),
+                &format!(
+                    "{} of r{} run now",
+                    count(record.checks.len(), "check"),
+                    record.revision
+                ),
+                "When they pass it is ready; a failed check goes back to the worker.",
+                now_ms,
+            ),
+            (TaskState::Working, _) if resolving_conflict(dir) => words(
+                "conflict",
+                "Resolving a conflict",
+                None,
+                &format!("the worker rebases it onto {main}"),
+                "It lands when its checks pass.",
+                now_ms,
+            ),
+            (TaskState::Working | TaskState::Waiting, _) => working(record, now_ms),
+            (TaskState::Ready, _) => ready(dir, record, result, entered, waits_on, now_ms),
+            (TaskState::Failed, _) => failed(dir, result, now_ms),
+            (TaskState::Landed, _) => match delivered(dir) {
+                Some(artifacts) => words(
+                    "landed",
+                    "Delivered",
+                    None,
+                    &format!(
+                        "its result is outside the repository: {}",
+                        artifacts.join(", ")
+                    ),
+                    "",
+                    now_ms,
+                ),
+                None => words(
+                    "landed",
+                    "Landed",
+                    None,
+                    &match facts.deployed {
+                        Some(false) => format!("on {main}; the last deploy does not have it yet"),
+                        _ => format!("on {main}"),
+                    },
+                    "",
+                    now_ms,
+                ),
+            },
+            (TaskState::Closed, _) => words(
+                "closed",
+                "Closed",
+                None,
+                "it ended without landing",
+                "",
+                now_ms,
+            ),
+        };
+        // ^ A hold matters once it is ready; before, the sentence says it is coming.
+        if let (Some(hold), true) = (&record.hold, record.state.is_open()) {
+            if record.state != TaskState::Ready {
+                status.sentence.push_str(&format!(
+                    " Held: {}.",
+                    clip(hold.trim_end_matches('.'), FACT_CHARS)
+                ));
+            }
+        }
+        // ^ A wait for another task matters once it is ready; before, the sentence says it follows.
+        if let (Some(after), true) = (&record.after, record.state.is_open()) {
+            if record.state != TaskState::Ready && status.kind != "after" {
+                status
+                    .sentence
+                    .push_str(&format!(" Then it waits for #{} to land.", after.task));
+                status.sentence.push(' ');
+                status
+                    .sentence
+                    .push_str(&because_sentence(after.because, after.task));
+            }
+        }
+        status
+    }
+
+    /// How the task's last turn ended: stopped without the worker's answer (a stop, a host restart),
+    /// or the worker's own `blocked` or result.
+    enum TurnEnd {
+        Stopped(String),
+        Blocked,
+        Orphan,
+        Result,
+    }
+
+    fn turn_end(dir: &TaskDir) -> Option<TurnEnd> {
+        dir.last_event(|event| match event {
+            LogEvent::Stopped { reason } => Some(TurnEnd::Stopped(reason.clone())),
+            LogEvent::Blocked { .. } => Some(TurnEnd::Blocked),
+            LogEvent::Orphan { .. } => Some(TurnEnd::Orphan),
+            LogEvent::Result { .. } => Some(TurnEnd::Result),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Why the task stopped without the worker's answer: the reason of its last `stopped`, none when
+    /// the worker answered last (blocked, or a result).
+    fn stop_reason(dir: &TaskDir) -> Option<String> {
+        match turn_end(dir)? {
+            TurnEnd::Stopped(reason) => Some(reason),
+            TurnEnd::Blocked | TurnEnd::Orphan | TurnEnd::Result => None,
+        }
+    }
+
+    /// Whether the task is stopped by request and a check-run of its worker ended after the stop:
+    /// nothing wakes the worker, so its event line says so. The answer joins the
+    /// worker's next turn. ref: docs/tasks.md "Check-run"
+    pub fn answered_after_stop(dir: &TaskDir, record: &TaskRecord) -> bool {
+        record.state == TaskState::Waiting
+            && record.stopped_by_request()
+            && dir
+                .last_event(|event| match event {
+                    LogEvent::CheckRun { .. } => Some(true),
+                    LogEvent::Stopped { .. } => Some(false),
+                    _ => None,
+                })
+                .ok()
+                .flatten()
+                == Some(true)
+    }
+
+    /// Whether the task is parked on another (`after`): its worker is idle, or it was parked after
+    /// its stop, which answers the stop. It asks nobody and wakes nobody; `waiting_on` says
+    /// "Waiting for #m to land". A question asked while it already waited is a stop like any other,
+    /// and so is a stop or an interrupted host.
+    pub fn owner_waits_after(dir: &TaskDir, record: &TaskRecord) -> bool {
+        let Some(after) = &record.after else {
+            return false;
+        };
+        record.state == TaskState::Waiting
+            && record.waits_on(WaitOn::Owner)
+            && match turn_end(dir) {
+                Some(TurnEnd::Stopped(_)) => false,
+                Some(TurnEnd::Blocked | TurnEnd::Orphan) => after.since_unix_ms >= entered(record),
+                Some(TurnEnd::Result) | None => true,
+            }
+    }
+
+    /// The artifacts of a task that ended as delivered.
+    pub fn delivered(dir: &TaskDir) -> Option<Vec<String>> {
+        dir.last_event(|event| match event {
+            LogEvent::Delivered { artifacts } => Some(artifacts.clone()),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// What the task's close dropped and kept under a ref.
+    pub fn dropped(dir: &TaskDir) -> Option<super::Dropped> {
+        dir.last_event(|event| match event {
+            LogEvent::Closed { dropped, .. } => dropped.clone(),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// How many stops of a task its lead may answer with `add`: from the next, its event tells it
+    /// to ask the owner or close the task (`stops`).
+    pub const CHAT_ANSWERS: usize = 2;
+
+    /// Whether a task's new state starts a turn of the chat that owns it: it cannot go on by itself.
+    /// Its worker stopped on a need (a `blocked` result, which a done result with a `question` becomes),
+    /// wrote a plan, lost its mover (`LogEvent::Orphan`) or its turn was
+    /// interrupted, it failed, or it is ready with nothing to land where the project lands by itself.
+    /// Every such stop, on a task a chat owns. The chat answers with `add`, closes it or asks the
+    /// owner. A stop someone asked for, a wait for another task and a task of the owner's own wake
+    /// nobody. A closed owner's lines go to the main chat (`chats::owner`), which then answers in its
+    /// place. ref: docs/tasks.md "Chat host"
+    pub fn wakes_its_chat(dir: &TaskDir, record: &TaskRecord) -> bool {
+        if record.owner_chat().is_none() {
+            return false;
+        }
+        match (record.state, record.waiting.as_ref().map(|w| w.on)) {
+            (TaskState::Failed, None) => true,
+            (TaskState::Ready, None) => {
+                record.nothing_to_land()
+                    && record.hold.is_none()
+                    && record.after.is_none()
+                    && land_auto(record)
+            }
+            (TaskState::Waiting, Some(WaitOn::Plan)) => record.after.is_none(),
+            (TaskState::Waiting, Some(WaitOn::Owner)) => {
+                !owner_waits_after(dir, record)
+                    && match turn_end(dir) {
+                        Some(TurnEnd::Blocked | TurnEnd::Orphan) => true,
+                        Some(TurnEnd::Stopped(reason)) => reason != STOPPED_BY_REQUEST,
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+
+    /// The task's stops on a need, each counted once: a `blocked` event, an orphan, a done result
+    /// whose summary asks (host.rs `on_result`), also one that went on to a next step, or, under auto
+    /// land, a revision with nothing to land whose result asked nothing.
+    pub fn stops(dir: &TaskDir, record: &TaskRecord) -> usize {
+        let auto = land_auto(record);
+        let mut asked = false;
+        dir.read_log()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| match &entry.event {
+                LogEvent::Blocked { .. } | LogEvent::Orphan { .. } => true,
+                LogEvent::Result {
+                    status, summary, ..
+                } => {
+                    asked = status == "done" && super::chat_host::asks_owner(summary);
+                    asked
+                }
+                LogEvent::Revision { paths_total, .. } => {
+                    !std::mem::take(&mut asked) && *paths_total == 0 && auto
+                }
+                _ => false,
+            })
+            .count()
+    }
+
+    /// The tone a chat draws a state word in (`Short::state`): the web's `data-tone` and the TUI's
+    /// color. A word with none is drawn plain.
+    pub fn tone(word: &str) -> Option<&'static str> {
+        match word {
+            "working" | "checking" => Some("working"),
+            "failed" => Some("danger"),
+            "landed" => Some("accent"),
+            _ => None,
+        }
+    }
+
+    /// A task that waits on `waiting`: the owner, its plan reviewed, the owner's hand, disk,
+    /// the usage limit, a slot for its checks or a check run.
+    fn waiting_on(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        waiting: &Waiting,
+        entered: u64,
+        now_ms: u64,
+    ) -> Status {
+        match waiting.on {
+            WaitOn::LandStopped => words(
+                "land_stopped",
+                "Landing stopped",
+                Some(entered),
+                &waiting.reason,
+                "Land it again when that is fixed.",
+                now_ms,
+            ),
+            WaitOn::Owner => {
+                match stop_reason(dir) {
+                    Some(reason) if reason == STOPPED_BY_REQUEST => words(
+                        "stopped",
+                        "Stopped",
+                        Some(entered),
+                        STOPPED_BY_REQUEST,
+                        "Tell its chat to resume or close it.",
+                        now_ms,
+                    ),
+                    Some(reason) => words(
+                        "interrupted",
+                        "Interrupted",
+                        Some(entered),
+                        &reason,
+                        "Its chat resumes it or tells you why not.",
+                        now_ms,
+                    ),
+                    // ^ A worker that answered blocked or idle while its task waits for another has
+                    // no question: the wait for that task is the status.
+                    None if owner_waits_after(dir, record) => after_wait(record, now_ms),
+                    None => words(
+                        "owner",
+                        "Waiting for your answer",
+                        Some(entered),
+                        &waiting.reason,
+                        "Answer its chat; the worker goes on then.",
+                        now_ms,
+                    ),
+                }
+            }
+            // ^ The worker's turn ended on its run: no question, and no owner need.
+            WaitOn::CheckRun => words(
+                "checking",
+                "Running checks",
+                Some(entered),
+                &waiting.reason,
+                "Its answer is the worker's next turn.",
+                now_ms,
+            ),
+            WaitOn::Plan => words(
+                "plan",
+                "Plan ready, waiting for you",
+                Some(entered),
+                "the worker wrote its plan",
+                "Answer go or what to change, then the build starts.",
+                now_ms,
+            ),
+            WaitOn::Hand => words(
+                "hand",
+                "Waiting for you to hand it back",
+                Some(entered),
+                "you work on it in its session and no agent runs",
+                "Commit, then hand it back: its checks run and it lands as usual.",
+                now_ms,
+            ),
+            WaitOn::Disk => words(
+                "disk",
+                "Waiting for disk space",
+                Some(entered),
+                &queue_words(record, &waiting.reason, "goes on first"),
+                "It goes on by itself once there is space.",
+                now_ms,
+            ),
+            // ^ A reason with no note beyond the queue is the queue alone; a note is what the Mac lacks (its
+            // cores, memory or the most turns at once), which `queue_words` says.
+            WaitOn::Load if queue(&waiting.reason).is_some_and(|queue| queue.note.is_none()) => {
+                words(
+                    "queue",
+                    "Waiting for its turn to start",
+                    Some(entered),
+                    &queue_words(record, &waiting.reason, "goes on first"),
+                    "It starts by itself once the turns ahead of it have.",
+                    now_ms,
+                )
+            }
+            WaitOn::Load => words(
+                "load",
+                "Waiting for room on the Mac",
+                Some(entered),
+                &queue_words(record, &waiting.reason, "goes on first"),
+                "Its turn starts by itself once the Mac has room.",
+                now_ms,
+            ),
+            // ^ No elapsed time: it reads as the time left. The reason names the window and the
+            // reset the account's record holds, which the provider confirmed.
+            WaitOn::Limit => words(
+                "limit",
+                "Waiting for the usage limit",
+                None,
+                &queue_words(record, &waiting.reason, "goes on first"),
+                "It goes on by itself when the account answers again, one task at a time.",
+                now_ms,
+            ),
+            WaitOn::CheckSlot => slot(dir, record, &waiting.reason, entered, now_ms),
+        }
+    }
+
+    /// A working task: the step it is on and what follows its result.
+    fn working(record: &TaskRecord, now_ms: u64) -> Status {
+        let label = match record.steps.get(record.step as usize) {
+            Some(step) => format!(
+                "Working on {} ({} of {})",
+                step.name,
+                record.step + 1,
+                record.steps.len()
+            ),
+            None => "Working".into(),
+        };
+        let next = if record.plan {
+            "Its plan goes to its chat after its result."
+        } else if record.checks.is_empty() {
+            "It is ready after its result."
+        } else {
+            "Its checks run after its result."
+        };
+        words(
+            "working",
+            &label,
+            None,
+            "the worker runs its turn",
+            next,
+            now_ms,
+        )
+    }
+
+    /// A failed task: how many of its checks failed after the worker's retries.
+    fn failed(dir: &TaskDir, result: Option<&Option<Value>>, now_ms: u64) -> Status {
+        let outcomes = outcomes(dir, result);
+        let failed = outcomes.iter().filter(|(_, o)| *o != "passed").count();
+        match failed {
+            0 => words(
+                "failed",
+                "Failed",
+                None,
+                "the worker could not finish",
+                "Tell its chat what to do next.",
+                now_ms,
+            ),
+            _ => words(
+                "failed",
+                "Failed",
+                None,
+                &format!(
+                    "{failed} of {} failed after the worker's retries",
+                    count(outcomes.len(), "check")
+                ),
+                "Tell its chat, so the worker fixes it.",
+                now_ms,
+            ),
+        }
+    }
+
+    /// A task that waits for another to land (`wsx task after`), ready or with an idle worker.
+    fn after_wait(record: &TaskRecord, now_ms: u64) -> Status {
+        let after = record.after.as_ref().expect("the caller checked `after`");
+        let other = TaskDir::open(&record.project_id, after.task)
+            .and_then(|dir| dir.read_record())
+            .map_or("unknown", |other| other.state.as_str());
+        words(
+        "after",
+        &format!("Waiting for #{} to land", after.task),
+        Some(after.since_unix_ms),
+        &format!("#{} is {other}", after.task),
+        &format!(
+            "{} When it lands, wsx sends the task its chat's next instruction. If it is closed instead, its chat is told.",
+            because_sentence(after.because, after.task)
+        ),
+        now_ms,
+    )
+    }
+
+    /// A ready task: its landing stopped, it is held, it waits for another task, the lead
+    /// reviews it, or the owner lands it.
+    fn ready(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        result: Option<&Option<Value>>,
+        entered: u64,
+        waits_on: Option<WaitsOn>,
+        now_ms: u64,
+    ) -> Status {
+        // ^ A hold keeps a change from landing: a task that changed nothing is closed as any other.
+        if let Some(hold) = record.hold.as_ref().filter(|_| !record.nothing_to_land()) {
+            return words(
+                "held",
+                "Held",
+                Some(entered),
+                hold,
+                "It lands only when you say so.",
+                now_ms,
+            );
+        }
+        if record.after.is_some() {
+            return after_wait(record, now_ms);
+        }
+        let outcomes = outcomes(dir, result);
+        let passed = outcomes.iter().filter(|(_, o)| *o == "passed").count();
+        let mut checks = match outcomes.len() {
+            0 => "no checks prove it".to_string(),
+            total => format!("checks {passed} of {total} passed"),
+        };
+        if record.review_missing() {
+            checks.push_str(&format!("; {}", super::REVIEW_MISSING));
+        }
+        if waits_on.is_some_and(|on| on.kind == Holder::Review) {
+            return words(
+                "review",
+                "Ready, under review",
+                Some(entered),
+                &checks,
+                "A reviewer reads the diff, then lands it or sends its findings to the worker.",
+                now_ms,
+            );
+        }
+        // ^ A review that ended without a land leaves the task to the owner: say why.
+        if let Some((verdict, findings)) = last_review(dir, record.revision) {
+            match (verdict, findings.first()) {
+                (ReviewVerdict::Changes, Some(first)) => checks.push_str(&format!(
+                    "; the review still asks for changes: {}",
+                    clip(first, FACT_CHARS)
+                )),
+                (ReviewVerdict::Land, _) => {}
+                (_, Some(why)) => checks.push_str(&format!(
+                    "; the review ended without a verdict: {}",
+                    clip(why, FACT_CHARS)
+                )),
+                _ => checks.push_str("; the review ended without a verdict"),
+            }
+        }
+        let ask = ready_ask(dir, record, &outcomes);
+        let mut checks = clip(&checks, FACT_CHARS);
+        if !ask.lands.is_empty() {
+            // ^ GitHub merges a pull request: wsx lands nothing there.
+            checks.push_str(&match &record.pull_request {
+                Some(pr) => format!("; {} has {}", pull_request_name(pr), ask.lands),
+                None => format!("; it lands {} {}", ask.lands, target(record)),
+            });
+        }
+        // ^ The label says what to do; the sentence says it after the time, so `rest` starts at
+        // the checks.
+        let mut status = words("ready", "Ready", Some(entered), "", "", now_ms);
+        status.sentence.pop();
+        status.sentence.push_str(&format!(": {}", ask.label));
+        status.head_len = status.sentence.len();
+        // ^ A label that is a question ends itself: no full stop after its mark.
+        let stop = if ask.label.ends_with('?') { "" } else { "." };
+        status.sentence.push_str(&format!(
+            "{stop} {}.",
+            upper_first(&checks).trim_end_matches('.')
+        ));
+        status.label = format!("Ready: {}", ask.label);
+        // ^ A plain close ends it, not a land (`view::owner_actions`).
+        if ask.close {
+            status.kind = "unchanged";
+        }
+        status
+    }
+
+    /// What a ready task asks of the owner: the one place of these words. The chat's row, For you,
+    /// Home, the task's card and its status all read them. ref: docs/tasks.md "Ready"
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ReadyAsk {
+        /// After the task's number in its row: "check <the first item> · +1 more".
+        pub row: String,
+        /// After "Ready: " where the task is already open.
+        pub label: String,
+        /// The first line of the ask on the task's card.
+        pub head: String,
+        /// "First: <item>", or what there is to know instead; empty for none.
+        pub check: String,
+        /// "2 commits, 3 files"; empty when nothing lands.
+        pub lands: String,
+        /// It changed nothing: a close ends it.
+        pub close: bool,
+        /// Its deliverable is a pull request: the owner merges it there, and the button then ends
+        /// the task here (`Press::Merged`).
+        pub merge: bool,
+    }
+
+    /// The longest "what it is" of a ready ask's line.
+    const READY_WHAT_CHARS: usize = 60;
+
+    /// "GitHub PR 33", or "its pull request" when the url has no number.
+    pub fn pull_request_name(pr: &PullRequest) -> String {
+        pr.number()
+            .map_or_else(|| "its pull request".into(), |n| format!("GitHub PR {n}"))
+    }
+
+    /// Where a ready task's change goes: "on main", "into #4" for a child, or "in GitHub PR 33".
+    pub fn target(record: &TaskRecord) -> String {
+        match (&record.pull_request, record.parent) {
+            (Some(pr), _) => format!("in {}", pull_request_name(pr)),
+            (None, Some(parent)) => format!("into #{parent}"),
+            (None, None) => format!("on {}", record.default_branch),
+        }
+    }
+
+    /// `outcomes`: what wsx ran on the revision (`view::check_outcomes`).
+    pub fn ready_ask(
+        dir: &TaskDir,
+        record: &TaskRecord,
+        outcomes: &[(String, &'static str)],
+    ) -> ReadyAsk {
+        let short = |text: &str| what(record.id, text).unwrap_or_default();
+        let unchanged = record.nothing_to_land();
+        let lands = match (record.paths_total, record.commits) {
+            (0, _) => String::new(),
+            (files, 0) => count(files as usize, "file"),
+            (files, commits) => format!(
+                "{}, {}",
+                count(commits as usize, "commit"),
+                count(files as usize, "file")
+            ),
+        };
+        let merge = record.pull_request.is_some() && !unchanged;
+        let ask = |row: &str, label: &str, head: &str, check: String| ReadyAsk {
+            row: row.into(),
+            label: label.into(),
+            head: head.into(),
+            check,
+            lands: lands.clone(),
+            close: false,
+            merge,
+        };
+        if let Some(waiting) = &record.waiting {
+            if waiting.on == WaitOn::LandStopped {
+                return ask(
+                    "open: the land stopped",
+                    "the land stopped",
+                    "The land stopped.",
+                    short(&waiting.reason),
+                );
+            }
+        }
+        // ^ The head is one line, whatever the hold's or the finding's text.
+        let line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(hold) = record.hold.as_deref().filter(|_| !unchanged) {
+            return ask(
+                "open, try it, then put it into main",
+                "try it, then put it into main",
+                &format!("Try it, then put it into main: {}", line(hold)),
+                short(hold),
+            );
+        }
+        if let Some((verdict, findings)) = last_review(dir, record.revision) {
+            let did = match verdict {
+                ReviewVerdict::Land => None,
+                ReviewVerdict::Changes => Some("the review did not pass"),
+                ReviewVerdict::None => Some("the review gave no verdict"),
+            };
+            if let Some(did) = did {
+                let first = findings.first().map_or("", String::as_str);
+                let head = format!("{}: {}", upper_first(did), line(first));
+                return ask(
+                    &format!("open: {did}"),
+                    did,
+                    head.trim_end_matches([':', ' ']),
+                    short(first),
+                );
+            }
+        }
+        let found = match unchanged {
+            true => ask(
+                "open and close it, it changed nothing",
+                "close it, it changed nothing",
+                "Close it: it changed nothing.",
+                record.hold.as_deref().map(short).unwrap_or_default(),
+            ),
+            false => {
+                let passed = outcomes.iter().filter(|(_, o)| *o == "passed").count();
+                let ran = match outcomes.len() {
+                    0 => "no checks ran".to_string(),
+                    total if total == passed => "the checks passed".into(),
+                    total => format!("{passed} of {total} checks passed"),
+                };
+                // ^ What it is, in one line the owner reads without opening the task.
+                let what = clip(
+                    &readable_title(dir, record).unwrap_or_else(|| format!("task #{}", record.id)),
+                    READY_WHAT_CHARS,
+                );
+                match &record.pull_request {
+                    Some(pr) => {
+                        let name = pull_request_name(pr);
+                        // ^ Only wsx's own checks prove anything here; GitHub's CI is not read.
+                        let proof = match outcomes.len() {
+                            0 => "no check proves it".to_string(),
+                            _ => ran.clone(),
+                        };
+                        let head = format!("{name} ({what}): {proof}; merge it?");
+                        ask(
+                            &head,
+                            &format!("{name}: merge it?"),
+                            &head,
+                            upper_first(&ran),
+                        )
+                    }
+                    None => {
+                        let decision = match load_task_config(&record.project_path)
+                            .is_ok_and(|settings| settings.land_pr && record.parent.is_none())
+                        {
+                            true => format!("open a pull request into {}?", record.default_branch),
+                            false => format!("land it {}?", target(record)),
+                        };
+                        let head = format!("{what}: {decision}");
+                        ask(&head, &decision, &head, upper_first(&ran))
+                    }
+                }
+            }
+        };
+        let close = unchanged;
+        ReadyAsk { close, ..found }
+    }
+
+    /// The checks after a result wait for the machine's check slot, since their `check_queued`.
+    /// A `check-run` never holds the task, so its queue is no status (docs/tasks.md "Check-run").
+    fn slot(dir: &TaskDir, record: &TaskRecord, reason: &str, entered: u64, now_ms: u64) -> Status {
+        words(
+            "check_slot",
+            "Waiting for the check slot",
+            Some(slot_since(dir, entered)),
+            &queue_words(record, reason, "runs its checks now"),
+            "Its checks start when the slot is free.",
+            now_ms,
+        )
+    }
+
+    /// When the run's `check_queued` was logged, else when the task entered its state.
+    fn slot_since(dir: &TaskDir, entered: u64) -> u64 {
+        dir.last_entry(|entry| match entry.event {
+            LogEvent::CheckQueued { .. } => Some(entry.unix_ms),
+            _ => None,
+        })
+        .ok()
+        .flatten()
+        .unwrap_or(entered)
+    }
+
+    /// A queue reason as "#233 runs its checks now, 2 more tasks ahead; <note>"; any other reason as is.
+    fn queue_words(record: &TaskRecord, reason: &str, holder_does: &str) -> String {
+        let Some(queue) = queue(reason) else {
+            return reason.to_string();
+        };
+        let holder = match task_label(queue.holder) {
+            Some((project, id)) if project == record.project => format!("#{id} {holder_does}"),
+            Some((project, id)) => format!("{project} #{id} {holder_does}"),
+            // ^ Every holder is a task (`Host::slot_label`): with no label, none holds the slot.
+            None => queue.holder.to_string(),
+        };
+        let ahead = match (holder.is_empty(), queue.ahead) {
+            (_, 0) => String::new(),
+            (true, 1) => "1 task goes first".into(),
+            (true, n) => format!("{n} tasks go first"),
+            (false, 1) => ", 1 more task ahead".into(),
+            (false, n) => format!(", {n} more tasks ahead"),
+        };
+        let first = format!("{holder}{ahead}");
+        match queue.note {
+            Some(note) if first.is_empty() => note.to_string(),
+            Some(note) => format!("{first}; {note}"),
+            None => first,
+        }
+    }
+
+    fn count(n: usize, what: &str) -> String {
+        match n {
+            1 => format!("1 {what}"),
+            n => format!("{n} {what}s"),
+        }
+    }
+
+    /// "<label> for <span>: <facts>. <next>"; facts and next may be empty. `kind`: `Status::kind`.
+    fn words(
+        kind: &'static str,
+        label: &str,
+        since: Option<u64>,
+        facts: &str,
+        next: &str,
+        now_ms: u64,
+    ) -> Status {
+        let mut sentence = label.to_string();
+        if let Some(since) = since {
+            sentence.push_str(&format!(" for {}", span(now_ms.saturating_sub(since))));
+        }
+        let head_len = sentence.len();
+        // ^ The sentence has one line; `facts` keeps the whole text, a question for the owner.
+        let facts = facts.trim().to_string();
+        let shown = clip(&facts, FACT_CHARS);
+        if !shown.is_empty() {
+            sentence.push_str(": ");
+            sentence.push_str(&shown);
+        }
+        if !sentence.ends_with(['.', '?', '!', '…']) {
+            sentence.push('.');
+        }
+        if !next.is_empty() {
+            sentence.push(' ');
+            sentence.push_str(next);
+        }
+        Status {
+            kind,
+            label: label.to_string(),
+            sentence,
+            since_unix_ms: since,
+            wait: None,
+            waited_by: Vec::new(),
+            waits_on: None,
+            head_len,
+            facts,
+        }
+    }
+
+    /// A slot's queue reason, made by crates/wsx/src/task/slot.rs `try_take`:
+    /// "queued for the check slot behind demo t3 and 2 more".
+    pub(crate) struct Queue<'a> {
+        /// The holders' labels; empty when no run holds a slot (the Mac's load holds this one).
+        pub holder: &'a str,
+        pub ahead: u32,
+        /// Why it waits beyond the queue: urgency, the load.
+        pub note: Option<&'a str>,
+    }
+
+    /// `queued for <slot>[ behind <holders>[ and <n> more]][; <n> more ahead][; <note>]` (`slot.rs`).
+    pub(crate) fn queue(reason: &str) -> Option<Queue<'_>> {
+        let rest = reason.strip_prefix("queued for ")?;
+        let (rest, note) = match rest.split_once("; ") {
+            Some((rest, note)) => (rest, Some(note)),
+            None => (rest, None),
+        };
+        let holder = rest.split_once(" behind ").map_or("", |(_, holder)| holder);
+        let more = holder
+            .rsplit_once(" and ")
+            .and_then(|(holder, more)| Some((holder, more.strip_suffix(" more")?.parse().ok()?)));
+        let (holder, ahead) = more.unwrap_or((holder, 0));
+        // ^ No holder: the waiters ahead come first in the note.
+        let (note, ahead) = match (holder.is_empty(), note) {
+            (true, Some(note)) => {
+                let (first, after) = note
+                    .split_once("; ")
+                    .map_or((note, None), |(first, after)| (first, Some(after)));
+                match first.strip_suffix(" more ahead").map(str::parse) {
+                    Some(Ok(n)) => (after, n),
+                    _ => (Some(note), ahead),
+                }
+            }
+            _ => (note, ahead),
+        };
+        Some(Queue {
+            holder,
+            ahead,
+            note,
+        })
+    }
+
+    /// A holder's label as the task it names: "demo t3" is ("demo", 3).
+    pub(crate) fn task_label(holder: &str) -> Option<(&str, u32)> {
+        let (project, id) = holder.rsplit_once(" t")?;
+        Some((project, id.parse().ok()?))
+    }
+
+    /// "Claude 5-hour limit, resets 03:20": the account's limit as the provider reported it.
+    /// Without a window the reset is wsx's own backoff: "Claude usage limit, tries again at 03:20".
+    pub fn limit_reason(adapter: &str, window: Option<&str>, until_ms: u64, now_ms: u64) -> String {
+        let mut name = adapter.to_string();
+        name[..1].make_ascii_uppercase();
+        let time = resume_time(until_ms, now_ms);
+        match window {
+            Some("five_hour") => format!("{name} 5-hour limit, resets {time}"),
+            Some("seven_day") => format!("{name} 7-day limit, resets {time}"),
+            Some(window) => format!("{name} {} limit, resets {time}", window.replace('_', " ")),
+            None => format!("{name} usage limit, tries again at {time}"),
+        }
+    }
+
+    /// The time of day (and the date when it is not within a day) a wait ends.
+    pub fn resume_time(until_ms: u64, now_ms: u64) -> String {
+        crate::routine::local::local_tm((until_ms / 1000) as i64).map_or_else(
+            || {
+                format!(
+                    "in {} min",
+                    until_ms.saturating_sub(now_ms).div_ceil(60_000)
+                )
+            },
+            |tm| {
+                let clock = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
+                match until_ms.saturating_sub(now_ms) < 20 * 3_600_000 {
+                    true => clock,
+                    false => format!("{} {} {clock}", MONTHS[tm.tm_mon as usize % 12], tm.tm_mday),
+                }
+            },
+        )
+    }
+
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    /// "45 min", "3 h 10 min", "2 d 4 h".
+    pub fn span(ms: u64) -> String {
+        let minutes = ms / 60_000;
+        match minutes {
+            0 => "less than a minute".into(),
+            1..60 => format!("{minutes} min"),
+            60..1440 => format!("{} h {} min", minutes / 60, minutes % 60),
+            _ => format!("{} d {} h", minutes / 1440, minutes % 1440 / 60),
         }
     }
 }
