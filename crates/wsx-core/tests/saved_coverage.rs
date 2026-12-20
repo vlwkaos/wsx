@@ -101,7 +101,7 @@ const OTHER: &[(&str, usize, &str)] = &[
         "a routine run's result.json: no row yet",
     ),
     (
-        "wsx-core/src/task/pictures.rs",
+        "wsx-core/src/pictures.rs",
         1,
         "a picture's bytes in the task folder",
     ),

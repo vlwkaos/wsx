@@ -1589,7 +1589,7 @@ enum FileRead {
         binary: bool,
         size: u64,
         too_long: bool,
-        kind: Option<wsx_core::task::media::Kind>,
+        kind: Option<wsx_core::media::Kind>,
     },
 }
 
@@ -1645,7 +1645,7 @@ fn read_for_page(root: &crate::sandbox::Root, path: String) -> Outcome<FileRead>
     let file = root.open_file(Path::new(&path)).map_err(sandbox_fault)?;
     let size = file.metadata().map_or(0, |metadata| metadata.len());
     let binary = |path: String, too_long| FileRead::Binary {
-        kind: wsx_core::task::media::Kind::of(&path),
+        kind: wsx_core::media::Kind::of(&path),
         path,
         binary: true,
         size,
@@ -2619,7 +2619,7 @@ mod asset_headers {
 mod saved_files {
     use super::*;
     use std::io::Write;
-    use wsx_core::task::media::Kind;
+    use wsx_core::media::Kind;
 
     fn project(files: &[(&str, Vec<u8>)]) -> (tempfile::TempDir, crate::sandbox::Root) {
         let dir = tempfile::tempdir().unwrap();

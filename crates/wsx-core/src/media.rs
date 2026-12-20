@@ -6,11 +6,11 @@
 //! attached (the web's media store, which this crate cannot read: an upload's item names the
 //! store's file and the web says whether the store still has it).
 
-use super::chat::linked_files;
-use super::chat_host::{Author, ChatEntry, ChatEvent, Short};
-use super::chats;
-use super::store::{contains_bytes, TaskDir, FIRST_READ_BYTES};
 use crate::pictures;
+use crate::task::chat::linked_files;
+use crate::task::chat_host::{Author, ChatEntry, ChatEvent, Short};
+use crate::task::chats;
+use crate::task::store::{contains_bytes, TaskDir, FIRST_READ_BYTES};
 use anyhow::Result;
 use serde::Serialize;
 use std::path::{Component, Path};

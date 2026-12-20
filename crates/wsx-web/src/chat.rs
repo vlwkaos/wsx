@@ -18,13 +18,14 @@ use std::{
 use ts_rs::TS;
 use wsx_core::{
     integration::memory::{Item, ItemKind, Reader, ToolCall, ToolStatus},
+    media::ATTACHMENT_HEADER,
     media_store::Media,
     runtime::{
         AgentExchange, AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeState,
         AgentSessionRefKind, AgentState, Client, Pane, PaneId, Project, Request, Response,
         SessionId, Snapshot, WorktreeId,
     },
-    task::{media::ATTACHMENT_HEADER, now_unix_ms},
+    task::now_unix_ms,
 };
 
 const TIMELINE_ITEMS: usize = 400;
@@ -622,7 +623,7 @@ impl Chat {
     #[allow(dead_code)]
     pub fn granted_file(&self, path: &str, root: &Root, media: &Media) -> Option<Attachment> {
         let relative = PathBuf::from(path);
-        wsx_core::task::media::Kind::of(path)?;
+        wsx_core::media::Kind::of(path)?;
         let entry = self.grant(&relative, root, media, false, true)?;
         let poster = if entry.mime.starts_with("video/") {
             self.grant(&relative.with_extension("jpg"), root, media, false, true)

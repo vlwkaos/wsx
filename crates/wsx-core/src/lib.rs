@@ -14,6 +14,7 @@ pub mod hooks;
 pub mod integration;
 pub mod jsonl_log;
 pub mod local;
+pub mod media;
 pub mod media_store;
 pub mod memory;
 pub mod model;

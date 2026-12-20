@@ -44,7 +44,6 @@ mod chat_older;
 pub mod feed;
 mod lead_names;
 pub mod ledger;
-pub mod media;
 pub mod needs;
 pub mod owner;
 pub mod private_copy;
