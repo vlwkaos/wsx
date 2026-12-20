@@ -1,18 +1,19 @@
 //! `wsx project add`: clone and register a project (docs/tasks.md "Approvals").
 
-use super::approve::{ask_covering, request_of};
 use crate::cli::load_config;
 use crate::runtime_util::print_json;
 use crate::task::args::ProjectCmd;
-use crate::task::{acting_as_chat, project_entry};
+use crate::task::project_entry;
 use anyhow::Result;
 use serde_json::json;
-use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine};
-use wsx_core::task::store;
 use wsx_core::{ops, runtime};
 
 pub(crate) fn project(action: ProjectCmd, project: Option<&str>, json: bool) -> Result<()> {
-    let ProjectCmd::Add { path, clone, said } = action;
+    let ProjectCmd::Add {
+        path,
+        clone,
+        said: _,
+    } = action;
     let mut config = load_config()?;
     // ^ A git URL alone is cloned beside the project this runs from (`ops::clone_place`).
     // ^ A folder never reads as a URL: `/a@b:c` would pass as scp-style `user@host:path`.
@@ -32,26 +33,7 @@ pub(crate) fn project(action: ProjectCmd, project: Option<&str>, json: bool) -> 
         }
         clone => (path, clone),
     };
-    // ^ The refusals come first, so the lead hears them and the owner is never asked for
-    // what would be refused.
-    let folder = ops::check_add_project(&config, &path, clone.as_deref())?;
-    if acting_as_chat() {
-        let (name, main) = project_entry(project)?;
-        let mut request = request_of(ApprovalAction::Project, None, None, None);
-        if let ApprovalLine::Request { path, url, .. } = &mut request {
-            *path = Some(folder.display().to_string());
-            *url = clone.clone();
-        }
-        if ask_covering(
-            &main,
-            &store::project_id(&name, &main),
-            request,
-            said.owner_said,
-            json,
-        )? {
-            return Ok(());
-        }
-    }
+    let _folder = ops::check_add_project(&config, &path, clone.as_deref())?;
     let added = ops::add_project(&mut config, &path, clone.as_deref())?;
     // ^ The config is saved: a daemon that does not answer learns of the project from the
     // next client that synchronizes.

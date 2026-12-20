@@ -4,7 +4,7 @@
 use crate::runtime_util::print_json;
 use crate::task::args::WorkflowCmd;
 use crate::task::claude::{config_root, shown_prompt, stored_prompt};
-use crate::task::{acting_as_chat, project_entry};
+use crate::task::project_entry;
 use anyhow::Result;
 use serde_json::json;
 use std::path::PathBuf;
@@ -37,18 +37,11 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
             global,
             said: _,
         } => {
-            let main = if global && !acting_as_chat() {
+            let main = if global {
                 main_of(global)?
             } else {
                 Some(project_entry(project)?.1)
             };
-            // ^ A chat's command runs outside its boundary, and `show` prints what was stored: a
-            // path would read it a file it may not. Its own shell opens the file for `-`.
-            if acting_as_chat() && prompt.names_file() {
-                anyhow::bail!(
-                    "a chat gives the prompt on standard input: `--prompt-file - < <file>`; nothing was written"
-                );
-            }
             let root = root_of(&main)?;
             let step = WorkflowStep {
                 name,

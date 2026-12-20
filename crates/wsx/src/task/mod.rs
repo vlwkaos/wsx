@@ -65,7 +65,6 @@ pub fn run(command: ProjectGroup, common: Common) -> Result<()> {
         ProjectGroup::Stop { off } => stop_all(project, off, json),
         ProjectGroup::Manage(action) => self::project(action, project, json),
         ProjectGroup::Workflow { action } => cmd::workflow::workflow(action, project, json),
-        ProjectGroup::Run { cwd, why, argv } => cmd::run::ask(project, cwd, why, argv, json),
         ProjectGroup::Routine {
             mut action,
             owner_said,

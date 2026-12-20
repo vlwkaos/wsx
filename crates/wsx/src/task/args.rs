@@ -3,7 +3,6 @@
 
 use crate::cli::{PromptSource, RoutineCmd};
 use clap::Subcommand;
-use std::path::PathBuf;
 
 /// `--owner-said <id>` on an action that needs the owner's approval (docs/tasks.md "Approvals").
 #[derive(clap::Args)]
@@ -124,19 +123,6 @@ pub enum ProjectGroup {
         /// End the stop now
         #[arg(long)]
         off: bool,
-    },
-    /// Ask the owner to run one command outside the boundary, in a session pane the owner can
-    /// watch and type into (sudo); its exit and last lines come back (docs/tasks.md "Approved runs")
-    Run {
-        /// The folder it runs in (default: where this command runs)
-        #[arg(long, value_name = "DIR")]
-        cwd: Option<PathBuf>,
-        /// Why: shown to the owner with the command
-        #[arg(long, value_name = "TEXT")]
-        why: Option<String>,
-        /// The command and its arguments, run as given (no shell): `wsx project run -- killall X`
-        #[arg(required = true, last = true, value_name = "COMMAND")]
-        argv: Vec<String>,
     },
     /// The worker's turns (tasks.workflow.steps): show them or change one (docs/tasks.md "Workflow")
     Workflow {
