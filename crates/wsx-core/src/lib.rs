@@ -29,4 +29,5 @@ pub mod secret;
 pub mod skill;
 pub mod stale;
 pub mod task;
+pub mod workspace;
 pub mod workstream;

@@ -12,8 +12,7 @@ use super::record::{self, Record, Status, EXCERPT_CHARS};
 use super::store::{Error, Store};
 use crate::config::global::{GlobalConfig, MemoryConfig, MemoryEngine};
 use crate::process::{run_bounded, Bound, Options, Stderr};
-use crate::task::chat_host::QUOTE_REF;
-use crate::task::text::first_line;
+use crate::workspace::first_line;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -244,9 +243,7 @@ pub(super) fn line_hit(
 ) -> Hit {
     let project = target.name.as_str();
     // ^ The repo's main chat is the lead's: its hits carry no chat name and can be quoted by id.
-    let main = crate::task::store::main_chat(&target.project_id);
-    let chat =
-        Some(doc.chat.as_str()).filter(|chat| !chat.is_empty() && main.as_deref() != Some(chat));
+    let chat = Some(doc.chat.as_str()).filter(|chat| !chat.is_empty());
     let reference = match (doc.kind, doc.id, doc.task) {
         (index::Kind::Message | index::Kind::Reply, Some(id), _) => match chat {
             Some(chat) => format!("{project}:{chat}:{id}"),
@@ -278,7 +275,7 @@ pub(super) fn line_hit(
     if let (index::Kind::Message | index::Kind::Reply, Some(id), None, true) =
         (doc.kind, doc.id, chat, current == Some(project))
     {
-        extra.insert("quote".into(), format!("{QUOTE_REF}{id}").into());
+        extra.insert("quote".into(), format!("> message {id}").into());
     }
     Hit {
         slug: reference,

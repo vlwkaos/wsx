@@ -14,8 +14,7 @@ use crate::config::global::SkillsConfig;
 use crate::fs_util::{private_dir, write_atomic, AtomicWrite};
 use crate::jsonl_log::JsonlLog;
 use crate::memory::{self, Error, Kind, Status};
-use crate::task::now_unix_ms;
-use crate::task::store::{self as task_store, TaskDir};
+use crate::workspace::now_unix_ms;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
@@ -140,7 +139,7 @@ impl SkillStore {
         settings: SkillsConfig,
         reserved: Vec<String>,
     ) -> Result<Self> {
-        let dir = task_store::project_dir(project_id)
+        let dir = crate::workspace::project_data_dir(project_id)
             .map_err(|e| Error::Usage(e.to_string()))?
             .join("skills");
         Ok(Self {
@@ -316,9 +315,15 @@ impl SkillStore {
     fn check_sources(&self, sources: &[String], min: usize) -> Result<()> {
         for source in sources {
             if let Some(n) = source.strip_prefix("task:") {
-                task_store::parse_task_number(n)
-                    .and_then(|n| TaskDir::open(&self.project_id, n))
+                let number = crate::workspace::parse_task_number(n)
                     .map_err(|e| Error::Usage(format!("{source}: {e}")))?;
+                let exists = crate::workspace::proposal_exists(&self.project_id, number)
+                    .map_err(|e| Error::Usage(format!("{source}: {e:#}")))?;
+                if !exists {
+                    return usage(format!(
+                        "{source}: no proposal of this project has that number"
+                    ));
+                }
             } else if !source
                 .strip_prefix("msg:")
                 .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))

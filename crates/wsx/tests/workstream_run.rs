@@ -142,7 +142,7 @@ impl Drop for Env {
 #[test]
 fn cutover_then_workstream_run_drives_a_real_fake_adapter_turn() {
     let env = Env::new();
-    let project_id = wsx_core::task::store::project_id("demo", &env.project);
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
     let task_dir = env.root.join("state/tasks").join(&project_id).join("7");
     fs::create_dir_all(&task_dir).unwrap();
     fs::write(
@@ -245,7 +245,7 @@ fn cutover_then_workstream_run_drives_a_real_fake_adapter_turn() {
 #[test]
 fn coordinator_lead_turn_answers_front_messages_through_a_real_fake_adapter() {
     let env = Env::new();
-    let project_id = wsx_core::task::store::project_id("demo", &env.project);
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
     let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
     assert_eq!(cutover["migrated"], false);
     let plan = env.wsx_json(&["workstream", "plan", "--json"]);

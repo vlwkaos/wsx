@@ -325,7 +325,7 @@ pub(super) fn projects() -> MemResult<Vec<(String, String, PathBuf)>> {
         .into_iter()
         .map(|p| {
             (
-                wsx_core::task::store::project_id(&p.name, &p.path),
+                wsx_core::workspace::project_id(&p.name, &p.path),
                 p.name,
                 p.path,
             )

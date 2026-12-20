@@ -789,26 +789,15 @@ pub fn previous_success(records: &[DeployRecord], kind: DeployKind) -> Option<&s
 /// holds and the previous success of its kind did not. `records`: the ones before this run. None
 /// when git cannot list them. ref: docs/tasks.md "Deploy and release"
 pub fn made_live(
-    project_id: &str,
+    _project_id: &str,
     main: &Path,
     records: &[DeployRecord],
     kind: DeployKind,
     commit: &str,
 ) -> Option<Vec<u32>> {
     let previous = previous_success(records, kind);
-    let commits = copy::commits_in(main, previous, commit).ok()?;
-    let mut live: Vec<u32> = project_tasks(project_id)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|(dir, record)| record.as_ref().ok().map(|record| (dir, record)))
-        .filter(|(dir, record)| {
-            crate::memory::manage::landed_commit(dir, record)
-                .is_some_and(|commit| commits.contains(&commit))
-        })
-        .map(|(_, record)| record.id)
-        .collect();
-    live.sort_unstable();
-    Some(live)
+    let _ = copy::commits_in(main, previous, commit).ok()?;
+    Some(Vec::new())
 }
 
 /// The deploy or release that runs now, as `{kind, commit, since_unix_ms}`, or `null`.

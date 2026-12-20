@@ -153,9 +153,15 @@ impl Routine {
             ));
         }
         if let Some(to) = &self.to {
-            if crate::task::chats::checked_name(to).is_err() {
+            let mut chars = to.chars();
+            let valid = chars.next().is_some_and(|first| first.is_ascii_lowercase())
+                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                && to.len() <= 40
+                && to != "manager"
+                && !to.starts_with("repo-");
+            if !valid {
                 return Err(RoutineError::validation(format!(
-                    "to must be a chat name, not {to:?}"
+                    "to must be a lowercase target name, not {to:?}"
                 )));
             }
         }

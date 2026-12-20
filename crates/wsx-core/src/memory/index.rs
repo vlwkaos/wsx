@@ -1,63 +1,33 @@
-//! The built-in index: what can be searched and how it scores. The chats, the lead's notes
-//! and each task's title, story and results. One digest per project keeps the words of what was
-//! said, not the tool noise; it is built from the logs, caught up on read and rebuilt on request.
-//! `backend` ranks it (`rank`) alone for `wsx chat search` and with the memory records for
-//! `wsx memory search`. ref: docs/tasks.md "Search", docs/memory.md "Search"
+//! The built-in memory search index over the unified workstream store. It reads each project's
+//! Front and workstream messages plus proposals from `workstreams/projects/<id>.json`; no legacy
+//! task or chat folder is consulted.
 
 use super::manage::clip_to;
-use crate::task::chat_host::{says_nothing, Author, ChatEntry, ChatEvent, Quote};
-use crate::task::store::{
-    self, contains_bytes, ChatDir, TaskDir, FIRST_READ_BYTES, LOG_FILE, RECORD_FILE, RESULT_FILE,
-};
-use crate::task::{chats, history, view};
+use crate::workspace;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-/// The project's search digest, rebuilt from the logs when it is missing.
-pub(crate) const DIGEST_FILE: &str = "search.jsonl";
-const LOCK_FILE: &str = "search.lock";
-/// A record keeps this much of a text; the log and the task keep the rest.
 const MAX_TEXT_BYTES: usize = 4096;
-/// A `History` record keeps this much of a line; the log keeps the rest.
 const MAX_HISTORY_BYTES: usize = 1024;
-/// The longest note file read.
-const MAX_NOTES_BYTES: u64 = 2 * 1024 * 1024;
-/// The longest digest read: past it the search says to reindex or to build the inverted index
-/// ("Search" in docs/tasks.md names the trigger).
-const MAX_DIGEST_BYTES: u64 = 1 << 30;
 const BM25_K1: f64 = 1.2;
 const BM25_B: f64 = 0.75;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// An owner's, another lead's or a chat's message.
     Message,
-    /// A chat's reply that says something.
     Reply,
-    /// A task's title and prompt.
     Task,
-    /// A task's latest result: summary, memo, decisions, what is left open.
     Result,
-    /// A line of a task's story: an add or a steer, a turn's result, a revision, its checks, a
-    /// stop, its landing or close (`history::line`); read from the task's log.
     History,
-    /// A line of the lead's `notes/decisions.md`; read from the file, never kept. Not while the
-    /// file is a view of the records: they are searched themselves.
     Decision,
-    /// A line of the lead's `notes/context.md`; read from the file.
     Memo,
-    /// The newest id a catch-up scanned, so the next one stops there; no text.
     Mark,
 }
 
 impl Kind {
-    /// The kinds a search can return and `--kind` takes.
     pub const ALL: [Kind; 7] = [
         Self::Message,
         Self::Reply,
@@ -82,11 +52,9 @@ impl Kind {
     }
 }
 
-/// One searchable record, a line of a digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Doc {
     pub kind: Kind,
-    /// The chat it belongs to; none is the lead's.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub chat: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,13 +66,11 @@ pub(super) struct Doc {
     pub by: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
-    /// A `History` line: the byte offset after it in the task's log, so a catch-up reads the log
-    /// from the newest one it has.
-    #[serde(default, skip_serializing_if = "crate::task::chat_host::is_zero")]
+    #[serde(default, skip_serializing_if = "workspace::is_zero")]
     pub end: u64,
 }
 
-/// A project to search: its registered name and its store id.
+/// A project to search: its registered name and its unified store id.
 #[derive(Debug, Clone)]
 pub struct Target {
     pub name: String,
@@ -129,18 +95,15 @@ pub fn terms(words: &str) -> Result<Vec<String>> {
 /// The distinct lowercase words of a text, cut as the query is.
 pub fn tokens(text: &str) -> HashSet<String> {
     let mut tokens = HashSet::new();
-    each_token(&text.to_lowercase(), |token| {
+    let text = text.to_lowercase();
+    each_token(&text, |token| {
         tokens.insert(token.to_string());
     });
     tokens
 }
 
-/// The BM25 score of every text that holds a term, as `(score, position)`, unsorted.
 pub struct Ranked {
     pub scored: Vec<(f64, usize)>,
-    /// What a text could score at most for these terms in this corpus (the tf limit of every
-    /// term, length 0). A score over it is in 0..1; the idf of a term depends on the corpus, so
-    /// the bound of one corpus is no bound of another.
     pub bound: f64,
 }
 
@@ -150,8 +113,6 @@ pub fn rank<'a>(texts: impl Iterator<Item = &'a str>, terms: &[String]) -> Ranke
         .enumerate()
         .map(|(i, t)| (t.as_str(), i))
         .collect();
-    // ^ First pass: each text's length and its count of every term; the second scores them
-    // with the term frequencies of all texts together.
     let mut seen: Vec<(usize, usize, Vec<u32>)> = Vec::new();
     let mut df = vec![0u32; terms.len()];
     let mut total = 0usize;
@@ -198,44 +159,26 @@ pub fn rank<'a>(texts: impl Iterator<Item = &'a str>, terms: &[String]) -> Ranke
     Ranked { scored, bound }
 }
 
-/// The file a doc was read from, for the `path` of a memory hit; empty when its folder is gone.
-pub(super) fn source_path(project_id: &str, doc: &Doc) -> String {
-    let path = match (doc.kind, doc.task) {
-        (Kind::Message | Kind::Reply, _) => ChatDir::existing(&doc.chat)
-            .ok()
-            .flatten()
-            .map(|dir| dir.path.join(LOG_FILE)),
-        (Kind::Decision | Kind::Memo, _) => ChatDir::main(project_id).ok().flatten().map(|dir| {
-            dir.path.join("notes").join(match doc.kind {
-                Kind::Decision => "decisions.md",
-                _ => "context.md",
-            })
-        }),
-        (kind, Some(task)) => TaskDir::open(project_id, task).ok().map(|dir| {
-            dir.file(match kind {
-                Kind::Task => RECORD_FILE,
-                Kind::Result => RESULT_FILE,
-                _ => LOG_FILE,
-            })
-        }),
-        _ => None,
-    };
-    path.map_or_else(String::new, |p| p.display().to_string())
+/// The unified project JSON that holds a doc.
+pub(super) fn source_path(project_id: &str, _doc: &Doc) -> String {
+    workspace::workstreams_root()
+        .join("projects")
+        .join(format!("{project_id}.json"))
+        .display()
+        .to_string()
 }
 
-/// Where task `task` is now, for a hit that names it; none when its files are gone.
+/// Where proposal `task` is now, for a hit that names it.
 pub(super) fn outcome(target: &Target, task: u32) -> Option<String> {
-    let dir = TaskDir::open(&target.project_id, task).ok()?;
-    Some(history::outcome(&dir, &dir.read_record().ok()?))
+    let state = workspace::load_workstream(&target.project_id).ok()??;
+    let proposal = state.proposal(task as u64)?;
+    serde_json::to_value(proposal.state)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
 }
 
-/// Calls `f` with each word of lowercase `text`: a run of letters and digits is one token; a
-/// run of Han, Kana or Hangul gives each pair of neighbours (a lone character gives itself),
-/// as these scripts have no spaces and a word carries particles. The query is cut the same way.
 fn each_token<'a>(text: &'a str, mut f: impl FnMut(&'a str)) {
     let mut word: Option<usize> = None;
-    // ^ The start and the length in characters of the current CJK run, and where its last
-    // character begins.
     let mut run: Option<(usize, usize, usize)> = None;
     let close_run =
         |run: &mut Option<(usize, usize, usize)>, end: usize, f: &mut dyn FnMut(&'a str)| {
@@ -277,407 +220,81 @@ fn is_cjk(c: char) -> bool {
         | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF)
 }
 
-fn remove(path: &std::path::Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(error).with_context(|| format!("cannot remove {}", path.display()))
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Drop the project's digest: the next search reads the logs again.
-pub(crate) fn drop_digest(project_id: &str) -> Result<()> {
-    remove(&store::project_dir(project_id)?.join(DIGEST_FILE))
-}
-
-/// Every record of the project: its digest, caught up with the logs and the task files, and
-/// its notes. `reindex` drops the digest first. `records_apart`: a notes file that is a view of the
-/// records is left out, as the caller ranks the records itself.
-pub(super) fn gather(target: &Target, reindex: bool, records_apart: bool) -> Result<Vec<Doc>> {
-    let dir = store::project_dir(&target.project_id)?;
-    if !std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
-        return Ok(Vec::new());
-    }
-    // ^ One catch-up at a time per project; the lock holds until the file closes.
-    let _lock = store::open_locked(
-        &dir.join(LOCK_FILE),
-        OpenOptions::new().write(true).create(true),
-    )?;
-    let path = dir.join(DIGEST_FILE);
-    if reindex {
-        remove(&path)?;
-    }
-    let (mut docs, torn) = load(&path)?;
-    let mut fresh = Vec::new();
-    catch_up_chats(&target.project_id, &docs, &mut fresh)?;
-    catch_up_tasks(&target.project_id, &docs, &mut fresh)?;
-    if !fresh.is_empty() {
-        let mut bytes = Vec::new();
-        // ^ A crash can leave a line cut: the next record starts on a line of its own.
-        if torn {
-            bytes.push(b'\n');
-        }
-        for doc in &fresh {
-            serde_json::to_writer(&mut bytes, doc)?;
-            bytes.push(b'\n');
-        }
-        store::open_nofollow(&path, OpenOptions::new().append(true).create(true))?
-            .write_all(&bytes)
-            .with_context(|| format!("cannot append to {}", path.display()))?;
-        docs.extend(fresh);
-        supersede(&mut docs);
-    }
-    docs.retain(|doc| doc.kind != Kind::Mark);
-    docs.extend(notes(&target.project_id, records_apart));
-    Ok(docs)
-}
-
-/// The digest's records, and whether its last line is cut. A line that does not parse is
-/// skipped.
-fn load(path: &Path) -> Result<(Vec<Doc>, bool)> {
-    let Some(bytes) = store::read_bounded_if_exists(path, MAX_DIGEST_BYTES).context(
-        "cannot read the search digest (too large? `wsx chat search --reindex` builds it again)",
-    )?
-    else {
-        return Ok((Vec::new(), false));
-    };
-    let mut docs: Vec<Doc> = bytes
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect();
-    supersede(&mut docs);
-    Ok((docs, bytes.last().is_some_and(|last| *last != b'\n')))
-}
-
-/// A task's newest title record and newest result record replace the older ones.
-fn supersede(docs: &mut Vec<Doc>) {
-    let mut last: HashMap<(Kind, u32), usize> = HashMap::new();
-    for (at, doc) in docs.iter().enumerate() {
-        if let (Kind::Task | Kind::Result, Some(task)) = (doc.kind, doc.task) {
-            last.insert((doc.kind, task), at);
-        }
-    }
-    let mut at = 0;
-    docs.retain(|doc| {
-        at += 1;
-        match (doc.kind, doc.task) {
-            (Kind::Task | Kind::Result, Some(task)) => last[&(doc.kind, task)] == at - 1,
-            _ => true,
-        }
-    });
-}
-
-/// The lead's and each chat's messages and replies newer than the digest holds. Ids grow,
-/// so the read from the log's end stops at the newest one it has.
-fn catch_up_chats(project_id: &str, docs: &[Doc], fresh: &mut Vec<Doc>) -> Result<()> {
-    // ^ A private chat is no doc: the index is read by every agent (docs/tasks.md "Private chats").
-    for dir in chats::all(project_id)
-        .into_iter()
-        .filter(|dir| !chats::is_private(dir))
-    {
-        let chat = dir.chat.clone();
-        let seen = docs
-            .iter()
-            .filter(|doc| doc.chat == chat)
-            .filter_map(|doc| doc.id)
-            .max();
-        let log = dir.read_back_where(
-            FIRST_READ_BYTES,
-            |line| {
-                contains_bytes(line, br#""kind":"message""#)
-                    || contains_bytes(line, br#""kind":"reply""#)
-            },
-            |log| {
-                seen.is_some_and(|seen| {
-                    log.iter()
-                        .any(|entry| entry.id().is_some_and(|id| id <= seen))
-                })
-            },
-        )?;
-        let mut top = seen;
-        for entry in &log {
-            let Some(id) = entry.id().filter(|id| seen.is_none_or(|seen| *id > seen)) else {
-                continue;
-            };
-            top = top.max(Some(id));
-            fresh.extend(chat_doc(entry, &chat));
-        }
-        if top != seen
-            && !fresh
-                .last()
-                .is_some_and(|doc| doc.chat == chat && doc.id == top)
-        {
-            fresh.push(Doc {
-                kind: Kind::Mark,
-                chat,
-                id: top,
-                task: None,
-                at: 0,
-                by: String::new(),
-                text: String::new(),
-                end: 0,
-            });
-        }
-    }
+/// Drop the derived digest; the unified store makes search read current state directly.
+pub(crate) fn drop_digest(_project_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The record of a chat entry: what the owner, a chat or a chat said, and a reply that says
-/// something. Wsx's events, recaps and quiet posts are not conversation.
-fn chat_doc(entry: &ChatEntry, chat: &str) -> Option<Doc> {
-    let (kind, id, by, text, check) = match &entry.event {
-        ChatEvent::Message {
-            id,
-            from,
-            text,
-            quote,
-            ..
-        } => {
-            let by = match from {
-                Author::Owner => "owner".to_string(),
-                Author::Peer { from, .. } => from.label(false),
-                Author::Events | Author::Recap => return None,
-            };
-            let check = match quote {
-                Some(Quote::Check { check }) => Some(check.as_str()),
-                _ => None,
-            };
-            (Kind::Message, *id, by, text, check)
-        }
-        ChatEvent::Reply {
-            id,
-            text,
-            quiet: false,
-            ..
-        } if !says_nothing(text) => {
-            let by = Some(chat)
-                .filter(|chat| !chat.is_empty())
-                .unwrap_or("manager");
-            (Kind::Reply, *id, by.to_string(), text, None)
-        }
-        _ => return None,
+/// Read the searchable docs of a project from the unified workstream store.
+pub(super) fn gather(target: &Target, _reindex: bool, _records_apart: bool) -> Result<Vec<Doc>> {
+    let Some(state) = workspace::load_workstream(&target.project_id)
+        .with_context(|| format!("cannot read workstream state for {}", target.project_id))?
+    else {
+        return Ok(Vec::new());
     };
-    // ^ The item an owner's reply answers is part of what it says: `c4` finds it.
-    let body = text.trim();
-    let body = &match check {
-        Some(item) if !body.is_empty() => format!("{body} ({item})"),
-        _ => body.to_string(),
-    };
-    (!body.is_empty()).then(|| Doc {
-        kind,
-        chat: chat.to_string(),
-        id: Some(id),
-        task: None,
-        at: entry.unix_ms,
-        by,
-        text: clip(body),
-        end: 0,
-    })
-}
-
-/// Each task's title and prompt once, and its result again when `result.json` is newer than the
-/// record kept.
-fn catch_up_tasks(project_id: &str, docs: &[Doc], fresh: &mut Vec<Doc>) -> Result<()> {
-    let kept: HashMap<(Kind, u32), &Doc> = docs
-        .iter()
-        .filter_map(|doc| Some(((doc.kind, doc.task?), doc)))
-        .collect();
-    // ^ Per task, how far its log is read: the end of the newest line kept.
-    let mut scanned: HashMap<u32, u64> = HashMap::new();
-    for doc in docs.iter().filter(|doc| doc.kind == Kind::History) {
-        if let Some(task) = doc.task {
-            let end = scanned.entry(task).or_default();
-            *end = (*end).max(doc.end);
-        }
-    }
-    for task in store::task_numbers(project_id)? {
-        let Ok(dir) = TaskDir::open(project_id, task) else {
+    let mut docs = Vec::new();
+    for message in &state.messages {
+        let text = clip(&message.body, MAX_TEXT_BYTES);
+        if text.trim().is_empty() {
             continue;
+        }
+        let kind = match message.author {
+            crate::workstream::Author::Lead => Kind::Reply,
+            _ => Kind::Message,
         };
-        catch_up_history(&dir, task, scanned.get(&task).copied().unwrap_or(0), fresh);
-        if !kept.contains_key(&(Kind::Task, task)) {
-            if let Ok(record) = dir.read_record() {
-                let title = view::title(&dir, &record).unwrap_or_default();
-                let prompt = dir.prompt().ok().flatten().unwrap_or_default();
-                fresh.push(Doc {
-                    kind: Kind::Task,
-                    chat: String::new(),
-                    id: None,
-                    task: Some(task),
-                    at: record.created_unix_ms,
-                    by: "task".into(),
-                    text: clip(&format!("{title}\n{prompt}")),
-                    end: 0,
-                });
+        let by = match &message.author {
+            crate::workstream::Author::Owner => "owner".to_string(),
+            crate::workstream::Author::Lead => "lead".to_string(),
+            crate::workstream::Author::Worker { workstream } => format!("worker#{workstream}"),
+            crate::workstream::Author::Peer { label } => label.clone(),
+            crate::workstream::Author::SharedPrivate { workstream } => {
+                format!("shared#{workstream}")
             }
-        }
-        let Ok(meta) = std::fs::metadata(dir.file(RESULT_FILE)) else {
-            continue;
+            crate::workstream::Author::System => "wsx".to_string(),
         };
-        let at = (meta.mtime() as u64) * 1000 + (meta.mtime_nsec() as u64) / 1_000_000;
-        let old = kept.get(&(Kind::Result, task));
-        if old.is_some_and(|old| old.at >= at) {
-            continue;
+        docs.push(Doc {
+            kind,
+            chat: String::new(),
+            id: Some(message.id),
+            task: None,
+            at: message.created_ms,
+            by,
+            text,
+            end: 0,
+        });
+    }
+    for proposal in &state.proposals {
+        let title = clip(&proposal.title, MAX_TEXT_BYTES);
+        if !title.trim().is_empty() {
+            docs.push(Doc {
+                kind: Kind::Task,
+                chat: String::new(),
+                id: None,
+                task: Some(proposal.id as u32),
+                at: proposal.created_ms,
+                by: "proposal".into(),
+                text: title,
+                end: 0,
+            });
         }
-        let text = view::read_result(&dir)
-            .map(|value| result_text(&value))
-            .unwrap_or_default();
-        if !text.is_empty() && old.is_none_or(|old| old.text != text) {
-            fresh.push(Doc {
+        let summary = clip_to(&proposal.summary, MAX_TEXT_BYTES);
+        if !summary.trim().is_empty() {
+            docs.push(Doc {
                 kind: Kind::Result,
                 chat: String::new(),
                 id: None,
-                task: Some(task),
-                at,
-                by: "task".into(),
-                text,
+                task: Some(proposal.id as u32),
+                at: proposal.updated_ms,
+                by: "proposal".into(),
+                text: clip(&summary, MAX_HISTORY_BYTES),
                 end: 0,
             });
         }
     }
-    Ok(())
+    let _ = Path::new(".");
+    Ok(docs)
 }
 
-/// The lines of the task's story that its log holds past `from`. A log that is not longer has
-/// nothing new (one stat); progress lines are skipped by their bytes, before any parse.
-fn catch_up_history(dir: &TaskDir, task: u32, from: u64, fresh: &mut Vec<Doc>) {
-    const KINDS: [&[u8]; 9] = [
-        br#""kind":"created""#,
-        br#""kind":"message""#,
-        br#""kind":"result""#,
-        br#""kind":"revision""#,
-        br#""kind":"checks""#,
-        br#""kind":"landed""#,
-        br#""kind":"closed""#,
-        br#""kind":"stopped""#,
-        br#""kind":"land_stopped""#,
-    ];
-    let Ok(entries) = dir.read_log_since(from, |line| {
-        // ^ `unix_ms` comes first, so the kind is in the first bytes: a long progress line is not scanned.
-        let head = &line[..line.len().min(64)];
-        KINDS.iter().any(|kind| contains_bytes(head, kind))
-    }) else {
-        return;
-    };
-    for (end, entry) in entries {
-        // ^ The prompt is the task's own record, with its title.
-        let Some((label, text)) =
-            history::line(&entry.event).filter(|(label, _)| *label != "prompt")
-        else {
-            continue;
-        };
-        fresh.push(Doc {
-            kind: Kind::History,
-            chat: String::new(),
-            id: None,
-            task: Some(task),
-            at: entry.unix_ms,
-            by: label.into(),
-            text: clip_to(&text, MAX_HISTORY_BYTES),
-            end,
-        });
-    }
-}
-
-/// The summary, memo, decisions and open points of a `result.json`.
-fn result_text(value: &serde_json::Value) -> String {
-    let result = value.get("result").unwrap_or(value);
-    let text = |key: &str| result.get(key).and_then(|v| v.as_str()).unwrap_or_default();
-    let mut lines = vec![text("summary").to_string(), text("memo").to_string()];
-    for decision in result
-        .get("decisions")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-    {
-        let part = |key: &str| {
-            decision
-                .get(key)
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-        };
-        lines.push(format!("{}: {}", part("choice"), part("reason")));
-    }
-    for open in result
-        .get("left_open")
-        .and_then(|v| v.as_array())
-        .into_iter()
-        .flatten()
-    {
-        lines.push(open.as_str().unwrap_or_default().to_string());
-    }
-    lines.retain(|line| !line.trim().is_empty() && line.trim() != ":");
-    clip(&lines.join("\n"))
-}
-
-/// The lead's decisions and memo lines, read from the notes as they are now: the files stay,
-/// and a line the lead merged or fixed is not found in its old form.
-fn notes(project_id: &str, records_apart: bool) -> Vec<Doc> {
-    let Ok(Some(dir)) = ChatDir::main(project_id) else {
-        return Vec::new();
-    };
-    let mut docs = Vec::new();
-    // ^ A view of the records: `wsx chat search` reads its lines, `wsx memory search` the records.
-    let views = match records_apart {
-        true => super::manage::rendered_names(project_id),
-        false => Vec::new(),
-    };
-    for (name, kind) in [("decisions.md", Kind::Decision), ("context.md", Kind::Memo)] {
-        if views.iter().any(|view| view == name) {
-            continue;
-        }
-        let path = dir.path.join("notes").join(name);
-        let Ok(Some(bytes)) = store::read_bounded_if_exists(&path, MAX_NOTES_BYTES) else {
-            continue;
-        };
-        let modified = std::fs::metadata(&path).map_or(0, |meta| meta.mtime() as u64 * 1000);
-        for line in String::from_utf8_lossy(&bytes).lines() {
-            let Some(text) = line
-                .strip_prefix("- ")
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-            else {
-                continue;
-            };
-            let task = text
-                .strip_prefix('#')
-                .and_then(|rest| rest.split_once(':'))
-                .and_then(|(n, _)| n.parse().ok());
-            docs.push(Doc {
-                kind,
-                chat: String::new(),
-                id: None,
-                task,
-                at: text.split(' ').next().and_then(day_ms).unwrap_or(modified),
-                by: "notes".into(),
-                text: clip(text),
-                end: 0,
-            });
-        }
-    }
-    docs
-}
-
-/// `YYYY-MM-DD` as the unix ms of that day's start (UTC).
-pub(super) fn day_ms(date: &str) -> Option<u64> {
-    let mut parts = date.splitn(3, '-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: i64 = parts.next()?.parse().ok()?;
-    let day: i64 = parts.next()?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    // ^ Days from the civil date (Howard Hinnant's algorithm).
-    let year = year - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let of_year = year - era * 400;
-    let of_day = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let of_era = of_year * 365 + of_year / 4 - of_year / 100 + of_day;
-    let days = era * 146_097 + of_era - 719_468;
-    u64::try_from(days * 86_400_000).ok()
-}
-
-fn clip(text: &str) -> String {
-    clip_to(text, MAX_TEXT_BYTES)
+fn clip(text: &str, max: usize) -> String {
+    clip_to(text, max)
 }

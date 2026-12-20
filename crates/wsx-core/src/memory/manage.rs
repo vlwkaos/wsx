@@ -7,13 +7,7 @@ use super::backend::{record_hit, searchable, Hit};
 use super::index;
 use super::record::{Kind, Record, Status};
 use super::store::{usage, Error, NewRecord, Patch, Store};
-use crate::task::chat::{read_chat, Window};
-use crate::task::chat_host::{Author, ChatEvent};
-use crate::task::chats;
-use crate::task::store::{read_bounded_if_exists, write_note, ChatDir, TaskDir};
-use crate::task::text::day_of;
-use crate::task::view::clip;
-use crate::task::{Actor, LogEvent, TaskRecord, TaskState};
+use crate::workspace::{clip, day_of, read_bounded_if_exists, write_note};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -265,14 +259,6 @@ fn inspect(store: &Store, notes: &Path, records: &[Record]) -> Result<Vec<Seen>,
     Ok(seen)
 }
 
-/// The notes files of a project that are views of its records. The index reads the records for
-/// them, so it leaves their lines out.
-pub(super) fn rendered_names(project_id: &str) -> Vec<String> {
-    crate::task::store::project_dir(project_id)
-        .map(|dir| hashes_in(&dir.join("memory")).into_keys().collect())
-        .unwrap_or_default()
-}
-
 /// The views that were edited by hand since they were rendered; writes nothing.
 pub fn drift(store: &Store) -> Result<Vec<Drift>, Error> {
     let Some(notes) = store.notes_dir() else {
@@ -325,20 +311,6 @@ pub(crate) fn clip_to(text: &str, max: usize) -> String {
     text[..end].to_string()
 }
 
-/// The commit a task landed with, when it has landed: what `capture` stores with the paths of
-/// its diff (the record's `paths`).
-pub fn landed_commit(dir: &TaskDir, record: &TaskRecord) -> Option<String> {
-    if record.state != TaskState::Landed {
-        return None;
-    }
-    dir.last_event(|event| match event {
-        LogEvent::Landed { commit } => Some(commit.clone()),
-        _ => None,
-    })
-    .ok()
-    .flatten()
-}
-
 // ^ The write path: the records first, then the views. A view that cannot be written is a
 // notice, not a failure: the record is stored and the next write renders again.
 
@@ -366,32 +338,18 @@ fn check_words(store: &Store, new: &NewRecord, words: &str) -> Result<(), Error>
     let Some((project, _)) = store.project_ids() else {
         return usage("--words needs a project scope");
     };
-    let actor = Actor::from_env();
-    let dir = io(ChatDir::existing_in(project, actor.chat()))?;
-    if let (Some(chat), Some(dir)) = (actor.chat(), &dir) {
-        // ^ A chat records a rule only in the scope of a repo it is part of.
-        if !chats::repos(dir).iter().any(|repo| repo == project) {
-            return usage(format!("chat {chat} is not part of project {project}"));
-        }
-    }
-    let entries = match dir {
-        Some(dir) => io(read_chat(&dir, &Window::new(None, None, Some(id))))?,
-        None => Vec::new(),
-    };
-    let squeeze = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
-    let said = entries.iter().find_map(|entry| match &entry.event {
-        ChatEvent::Message {
-            id: at,
-            from: Author::Owner,
-            text,
-            ..
-        } if *at == id => Some(squeeze(text)),
-        _ => None,
+    let state = crate::workspace::load_workstream(project)
+        .map_err(|e| Error::Store(format!("{e:#}")))?
+        .ok_or_else(|| Error::Store(format!("no workstream state for {project}")))?;
+    let squeeze = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = state.messages.iter().find_map(|message| {
+        (message.id == id && message.author == crate::workstream::Author::Owner)
+            .then(|| squeeze(&message.body))
     });
     match said {
         Some(said) if said.contains(&squeeze(words)) => Ok(()),
         Some(_) => usage(format!("those words are not in the owner's message {id}")),
-        None => usage(format!("no message {id} of the owner in this chat")),
+        None => usage(format!("no message {id} of the owner in this project")),
     }
 }
 
@@ -594,14 +552,10 @@ pub fn supersede(
 
 // ^ The deletion rule: wsx deletes what is past, no lead decides. ref: docs/memory.md "Deletion"
 
-/// The prefix of a task's handoff notes record: `rotation-<n>-<digest>` (`add_episode`).
-const ROTATION: &str = "rotation-";
 /// The prefix of a chat handover record, which no release stores any more.
 const HANDOVER: &str = "handover-";
 /// Files of the project folder that no code reads any more.
-const PROJECT_LEFTOVERS: [&str; 2] = ["trial.lock", "grants.json"];
 /// Files of a chat's notes folder that are no view any more.
-const NOTES_LEFTOVERS: [&str; 2] = ["decisions-archive.md", "context-archive.md"];
 /// The longest `git ls-tree` answer read for the fact rule (the paths of one commit).
 const MAX_TREE_BYTES: usize = 32 << 20;
 const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -631,54 +585,21 @@ pub struct Swept {
 /// host runs it at its start and each time a task ends. ref: docs/memory.md "Deletion"
 pub fn sweep(store: &Store, land: Option<&Land>) -> Result<Swept, Error> {
     let project = store.project_ids().map(|(id, _)| id.to_string());
-    let mut ended = Ended::default();
     let tree = land.and_then(|land| tree_at(store.root(), land.commit));
     let deleted = store.delete(|r| {
-        let rotation = r.slug.strip_prefix(ROTATION).and_then(task_of);
         r.status == Status::Superseded
             || (r.kind == Kind::Episode && r.slug.starts_with(HANDOVER))
-            || (r.kind == Kind::Episode
-                && rotation.is_some_and(|n| {
-                    project
-                        .as_deref()
-                        .is_some_and(|p| ended.ended(p, n) == Some(true))
-                }))
             || land.is_some_and(|land| past_fact(r, land, tree.as_ref()))
     })?;
-    let mut swept = Swept {
+    let swept = Swept {
         records: deleted.into_iter().map(|r| r.slug).collect(),
         ..Swept::default()
     };
     if !swept.records.is_empty() {
         views_after_write(store);
     }
-    if let Some(project) = project {
-        sweep_files(&project, &mut ended, &mut swept);
-    }
+    let _ = project;
     Ok(swept)
-}
-
-/// The task number at the head of `rest` (`12-ab..` is 12).
-fn task_of(rest: &str) -> Option<u32> {
-    rest.split('-').next()?.parse().ok()
-}
-
-/// Whether a task has ended (landed or closed), read once per task; none when it cannot be read.
-#[derive(Default)]
-struct Ended(HashMap<(String, u32), Option<bool>>);
-
-impl Ended {
-    fn ended(&mut self, project: &str, task: u32) -> Option<bool> {
-        *self
-            .0
-            .entry((project.to_string(), task))
-            .or_insert_with(|| {
-                TaskDir::open(project, task)
-                    .and_then(|dir| dir.read_record())
-                    .ok()
-                    .map(|record| !record.state.is_open())
-            })
-    }
 }
 
 /// The files of `commit` in the project, or none when git cannot say (then no fact goes).
@@ -700,8 +621,6 @@ fn tree_at(root: &Path, commit: &str) -> Option<std::collections::HashSet<String
     })
 }
 
-/// A fact of an earlier task of this project (`task:<n>`) whose paths are all gone at the landed
-/// commit, or all among the paths of the land's own fact.
 fn past_fact(r: &Record, land: &Land, tree: Option<&std::collections::HashSet<String>>) -> bool {
     let own = r
         .verified_by
@@ -714,100 +633,10 @@ fn past_fact(r: &Record, land: &Land, tree: Option<&std::collections::HashSet<St
     let held = r.paths.iter().all(|path| land.paths.contains(path));
     let gone = tree.is_some_and(|tree| {
         r.paths.iter().all(|path| {
-            !tree.contains(path) && !tree.iter().any(|file| crate::task::view::meet(path, file))
+            !tree.contains(path) && !tree.iter().any(|file| crate::workspace::meet(path, file))
         })
     });
     held || gone
-}
-
-/// The files of the rule, in the project folder and in the folders of the project's chats.
-fn sweep_files(project: &str, ended: &mut Ended, swept: &mut Swept) {
-    let remove = |path: std::path::PathBuf, swept: &mut Swept| match fs::remove_file(&path) {
-        Ok(()) => swept.files.push(path),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => swept.problems.push(format!("{}: {error}", path.display())),
-    };
-    if let Ok(dir) = crate::task::store::project_dir(project) {
-        for name in files_in(&dir) {
-            if PROJECT_LEFTOVERS.contains(&name.as_str())
-                || (name.starts_with("batch-check-") && name.ends_with(".log"))
-            {
-                remove(dir.join(name), swept);
-            }
-        }
-    }
-    for chat in chats::all(project) {
-        remove(chat.path.join("threads-placed"), swept);
-        let repos = chats::repos(&chat);
-        let notes = chat.path.join("notes");
-        for name in files_in(&notes) {
-            let past = NOTES_LEFTOVERS.contains(&name.as_str())
-                || name.ends_with(".pre-memory")
-                || (!VIEWS.contains(&name.as_str())
-                    && !name.ends_with(DRIFT_SUFFIX)
-                    && names_ended_tasks(&name, &repos, ended));
-            if past {
-                remove(notes.join(name), swept);
-            }
-        }
-    }
-}
-
-/// The plain files of a folder (no link, no folder), by name.
-fn files_in(dir: &Path) -> Vec<String> {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect()
-}
-
-/// Whether a file name holds the number of a task of `repos` (a run of 2 to 4 digits, not a
-/// `YYYY-MM-DD` date) and every task it names has ended.
-fn names_ended_tasks(name: &str, repos: &[String], ended: &mut Ended) -> bool {
-    let mut named = Vec::new();
-    for number in task_numbers_in(name) {
-        let states: Vec<bool> = repos
-            .iter()
-            .filter_map(|repo| ended.ended(repo, number))
-            .collect();
-        if !states.is_empty() {
-            named.push(states.iter().all(|done| *done));
-        }
-    }
-    !named.is_empty() && named.iter().all(|done| *done)
-}
-
-/// The runs of 2 to 4 digits in `name`, a `YYYY-MM-DD` date left out.
-fn task_numbers_in(name: &str) -> Vec<u32> {
-    let bytes = name.as_bytes();
-    let mut numbers = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if !bytes[at].is_ascii_digit() {
-            at += 1;
-            continue;
-        }
-        let end = (at..bytes.len())
-            .find(|i| !bytes[*i].is_ascii_digit())
-            .unwrap_or(bytes.len());
-        let date = end - at == 4
-            && bytes.len() >= at + 10
-            && bytes[at + 4] == b'-'
-            && bytes[at + 7] == b'-'
-            && [5, 6, 8, 9].iter().all(|i| bytes[at + i].is_ascii_digit());
-        if date {
-            at += 10;
-            continue;
-        }
-        if (2..=4).contains(&(end - at)) {
-            numbers.extend(name[at..end].parse::<u32>().ok());
-        }
-        at = end;
-    }
-    numbers
 }
 
 #[cfg(test)]

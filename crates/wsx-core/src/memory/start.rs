@@ -8,7 +8,7 @@
 use super::manage::{clip_to, decided};
 use super::record::{Kind, Status};
 use super::store::Store;
-use crate::task::view::meet;
+use crate::workspace::meet;
 use std::io::Read;
 use std::path::{Component, Path};
 

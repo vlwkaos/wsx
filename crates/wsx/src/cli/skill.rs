@@ -202,7 +202,7 @@ fn run_skill(command: SkillCmd, scope: Option<&str>, json: bool) -> SkillResult<
             say("restored", &store.restore(&name, &reason)?, json)?
         }
         SkillCmd::Sweep => {
-            let swept = store.sweep(wsx_core::task::now_unix_ms())?;
+            let swept = store.sweep(wsx_core::workspace::now_unix_ms())?;
             if json {
                 return print(&swept);
             }

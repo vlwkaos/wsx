@@ -2,8 +2,7 @@
 
 use super::record::{duplicate, fold, Folded, Kind, Line, Record, Status, MAX_TEXT_BYTES};
 use crate::jsonl_log::JsonlLog;
-use crate::task::store::{self as task_store, ChatDir, TaskDir};
-use crate::task::{now_unix_ms, TaskState};
+use crate::workspace::now_unix_ms;
 use std::fmt;
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
@@ -84,7 +83,7 @@ pub fn registered(name: &str) -> Option<(String, PathBuf)> {
         .iter()
         .find(|project| project.name == name)?;
     Some((
-        task_store::project_id(&project.name, &project.path),
+        crate::workspace::project_id(&project.name, &project.path),
         project.path.clone(),
     ))
 }
@@ -160,7 +159,7 @@ impl Store {
     /// The store of a registered project: `tasks/<project-id>/memory/`.
     pub fn project(project_id: &str, name: &str, root: &Path) -> Result<Self> {
         validate_scope(project_id)?;
-        let dir = task_store::project_dir(project_id)
+        let dir = crate::workspace::project_data_dir(project_id)
             .map_err(|e| Error::Usage(e.to_string()))?
             .join("memory");
         Ok(Self {
@@ -494,9 +493,8 @@ impl Store {
 
     /// A project scope: the lead's `notes/` folder, when the project has a chat.
     pub fn notes_dir(&self) -> Option<PathBuf> {
-        let id = self.project_id()?;
-        let dir = ChatDir::main(id).ok().flatten()?;
-        Some(dir.path.join("notes"))
+        self.project_id()?;
+        Some(self.dir.join("notes"))
     }
 
     /// One record by slug.
@@ -597,12 +595,10 @@ impl Store {
                 ),
                 None => (project("task:<n>")?.to_string(), number),
             };
-            let landed = task_store::parse_task_number(number)
-                .and_then(|n| TaskDir::open(&id, n))
-                .and_then(|dir| dir.read_record())
-                .map_err(|e| Error::Usage(format!("{value}: {e}")))?
-                .state
-                == TaskState::Landed;
+            let n = crate::workspace::parse_task_number(number)
+                .map_err(|e| Error::Usage(format!("{value}: {e}")))?;
+            let landed = crate::workspace::proposal_landed(&id, n)
+                .map_err(|e| Error::Usage(format!("{value}: {e:#}")))?;
             return if landed {
                 Ok(())
             } else {
@@ -743,7 +739,7 @@ fn check_paths(paths: Vec<String>) -> Result<Vec<String>> {
 pub fn known_scopes(project_ids: &[String]) -> Vec<(String, PathBuf)> {
     let mut scopes = vec![("default".to_string(), memory_root().join("default"))];
     for id in project_ids {
-        if let Ok(dir) = task_store::project_dir(id) {
+        if let Ok(dir) = crate::workspace::project_data_dir(id) {
             scopes.push((id.clone(), dir.join("memory")));
         }
     }

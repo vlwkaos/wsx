@@ -98,7 +98,7 @@ impl Ir {
     /// store without transcripts leaves `lines/` to the searches that have them.
     fn sync(&self, store: &Store) -> Result<Corpus, Error> {
         fs::create_dir_all(&self.config_dir)?;
-        let _lock = crate::task::store::open_locked(
+        let _lock = crate::workspace::open_locked(
             &self.config_dir.join("wsx.lock"),
             fs::OpenOptions::new().write(true).create(true),
         )
