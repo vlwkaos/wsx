@@ -92,6 +92,7 @@ pub struct PushArgs {
 
 /// `wsx project`: the project's code side, its default branch, deploys, workflow and routines (docs/tasks.md).
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum ProjectGroup {
     #[command(flatten)]
     Manage(ProjectCmd),

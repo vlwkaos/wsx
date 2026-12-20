@@ -33,6 +33,11 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   one provider. The exact same adapter/model keeps the cached session; any other switch returns a
   clear cache-bust warning and renews the conversation from its stored `Handoff` at the next batch
   boundary. Private workstreams refuse remote models.
+- **Routines**: a routine remains either a plain command argv or a wsx-native `agent` action.
+  `wsx routine add ... --agent [--workstream <id>] [--agent-adapter A --agent-model M]` posts the
+  prompt into the unified workstream store (target workstream, or the project Front lead) instead
+  of naming an external model CLI. Model choice, fallback, context policy and cache-switch warnings
+  stay in wsx's own interface; an optional adapter/model override uses the same cache-impact rule.
 - **Proposal**: what a batch produced: base/branch, commits/paths, checks, advisory evidence,
   summary, pending knowledge deltas and landing mode (`Choose` shows Main/PR, or `Main`/`Pr`).
   Evidence does not block landing; it is pruned after close/expiry (`evidence_ttl_ms`, default 7

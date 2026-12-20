@@ -518,6 +518,7 @@ fn routine_view(name: &str) -> wsx_core::routine::RoutineView {
             trigger: wsx_core::routine::Trigger::Cron("0 9 * * *".into()),
             command: vec!["echo".into(), "{prompt}".into()],
             prompt: "hello".into(),
+            agent: None,
             enabled: true,
             findings_exit: Vec::new(),
             to: None,

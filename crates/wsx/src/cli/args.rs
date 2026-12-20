@@ -701,10 +701,26 @@ pub enum RoutineCmd {
         name: String,
         #[command(flatten)]
         trigger: TriggerArgs,
-        #[arg(long = "arg", required = true)]
+        #[arg(long = "arg")]
         command: Vec<String>,
         #[arg(long, default_value = "")]
         prompt: String,
+        /// Run through wsx workstreams instead of an argv command: posts the prompt into the
+        /// project Front lead or --workstream, using wsx's own model/fallback/cache interface
+        #[arg(long)]
+        agent: bool,
+        /// Agent routine target workstream (default: the project Front lead)
+        #[arg(long, requires = "agent")]
+        workstream: Option<u64>,
+        /// Agent routine model adapter override (requires --agent-model)
+        #[arg(long, requires = "agent")]
+        agent_adapter: Option<String>,
+        /// Agent routine model override (requires --agent-adapter)
+        #[arg(long, requires = "agent")]
+        agent_model: Option<String>,
+        /// Agent routine effort override
+        #[arg(long, requires = "agent")]
+        agent_effort: Option<String>,
         /// Tell the owner nothing of a run: its output is an event for the lead only (docs/tasks.md "Routines")
         #[arg(long)]
         no_post: bool,
@@ -733,10 +749,25 @@ pub enum RoutineCmd {
         new_name: Option<String>,
         #[command(flatten)]
         trigger: TriggerArgs,
-        #[arg(long = "arg", required = true)]
+        #[arg(long = "arg")]
         command: Vec<String>,
         #[arg(long, default_value = "")]
         prompt: String,
+        /// Run through wsx workstreams instead of an argv command
+        #[arg(long)]
+        agent: bool,
+        /// Agent routine target workstream (default: the project Front lead)
+        #[arg(long, requires = "agent")]
+        workstream: Option<u64>,
+        /// Agent routine model adapter override (requires --agent-model)
+        #[arg(long, requires = "agent")]
+        agent_adapter: Option<String>,
+        /// Agent routine model override (requires --agent-adapter)
+        #[arg(long, requires = "agent")]
+        agent_model: Option<String>,
+        /// Agent routine effort override
+        #[arg(long, requires = "agent")]
+        agent_effort: Option<String>,
         /// Tell the owner nothing of a run: its output is an event for the lead only (docs/tasks.md "Routines")
         #[arg(long)]
         no_post: bool,

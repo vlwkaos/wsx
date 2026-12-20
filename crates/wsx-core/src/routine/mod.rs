@@ -47,12 +47,33 @@ fn validate_event_kind(kind: &str) -> Result<(), RoutineError> {
     Ok(())
 }
 
+/// What a wsx-native routine asks the unified workstream system to do. Instead of naming an
+/// agent CLI or provider, it posts the routine's prompt into a workstream (or the project
+/// Front lead), so model choice, fallback, context policy and cache warnings stay in wsx.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoutineAgent {
+    /// Target workstream; none posts into the project's Front conversation for the lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workstream: Option<u64>,
+    /// Optional adapter override for this routine's workstream; must be paired with `model`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routine {
     pub name: String,
     pub trigger: Trigger,
     pub command: Vec<String>,
     pub prompt: String,
+    /// When set, wsxd queues the prompt as a unified workstream item instead of running
+    /// `command`; the routine is then independent of any agent CLI or provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<RoutineAgent>,
     #[serde(default = "yes")]
     pub enabled: bool,
     /// Whether the lead posts a run's end to the project's chat. Stored only when off.
@@ -88,10 +109,43 @@ impl Routine {
             ));
         }
         self.trigger = self.trigger.validated()?;
-        if self.command.is_empty() || self.command.iter().any(String::is_empty) {
-            return Err(RoutineError::validation(
-                "command must contain nonempty argv items",
-            ));
+        if let Some(agent) = &self.agent {
+            if self.prompt.trim().is_empty() {
+                return Err(RoutineError::validation(
+                    "an agent routine needs a non-empty prompt",
+                ));
+            }
+            if !self.command.is_empty() {
+                return Err(RoutineError::validation(
+                    "an agent routine takes no --arg command; it posts its prompt into the workstream system",
+                ));
+            }
+            if !self.findings_exit.is_empty() {
+                return Err(RoutineError::validation(
+                    "an agent routine has no command exit codes; omit --findings-exit",
+                ));
+            }
+            if agent.adapter.is_some() != agent.model.is_some() {
+                return Err(RoutineError::validation(
+                    "an agent override needs both --agent-adapter and --agent-model",
+                ));
+            }
+            if agent.workstream == Some(0) {
+                return Err(RoutineError::validation(
+                    "an agent routine's workstream id must be 1 or greater",
+                ));
+            }
+        } else {
+            if self.command.is_empty() || self.command.iter().any(String::is_empty) {
+                return Err(RoutineError::validation(
+                    "command must contain nonempty argv items",
+                ));
+            }
+            if self.command.iter().filter(|arg| *arg == "{prompt}").count() > 1 {
+                return Err(RoutineError::validation(
+                    "command may contain at most one exact {prompt} argument",
+                ));
+            }
         }
         if self.findings_exit.contains(&0) {
             return Err(RoutineError::validation(
@@ -107,11 +161,6 @@ impl Routine {
         }
         self.findings_exit.sort_unstable();
         self.findings_exit.dedup();
-        if self.command.iter().filter(|arg| *arg == "{prompt}").count() > 1 {
-            return Err(RoutineError::validation(
-                "command may contain at most one exact {prompt} argument",
-            ));
-        }
         Ok(self)
     }
 }
@@ -460,4 +509,70 @@ pub fn set_enabled(
         routine,
     };
     request(client, project, action)
+}
+
+#[cfg(test)]
+mod agent_routine_tests {
+    use super::*;
+
+    fn base(agent: Option<RoutineAgent>) -> Routine {
+        Routine {
+            name: "nightly".into(),
+            trigger: Trigger::Cron("0 3 * * *".into()),
+            command: vec![],
+            prompt: "review the repository".into(),
+            agent,
+            enabled: true,
+            post: true,
+            findings_exit: vec![],
+            to: None,
+        }
+    }
+
+    #[test]
+    fn wsx_native_agent_routine_is_valid_without_a_provider_command() {
+        let valid = base(Some(RoutineAgent {
+            workstream: Some(3),
+            adapter: Some("pi".into()),
+            model: Some("opencode-go/kimi-k3.1-pro".into()),
+            effort: Some("high".into()),
+        }))
+        .validated()
+        .unwrap();
+        let agent = valid.agent.unwrap();
+        assert_eq!(agent.workstream, Some(3));
+        assert_eq!(agent.model.as_deref(), Some("opencode-go/kimi-k3.1-pro"));
+        assert!(base(Some(RoutineAgent {
+            workstream: None,
+            adapter: None,
+            model: None,
+            effort: None,
+        }))
+        .validated()
+        .is_ok());
+    }
+
+    #[test]
+    fn agent_routine_rejects_command_mix_and_partial_model_override() {
+        let mut mixed = base(Some(RoutineAgent {
+            workstream: None,
+            adapter: None,
+            model: None,
+            effort: None,
+        }));
+        mixed.command = vec!["pi".into(), "-p".into(), "{prompt}".into()];
+        assert!(mixed.validated().unwrap_err().message.contains("no --arg"));
+
+        let partial = base(Some(RoutineAgent {
+            workstream: None,
+            adapter: Some("pi".into()),
+            model: None,
+            effort: None,
+        }));
+        assert!(partial
+            .validated()
+            .unwrap_err()
+            .message
+            .contains("--agent-adapter"));
+    }
 }

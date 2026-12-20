@@ -1,4 +1,5 @@
 use super::*;
+use wsx_core::routine::RoutineAgent;
 
 pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
     use wsx_core::routine::{Action, Routine};
@@ -21,12 +22,24 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
                     &serde_json::json!({ "revision": revision, "routine": routine }),
                 );
             }
+            let runner = match &routine.routine.agent {
+                Some(agent) => format!(
+                    "agent{} ({} {})",
+                    agent.workstream.map_or_else(
+                        || " → Front lead".to_string(),
+                        |id| format!(" → workstream #{id}")
+                    ),
+                    agent.adapter.as_deref().unwrap_or("target model"),
+                    agent.model.as_deref().unwrap_or("")
+                ),
+                None => format_argv(&routine.routine.command),
+            };
             println!(
-                "revision {revision}\nname: {}\nenabled: {}\ntrigger: {}\ncommand: {}\nprompt: {}",
+                "revision {revision}\nname: {}\nenabled: {}\ntrigger: {}\nrunner: {}\nprompt: {}",
                 routine.routine.name,
                 routine.routine.enabled,
                 wsx_core::routine::local::trigger_text(&routine.routine.trigger),
-                format_argv(&routine.routine.command),
+                runner,
                 routine.routine.prompt
             );
             return Ok(());
@@ -36,6 +49,11 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
             trigger,
             command,
             prompt,
+            agent,
+            workstream,
+            agent_adapter,
+            agent_model,
+            agent_effort,
             no_post,
             findings_exit,
             to,
@@ -45,11 +63,13 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
         } => {
             let path = routine_project(project.as_deref())?;
             let revision = revision.unwrap_or(fetch_revision(&path)?);
+            let agent = routine_agent(agent, workstream, agent_adapter, agent_model, agent_effort)?;
             let routine = Routine {
                 name,
                 trigger: trigger.trigger(),
                 command,
                 prompt,
+                agent,
                 enabled: true,
                 post: !no_post,
                 findings_exit,
@@ -67,6 +87,11 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
             trigger,
             command,
             prompt,
+            agent,
+            workstream,
+            agent_adapter,
+            agent_model,
+            agent_effort,
             no_post,
             findings_exit,
             to,
@@ -81,11 +106,13 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
                 .find(|view| view.routine.name == name)
                 .map(|view| view.routine.enabled)
                 .ok_or_else(|| anyhow::anyhow!("routine '{name}' not found"))?;
+            let agent = routine_agent(agent, workstream, agent_adapter, agent_model, agent_effort)?;
             let routine = Routine {
                 name: new_name.unwrap_or_else(|| name.clone()),
                 trigger: trigger.trigger(),
                 command,
                 prompt,
+                agent,
                 enabled,
                 post: !no_post,
                 findings_exit,
@@ -175,6 +202,30 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
     };
     let path = routine_project(project_arg.as_deref())?;
     print_routine_response(send_routine(&path, action)?, json)
+}
+
+fn routine_agent(
+    agent: bool,
+    workstream: Option<u64>,
+    adapter: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<Option<RoutineAgent>> {
+    if !agent {
+        if workstream.is_some() || adapter.is_some() || model.is_some() || effort.is_some() {
+            bail!("--workstream, --agent-adapter, --agent-model and --agent-effort need --agent");
+        }
+        return Ok(None);
+    }
+    if adapter.is_some() != model.is_some() {
+        bail!("pass both --agent-adapter and --agent-model");
+    }
+    Ok(Some(RoutineAgent {
+        workstream,
+        adapter,
+        model,
+        effort,
+    }))
 }
 
 pub(crate) fn routine_project(value: Option<&str>) -> Result<PathBuf> {

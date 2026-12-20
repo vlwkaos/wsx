@@ -14,8 +14,8 @@ use wsx_core::process::terminate_group;
 use wsx_core::routine::{
     cron::{CronSchedule, LocalTime},
     store::{self, ProjectRoutines},
-    Action, FireOutcome, Response, Routine, RoutineError, RoutineErrorKind, RoutineFire,
-    RoutineView, RunCause, RunRecord, RunStatus, Trigger,
+    Action, FireOutcome, Response, Routine, RoutineAgent, RoutineError, RoutineErrorKind,
+    RoutineFire, RoutineView, RunCause, RunRecord, RunStatus, Trigger,
 };
 
 /// Run records kept per routine; an older run's record and output files go.
@@ -536,6 +536,27 @@ impl Scheduler {
         for old in old {
             remove_run_dir(&self.root, &data.project_path, &old);
         }
+        if let Some(agent) = &routine.agent {
+            let outcome =
+                enqueue_agent_routine(&data.project_path, routine, agent, payload.as_deref());
+            let record = data
+                .runs
+                .get_mut(&routine.name)
+                .and_then(|runs| runs.last_mut())
+                .expect("the record was added above");
+            record.finished_epoch = Some(now_epoch());
+            match outcome {
+                Ok(text) => {
+                    record.status = RunStatus::Succeeded;
+                    record.final_output = text;
+                }
+                Err(error) => {
+                    record.status = RunStatus::Failed;
+                    record.final_output = error;
+                }
+            }
+            return store::save(&self.root, data);
+        }
         let (argv, input) = expanded_argv(routine);
         // ^ Every routine gets Global and its project's values, whoever wrote it; wsx's
         // instructions are the guard (docs/secrets.md "The model").
@@ -568,6 +589,100 @@ impl Scheduler {
         }
         store::save(&self.root, data)
     }
+}
+
+/// Queue a wsx-native agent routine into the unified workstream store: a target workstream, or
+/// the project Front when none is named. No agent CLI or provider is chosen here; the workstream
+/// coordinator owns model selection, fallback, context policy and cache warnings.
+fn enqueue_agent_routine(
+    project_path: &Path,
+    routine: &Routine,
+    action: &RoutineAgent,
+    payload: Option<&str>,
+) -> std::result::Result<String, String> {
+    use wsx_core::workstream::{ProjectState, Store};
+    let name = wsx_core::config::global::GlobalConfig::load()
+        .ok()
+        .and_then(|(config, _)| {
+            let canonical = fs::canonicalize(project_path).ok();
+            config
+                .projects
+                .into_iter()
+                .find(|project| {
+                    fs::canonicalize(&project.path).ok() == canonical
+                        || project.path == project_path
+                })
+                .map(|project| project.name)
+        })
+        .or_else(|| {
+            project_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "project".into());
+    let project_id = wsx_core::task::store::project_id(&name, project_path);
+    let store = Store::open_existing(wsx_core::folders::state_dir())
+        .map_err(|error| format!("workstream store is not migrated: {error:#}"))?;
+    let now = wsx_core::workstream::migrate::now_ms();
+    let mut state = store
+        .load(&project_id)
+        .map_err(|error| format!("cannot read workstream state: {error:#}"))?
+        .unwrap_or_else(|| ProjectState::new(project_id.clone(), name.clone()));
+    let mut body = routine.prompt.trim().to_string();
+    if let Some(payload) = payload.filter(|payload| !payload.is_empty() && *payload != "null") {
+        body.push_str("\n\nEvent payload: ");
+        body.push_str(payload);
+    }
+    let tags = vec!["routine".to_string(), routine.name.clone()];
+    let mut warning = None;
+    let outcome = if let Some(workstream) = action.workstream {
+        if state.workstream(workstream).is_none() {
+            return Err(format!("routine targets unknown workstream #{workstream}"));
+        }
+        if let (Some(adapter), Some(model)) = (&action.adapter, &action.model) {
+            let mut next = state
+                .workstream(workstream)
+                .expect("checked above")
+                .agent
+                .clone();
+            next.adapter = adapter.clone();
+            next.model = model.clone();
+            if let Some(effort) = &action.effort {
+                next.effort = effort.clone();
+            }
+            let switched = state
+                .switch_workstream_agent(workstream, next, now)
+                .map_err(|error| format!("cannot switch workstream model: {error:#}"))?;
+            warning = switched.warning;
+        }
+        let (message, item) = state
+            .owner_message_workstream(workstream, &body, None, None, tags, vec![], now)
+            .map_err(|error| format!("cannot queue routine: {error:#}"))?;
+        format!("queued workstream #{workstream}: message {message}, item {item}")
+    } else {
+        if let (Some(adapter), Some(model)) = (&action.adapter, &action.model) {
+            let mut next = state.settings.default_agent.clone();
+            next.adapter = adapter.clone();
+            next.model = model.clone();
+            if let Some(effort) = &action.effort {
+                next.effort = effort.clone();
+            }
+            let switched = state
+                .switch_lead_agent(next, now)
+                .map_err(|error| format!("cannot switch lead model: {error:#}"))?;
+            warning = switched.warning;
+        }
+        let message = state.owner_message_front(&body, None, None, now);
+        format!("queued project Front: message {message}")
+    };
+    store
+        .save(&mut state, now)
+        .map_err(|error| format!("cannot save workstream state: {error:#}"))?;
+    Ok(match warning {
+        Some(warning) => format!("{outcome}; warning: {warning}"),
+        None => outcome,
+    })
 }
 
 /// The argv with `{prompt}` replaced, and the prompt as stdin when no argument names it.
