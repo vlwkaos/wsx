@@ -6,23 +6,20 @@ use super::agent::{
     end_stream, note_blocks, read_json_lines, thinking_chars, turn_text, AgentLine, AgentProcess,
     Block, Launch, TurnResult, UsageLimit,
 };
-use super::boundary::Boundary;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
+use wsx_core::agent::{TurnUsage, AGENT_ENV};
 use wsx_core::config::global::GlobalConfig;
-use wsx_core::config::project::load_task_config;
-use wsx_core::model::workspace::{TaskWorkflow, WorkflowStep};
+use wsx_core::model::workspace::WorkflowStep;
 use wsx_core::policy::Role;
-use wsx_core::task::{now_unix_ms, store, worker_result_schema, TaskRecord, TurnUsage};
 use wsx_core::workspace::clip;
+use wsx_core::workspace::now_unix_ms;
 use wsx_core::workspace::LINE_CHARS;
 
 const PROGRESS_CHARS: usize = 160;
-// ^ A worker keeps only `AGENT_ENV` from the host; `WSX_*` and the rest are dropped.
-use wsx_core::task::AGENT_ENV;
 
 pub struct ClaudeAgent {
     pub(super) process: AgentProcess,
@@ -227,266 +224,6 @@ pub(super) fn skill_read(path: &str) -> Option<&str> {
         .then(|| skill.file_name()?.to_str())?
 }
 
-impl Launch {
-    /// A worker edits its working copy and returns a result.
-    /// `broker`: the task host's socket for `wsx task check-run` (broker.rs).
-    /// `folder`: the task's folder, where the link to the owner's skills goes.
-    /// `model`: what this turn runs on (`wsx_core::task::turn_model`).
-    pub fn worker(record: &TaskRecord, model: &str, broker: &Path, folder: &Path) -> Result<Self> {
-        let settings = load_task_config(&record.project_path).map_err(anyhow::Error::msg)?;
-        let root = config_root(&record.project_path)?;
-        let skills = skills_link(folder, root.as_deref())?;
-        let project_skills = project_skills(
-            folder,
-            (&record.project_id, &record.project, &record.project_path),
-        );
-        let env: Vec<(String, std::ffi::OsString)> = record
-            .env
-            .iter()
-            .map(|(name, value)| (name.clone(), value.into()))
-            .chain([
-                ("WSX_TASK_BROKER".into(), broker.as_os_str().to_owned()),
-                // ^ What the worker starts and leaves running ends with the task.
-                (
-                    wsx_core::process::OWNER_ENV.into(),
-                    wsx_core::stale::task_owner(&record.project_id, record.id).into(),
-                ),
-            ])
-            .chain(account_env(root.clone()))
-            .collect();
-        let policy = super::agent::policy(Role::Worker, &record.adapter, model, &env);
-        let boundary = Boundary::worker(record, folder, policy)?
-            .adapter(&record.adapter, root.as_deref())
-            .reach(&record.adapter, model, &env)
-            .skills(root.as_deref())
-            .broker(broker);
-        let structured = record.adapter == "claude";
-        let mut instructions = worker_instructions(
-            record,
-            &settings.workflow,
-            &skills_note(skills.as_deref(), project_skills.as_deref()),
-            &wsx_core::profile::note(&record.working_copy, &settings.profiles),
-        );
-        // ^ An adapter without structured output reports through the broker (host.rs
-        // `reported`); the schema is the same. ref: docs/tasks.md "Agents"
-        if !structured {
-            instructions.push_str(&format!(
-                " End every turn by sending your result, one JSON object that matches this JSON \
-                 Schema, on stdin to `wsx task result -` (for example with a quoted heredoc), \
-                 then end the turn with no further tool call. A result it refuses names why: \
-                 fix it and send it again. Schema: {}",
-                worker_result_schema()
-            ));
-        }
-        let mut launch = Self::new(&record.working_copy, boundary, model, instructions);
-        launch.effort = record.effort.clone();
-        launch.schema = structured.then(worker_result_schema);
-        launch.env = env;
-        launch.path_prefix = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf));
-        Ok(launch)
-    }
-}
-
-impl Launch {
-    /// A review job of a ready task: the project's lead agent (`tasks.chats.adapter`,
-    /// `model`, `effort`), a fresh conversation, read-only on the working copy, ending with
-    /// `review_schema` (or that JSON as its last text, for Pi). `folder`: its own folder.
-    /// ref: docs/tasks.md "Review"
-    pub fn reviewer(record: &TaskRecord, folder: &Path) -> Result<(String, Self)> {
-        let settings = load_task_config(&record.project_path).map_err(anyhow::Error::msg)?;
-        let root = config_root(&record.project_path)?;
-        let adapter = settings.chats_adapter.clone();
-        let model = settings.chats_model.clone();
-        let env: Vec<(String, std::ffi::OsString)> =
-            account_env(root.clone()).into_iter().collect();
-        let policy = super::agent::policy(Role::Reviewer, &adapter, &model, &env);
-        let boundary = Boundary::reviewer(record, folder, policy)?
-            .adapter(&adapter, root.as_deref())
-            .reach(&adapter, &model, &env);
-        let structured = adapter == "claude";
-        let mut instructions = wsx_core::task::review_instructions(
-            (&record.default_branch, &record.working_copy),
-            &settings.workflow.review,
-            &record.paths,
-        );
-        if !structured {
-            instructions.push_str(&format!(
-                " End with one JSON object that matches this JSON Schema as your last text: {}",
-                wsx_core::task::review_schema()
-            ));
-        }
-        let mut launch = Self::new(&record.working_copy, boundary, &model, instructions);
-        launch.effort = settings.chats_effort.clone();
-        launch.schema = structured.then(wsx_core::task::review_schema);
-        launch.env = env;
-        Ok((adapter, launch))
-    }
-}
-
-/// `CLAUDE_CONFIG_DIR` over the host's own, when the project's profile sets one.
-pub(super) fn account_env(root: Option<PathBuf>) -> Option<(String, std::ffi::OsString)> {
-    root.map(|root| ("CLAUDE_CONFIG_DIR".into(), root.into_os_string()))
-}
-
-/// Claude records the system prompt of a conversation's first request and reuses it on
-/// every resume (`--system-prompt-snapshot`): what changes is said in the user messages.
-fn worker_instructions(
-    record: &TaskRecord,
-    workflow: &TaskWorkflow,
-    skills: &str,
-    edit_loop: &str,
-) -> String {
-    format!(
-        "You are a task worker in a separate working copy on branch {}. \
-         Nobody reads your terminal: work without asking questions. \
-         Build what the prompt asks. Commit every change to the repository with git before \
-         you finish. A deliverable that belongs outside the repository (a file in another \
-         folder, such as iCloud or a vault) is not copied into it: write it where it belongs, \
-         list its absolute path in `artifacts` of your last result, and make no commit for it; \
-         a done result with artifacts and no change to the repository ends the task, so what \
-         a person should look at goes in `look`. \
-         Build and test what you change. {skills}{build} {edit_loop}\
-         Every model call reads your whole context again, so use few calls: put the searches \
-         and reads you already know you need in one message, not one after another, and read \
-         line ranges, not whole files. Never poll:a background job tells you when it \
-         ends. Wait for or stop each background job before your result: one that ends after \
-         it starts another turn (the boundary lets you signal only your own processes). \
-         Prove what you can: each check a command, a test or a capture shows goes to \
-         `evidence` with that command or the capture's path, and a number or a cause in the \
-         summary names its source. Anything a test, an assert or a \
-         capture can show is yours to prove, also a state you must stage in a fixture (a \
-         dirty checkout, a failed deploy, an error). `look` is how something looks or feels, said \
-         to the owner as a plain message in the task's topic thread: `say` in free words that fit the \
-         moment (\"it will change like this\", \"I'll change it like this\", or, once built, \"it's \
-         changed; it should look like this now, check it\") and `pictures`, the path of each image \
-         or short MP4 video of at most 25 MiB. Write them under `.work/look/` in this working copy, \
-         which git ignores, and never commit a look picture or video: wsx keeps the look's own copy, and a \
-         commit that adds a copy of one fails the checks and refuses the land (a real asset of \
-         the project, such as an icon, may be committed). The owner answers in words, nothing is pressed and nothing waits: \
-         show a picture in the plan step before a screen is built, and again once it is built. \
-         Leave `pictures` empty when there is nothing to show. With several pictures, write one short \
-         paragraph for each and put a marker `![](<the picture's file name>)` on its own line right \
-         after its paragraph: wsx draws that picture there, in the same message, so the owner reads \
-         each picture beside its own words. A picture no marker names goes at the end. \
-         Before you finish a build, put in the result's memo a short, lean memo of durable \
-         project knowledge a later task needs, a few lines at most: when you learned a \
-         project convention, a gotcha or a decision and its reason, the memo must say it. \
-         Leave the memo empty only when you learned none. \
-         `changed` is what the whole task now does for the owner, in the owner's words: one to \
-         four plain lines, the first at most 70 characters, the behavior and not the files or your \
-         steps (never 'I ran', 'review points fixed' or 'passed'). Each step writes it again for the \
-         whole task, so the last step's is the task's; `evidence` and `left_open` cover the whole task \
-         too. A plan step writes what the task will deliver. \
-         {checks}\
-         You run inside wsx's boundary and nothing asks you for permission: write where \
-         the work needs, listen on 127.0.0.1, open a PTY. The boundary refuses the owner's \
-         secrets, wsx's config and state, other tasks' copies and the default branch's ref \
-         (wsx lands). Keep your work in this working copy. {setuid} \
-         When you cannot continue, return status blocked and say what you need: the chat that \
-         owns the task answers, else the owner. The first line of a blocked summary is what the reader must do, in at most 70 \
-         characters (`pick a layout`, `look at the settings mockups`). Choices end a blocked summary as a \
-         list, `- ` and at most 80 characters each: they become buttons. Pictures to look at go in `look`. A run the boundary refuses because it is a sandbox (a \
-         nested `sandbox-exec`, a test that starts its own boundary) \
-         blocks nothing: the host runs a declared scenario outside it (`wsx task check-run \
-         <name>`); with none declared, put the unproved part in `left_open` and go on. When \
-         the boundary refuses something else the task needs, name it. When you need the answer of \
-         a `check-run` that is still out to go on, return status waits_on with what is left: its \
-         answer, pass or failure, is your next turn. When \
-         your finished work leaves a question only the owner can answer (push a branch, pick one of \
-         two ways), put it in `question`: its first line is the question in at most 70 characters, \
-         choices below it as `- ` lines. A result with a `question` waits on the owner as a \
-         blocked one, however its status reads; the question is never left in the summary. \
-         When your branch is a pull request on the remote, give its `url` and `base` in \
-         `pull_request`: `base` is the commit of the remote's default branch your branch \
-         starts from (an ancestor of HEAD), so the count of your commits and files starts \
-         there; leave both empty otherwise. \
-         {steps}Write the summary and the report by this rule. {presentation}",
-        record.branch,
-        steps = steps_note(record),
-        setuid = super::boundary::SETUID_NOTE,
-        presentation = wsx_core::integration::PRESENTATION.trim_end(),
-        build = workflow.build,
-        checks = check_run_note(record),
-        edit_loop = edit_loop,
-    )
-}
-
-/// The workflow steps in order: each turn names its step.
-fn steps_note(record: &TaskRecord) -> String {
-    if record.steps.is_empty() {
-        return String::new();
-    }
-    let names: Vec<&str> = record.steps.iter().map(|step| step.name.as_str()).collect();
-    format!(
-        "The task runs in steps, one turn each: {}. Each turn names its step: do that step \
-         only, then return status done as the turn's last call: nothing runs after it. When \
-         a step needs a decision that is the owner's, return status blocked with the \
-         `question`; otherwise decide yourself and go on. ",
-        names.join(", ")
-    )
-}
-
-/// The project's checks by number, and how the worker runs them before it reports done.
-fn check_run_note(record: &TaskRecord) -> String {
-    if record.checks.is_empty() {
-        return String::new();
-    }
-    let listed: Vec<String> = record
-        .checks
-        .iter()
-        .enumerate()
-        .map(|(index, check)| format!("{}. `{check}`", index + 1))
-        .collect();
-    // ^ After a done result the host runs the scenarios the change's paths touch
-    // (host.rs run_touched_scenarios); one without paths runs only by name.
-    let scenarios = wsx_core::config::project::load_task_config(&record.project_path)
-        .map(|settings| settings.scenarios)
-        .unwrap_or_default();
-    let listed_scenarios: Vec<String> = scenarios
-        .iter()
-        .enumerate()
-        .map(|(at, (name, scenario))| {
-            let by_name = if scenario.paths.is_empty() {
-                ", by name only"
-            } else {
-                ""
-            };
-            let number = record.checks.len() + at + 1;
-            format!("{number}. `{name}` (`{}`{by_name})", scenario.command)
-        })
-        .collect();
-    let scenarios = match listed_scenarios.is_empty() {
-        true => String::new(),
-        false => format!(
-            "Then it runs each end-to-end scenario whose paths your commits touch, in the \
-             background: your result never waits for it, a pass is recorded and a failure \
-             reopens the task as your next turn; one without paths runs only when you name \
-             it: {}. Prove your change with an integration test when one proves it as well, \
-             and then name no scenario; add a scenario assert only for a core contract or a \
-             bug that came back. ",
-            listed_scenarios.join(" ")
-        ),
-    };
-    format!(
-        "After your result wsx runs all of the project's checks once: {}. {scenarios}\
-         `wsx task check-run 2 3` runs the checks or scenarios you name before that, for what only \
-         the host can run: it runs them outside your boundary exactly as it will after your \
-         result, so a test that needs a terminal or a browser works there. It is not your edit \
-         loop, and `wsx task check-run` with no name, which runs every check, is answered only \
-         in your last step. A check waits for the \
-         machine's one check slot, a scenario for one of its scenario slots, where the \
-         scenarios of one run run at once. Commit first and run it in the foreground: a run that must wait answers `queued` at once; \
-         then do not wait or poll, finish the step and return its result: a pass is \
-         recorded, a failure comes back as your next turn. A check that already ran on the \
-         same commit, with nothing uncommitted, answers from its stored result. Fix what \
-         fails in code you changed. A check that fails in code you did not touch is not \
-         yours: do not run it again, name it in your summary. ",
-        listed.join(" ")
-    )
-}
-
 impl ClaudeAgent {
     /// Start the agent. `resume` names a conversation that already exists;
     /// otherwise `session` becomes the new conversation's ID.
@@ -512,10 +249,10 @@ impl ClaudeAgent {
             // ^ The account's newest limit state, for the usage views; a failed write only
             // leaves the last one. ref: docs/tasks.md "Usage"
             let limit = |info: &Value| {
-                let _ = store::note_rate_limit("claude", info, now_unix_ms());
+                let _ = wsx_core::agent::note_rate_limit("claude", info, now_unix_ms());
                 // ^ A call went through: a limit on record has lifted early.
                 if rate_allows(info) {
-                    store::clear_limit("claude");
+                    wsx_core::agent::clear_limit("claude");
                 }
             };
             let read = read_stream(stdout, cost_base, limit, |line| {
@@ -1014,11 +751,11 @@ fn rate_allows(info: &Value) -> bool {
 pub fn probe_account() {
     let now = now_unix_ms();
     let every = probe_every_ms();
-    let limit = store::account_limit("claude", now).filter(|l| l.until_ms > now + every);
-    if limit.is_none() && !store::sign_in_refresh_due("claude", now) {
+    let limit = wsx_core::agent::account_limit("claude", now).filter(|l| l.until_ms > now + every);
+    if limit.is_none() && !wsx_core::agent::sign_in_refresh_due("claude", now) {
         return;
     }
-    if !store::claim_probe("claude", now, every) {
+    if !wsx_core::agent::claim_probe("claude", now, every) {
         return;
     }
     let model = limit.and_then(|limit| limit.model);
@@ -1030,7 +767,7 @@ fn run_probe(model: &str) {
     let mut command = std::process::Command::new("claude");
     // ^ No project folder: no CLAUDE.md or settings, no tools asked for.
     command
-        .current_dir(store::state_dir())
+        .current_dir(wsx_core::folders::state_dir())
         .env_clear()
         .envs(
             AGENT_ENV
@@ -1061,7 +798,7 @@ fn run_probe(model: &str) {
         match value["type"].as_str() {
             Some("rate_limit_event") => {
                 let info = &value["rate_limit_info"];
-                let _ = store::note_rate_limit("claude", info, now);
+                let _ = wsx_core::agent::note_rate_limit("claude", info, now);
                 allowed |= rate_allows(info);
                 signed_in = true;
             }
@@ -1070,10 +807,10 @@ fn run_probe(model: &str) {
         }
     }
     if allowed {
-        store::clear_limit("claude");
+        wsx_core::agent::clear_limit("claude");
     }
     // ^ A failed write leaves the wait, which retries by its time.
-    let _ = store::note_sign_in_refresh("claude", allowed || signed_in, now);
+    let _ = wsx_core::agent::note_sign_in_refresh("claude", allowed || signed_in, now);
 }
 
 #[cfg(test)]
@@ -1095,27 +832,6 @@ mod skill_tests {
             skill_read("/t/1/skills-plugin/other/release/SKILL.md"),
             None
         );
-    }
-
-    /// Every worker adapter is told, by the one worker prompt, to put a marker for each picture
-    /// right after its paragraph (`pictures::parts` reads it).
-    #[test]
-    fn every_adapter_is_told_how_to_place_a_look_s_pictures() {
-        for adapter in ["claude", "codex", "pi"] {
-            let record: TaskRecord = serde_json::from_value(serde_json::json!({
-                "id": 7, "project": "demo", "project_id": "demo-0a1b2c3d", "project_path": "/p",
-                "default_branch": "main", "base": "abc", "branch": "wsx/t7", "working_copy": "/p-t",
-                "pane_id": null, "adapter": adapter, "model": "m", "checks": [],
-                "agent_session": null, "state": "working", "revision": 0, "created_by": "owner",
-                "created_unix_ms": 1, "updated_unix_ms": 1,
-            }))
-            .unwrap();
-            let words = worker_instructions(&record, &TaskWorkflow::default(), "", "");
-            assert!(
-                words.contains("marker `![](<the picture's file name>)` on its own line right after its paragraph"),
-                "{adapter}"
-            );
-        }
     }
 }
 

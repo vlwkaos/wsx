@@ -5,10 +5,10 @@ fixtures: crates/wsx/tests/fixtures/agent-streams/<adapter>/<scenario>.jsonl and
   python3 -B scripts/record-agent-streams.py [claude|pi] [scenario ...]
 
 Each scenario is one short turn on the smallest model, run in an empty temp folder with the
-adapter's own stream flags (crates/wsx/src/task/claude.rs claude_args, pi.rs pi_args). It costs
+adapter's own stream flags (crates/wsx/src/project/claude.rs claude_args, pi.rs pi_args). It costs
 cents. Ids, paths, the user name and the account's rate-limit numbers are replaced; field names,
 types and order stay. Review `git diff` after a run, then fix the asserts in
-crates/wsx/src/task/stream_tests.rs. ref: docs/tasks.md "Agent stream recordings"
+crates/wsx/src/project/stream_tests.rs. ref: docs/tasks.md "Agent stream recordings"
 """
 import json
 import os
@@ -188,7 +188,7 @@ def readme():
             'Real output of the headless agent CLIs that the task adapters read, one turn per file.',
             'Made by `python3 -B scripts/record-agent-streams.py` (docs/tasks.md "Agent stream recordings"); '
             'ids, paths and rate-limit numbers are scrubbed, field names, types and order are not.',
-            'Used by `crates/wsx/src/task/stream_tests.rs` (the adapters\' parse path) and '
+            'Used by `crates/wsx/src/project/stream_tests.rs` (the adapters\' parse path) and '
             '`crates/wsx/tests/agent_stream_fakes.rs` (the fakes\' shapes).', '']
     for adapter, table, command in (('claude', CLAUDE, 'claude'), ('pi', PI, 'pi')):
         stream = ('`claude -p --input-format stream-json --output-format stream-json --verbose --model %s`' % CLAUDE_MODEL

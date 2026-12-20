@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 const OTHER: &[(&str, usize, &str)] = &[
     // The agents' and the repo's own files, edited in place: not formats of wsx.
     (
-        "wsx/src/task/claude.rs",
+        "wsx/src/project/claude.rs",
         1,
         "a SKILL.md copied into the agent's own folder",
     ),
@@ -66,19 +66,9 @@ const OTHER: &[(&str, usize, &str)] = &[
         "skill versions: no row yet",
     ),
     (
-        "wsx-core/src/private_copy.rs",
-        4,
-        "a private copy's record: no row yet",
-    ),
-    (
         "wsx-daemon/src/routine.rs",
         1,
         "a routine run's result.json: no row yet",
-    ),
-    (
-        "wsx-core/src/pictures.rs",
-        1,
-        "a picture's bytes in the task folder",
     ),
     (
         "wsx-web/src/compact.rs",

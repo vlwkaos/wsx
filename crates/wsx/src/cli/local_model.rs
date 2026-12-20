@@ -2,7 +2,7 @@
 //! the one thing to do for each missing part (docs/local-model.md). It starts and installs
 //! nothing and never prints the key.
 use super::*;
-use crate::task::floor;
+use crate::project::floor;
 
 pub(super) fn cmd_local_model(json: bool) -> Result<()> {
     let report = floor::report();

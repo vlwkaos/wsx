@@ -14,7 +14,7 @@ use crate::{
         GroupKey, ADAPTIVE_COLLAPSE_MAX_HOURS, ADAPTIVE_COLLAPSE_STEP_HOURS, MILLIS_PER_HOUR,
     },
     model::workspace::{FlatEntry, WorkspaceState},
-    task::now_unix_ms,
+    workspace::now_unix_ms,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 

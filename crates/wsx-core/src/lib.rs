@@ -5,6 +5,7 @@
 
 #![recursion_limit = "256"]
 
+pub mod agent;
 pub mod cache;
 pub mod config;
 pub mod folders;
@@ -22,9 +23,9 @@ pub mod ops;
 pub mod panel;
 pub mod pictures;
 pub mod policy;
-pub mod private_copy;
 pub mod process;
 pub mod profile;
+pub mod project_ops;
 pub mod project_search;
 pub mod provider;
 pub mod routine;
@@ -34,7 +35,6 @@ pub mod secret;
 pub mod session_news;
 pub mod skill;
 pub mod stale;
-pub mod task;
 pub mod text;
 pub mod workspace;
 pub mod workstream;

@@ -21,9 +21,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use wsx_core::local;
 use wsx_core::policy::{Policy, Role, RunnerFile, DENIED_EXEC};
-use wsx_core::private_copy::COPY_DIR;
-use wsx_core::task::chats;
-use wsx_core::task::{copy, store, TaskRecord};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// What every agent is told of a refusal it meets by habit: Seatbelt refuses a setuid exec.
@@ -105,36 +102,6 @@ fn agent_mark_deny() -> String {
 }
 
 impl Boundary {
-    /// A worker: its own copy and task folder; never the default branch's ref: wsx lands, nor
-    /// the main checkout's files, index or HEAD (a `git reset --hard` there once moved them
-    /// while the ref held, 2026-11-16).
-    /// A child's default branch is its parent's branch; the branch the parent lands on is
-    /// denied too. ref: docs/tasks.md "Parent tasks"
-    pub fn worker(record: &TaskRecord, own: &Path, policy: Policy) -> Result<Self> {
-        let common = copy::git_common_dir(&record.project_path)?;
-        let mut branches = vec![record.default_branch.clone()];
-        if let Some(parent) = record.parent {
-            let parent = store::TaskDir::open(&record.project_id, parent)?.read_record()?;
-            branches.push(parent.default_branch);
-        }
-        let mut boundary = Self::new(&record.project_path, own, policy)?;
-        boundary.deny_write_prefix = branches
-            .iter()
-            .map(|branch| format!("refs/heads/{branch}"))
-            .flat_map(|branch| [common.join(&branch), common.join("logs").join(&branch)])
-            .collect();
-        // ^ The main checkout's own git folder holds its HEAD and index: the common folder for
-        // the primary checkout, `worktrees/<name>` for a linked one.
-        let git_dir = copy::read(&record.project_path, &["rev-parse", "--absolute-git-dir"])?;
-        let git_dir = real(Path::new(&git_dir));
-        boundary
-            .deny_write_prefix
-            .extend(["HEAD", "index"].map(|name| git_dir.join(name)));
-        boundary.checkout = Some(real(&record.project_path));
-        boundary.own.push(real(&record.working_copy));
-        Ok(boundary)
-    }
-
     /// A unified workstream worker: its own worktree, the project's base branch denied, and the
     /// project's git common folder open only for its own commits.
     pub(crate) fn workstream(
@@ -143,7 +110,7 @@ impl Boundary {
         base_branch: &str,
         policy: Policy,
     ) -> Result<Self> {
-        let common = copy::git_common_dir(project_path)?;
+        let common = wsx_core::project_ops::git_common_dir(project_path)?;
         let mut boundary = Self::new(project_path, working_copy, policy)?;
         boundary.deny_write_prefix = [
             common.join(format!("refs/heads/{base_branch}")),
@@ -151,27 +118,14 @@ impl Boundary {
         ]
         .into_iter()
         .collect();
-        let git_dir = copy::read(project_path, &["rev-parse", "--absolute-git-dir"])?;
+        let git_dir =
+            wsx_core::project_ops::read(project_path, &["rev-parse", "--absolute-git-dir"])?;
         let git_dir = real(Path::new(&git_dir));
         boundary
             .deny_write_prefix
             .extend(["HEAD", "index"].map(|name| git_dir.join(name)));
         boundary.checkout = Some(real(project_path));
         boundary.own.push(real(working_copy));
-        Ok(boundary)
-    }
-
-    /// A review job: the worker's boundary, but the task's working copy is read-only; it
-    /// writes only its own folder. ref: docs/tasks.md "Review"
-    pub fn reviewer(record: &TaskRecord, own: &Path, policy: Policy) -> Result<Self> {
-        let mut boundary = Self::worker(record, own, policy)?;
-        let copy = real(&record.working_copy);
-        boundary.own.retain(|path| *path != copy);
-        // ^ Denied, not only left out of `own`: the default profile allows a write it does not
-        // deny. The worker's boundary also opens the repository's git folder for its commits; a
-        // reviewer makes none.
-        let common = boundary.common.clone();
-        boundary.deny_write.extend([copy, common]);
         Ok(boundary)
     }
 
@@ -196,13 +150,13 @@ impl Boundary {
             );
         }
         let home = dirs::home_dir().context("no home folder")?;
-        let common = copy::git_common_dir(main)?;
+        let common = wsx_core::project_ops::git_common_dir(main)?;
         let secrets: Vec<PathBuf> = SECRETS.iter().map(|name| real(&home.join(name))).collect();
         let mut deny_write = secrets.clone();
         // ^ Writes only: the agent's own sign-in reads the login keychain in its process.
         deny_write.push(real(&home.join("Library/Keychains")));
         deny_write.extend(config_dirs().iter().map(|dir| real(dir)));
-        deny_write.push(real(&store::state_dir()));
+        deny_write.push(real(&wsx_core::folders::state_dir()));
         // ^ wsxd runs the routines written there outside this boundary (docs/tasks.md "Routines").
         deny_write.push(real(&wsx_core::routine::store::root()));
         // ^ The main repository's hooks run, and its config applies, in the owner's own git.
@@ -219,15 +173,6 @@ impl Boundary {
             .map(|path| real(path))
             .collect();
         let mut deny_read = secrets;
-        // ^ The folders of the private chats: no other agent reads their logs, notes or files
-        // (docs/tasks.md "Private chats"). One made after this launch is open until the next.
-        let own_real = real(own);
-        deny_read.extend(
-            chats::private_dirs()
-                .iter()
-                .map(|dir| real(dir))
-                .filter(|dir| *dir != own_real),
-        );
         if policy.strict() {
             // ^ What the strict profile adds to the secrets: the owner's other credentials
             // and wsx's own config.
@@ -407,10 +352,6 @@ impl Boundary {
     pub fn runner_file(&self, minimal: bool) -> RunnerFile {
         let text = |path: &Path| path.to_string_lossy().into_owned();
         let (folders, credential) = self.read_denials();
-        let copies = self.private.is_none().then(|| {
-            let copy = format!("{}/*/{COPY_DIR}", text(&real(&store::chats_root())));
-            [format!("{copy}/**"), copy]
-        });
         RunnerFile {
             tools: if minimal {
                 Vec::new()
@@ -428,7 +369,6 @@ impl Boundary {
             secrets: folders
                 .into_iter()
                 .flat_map(|path| secret_globs(path, self.skills.as_deref()))
-                .chain(copies.into_iter().flatten())
                 .chain(credential.map(|path| text(&path)))
                 .collect(),
         }
@@ -480,16 +420,6 @@ impl Boundary {
         let (folders, credential) = self.read_denials();
         for path in folders {
             rule("deny file-read*", subpath(path));
-        }
-        // ^ A private chat's copy of the project, also one made after this launch; its own
-        // agent reads its own.
-        let copies = real(&store::chats_root());
-        rule(
-            "deny file-read*",
-            regex(&format!("^{}/[^/]+/{COPY_DIR}(/|$)", escape(&copies))),
-        );
-        if let Some(dir) = &self.private {
-            rule("allow file-read*", subpath(&dir.join(COPY_DIR)));
         }
         if let Some(path) = &self.skills {
             rule("allow file-read*", subpath(path));

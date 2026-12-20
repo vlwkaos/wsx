@@ -3,6 +3,6 @@
 use crate::cli::RoutineCmd;
 use anyhow::Result;
 
-pub(crate) fn routine_command(action: RoutineCmd, _owner_said: Option<u64>) -> Result<()> {
+pub(crate) fn routine_command(action: RoutineCmd) -> Result<()> {
     crate::cli::cmd_routine(action)
 }

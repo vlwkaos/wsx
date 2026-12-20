@@ -2,23 +2,22 @@
 //! project's light checks pass on that commit. The lead's one way to write main besides a
 //! land: its boundary denies the checkout (docs/tasks.md "Chat host", "Permissions").
 
+use crate::project::checks::{light, run_check, run_mark};
+use crate::project::project_entry;
 use crate::runtime_util::print_json;
-use crate::task::checks::{light, run_check, run_mark};
-use crate::task::project_entry;
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::time::Duration;
 use wsx_core::config::project::load_task_config;
 use wsx_core::model::workspace::TaskConfig;
 use wsx_core::ops;
-use wsx_core::task::ledger::default_ref;
-use wsx_core::task::view::short_commit;
-use wsx_core::task::{copy, store, CheckResult};
+use wsx_core::project_ops;
+use wsx_core::project_ops::{default_ref, short_commit};
+use wsx_core::workstream::CheckResult;
 
 pub(crate) fn commit(
     files: &[String],
     message: &str,
-    _said: Option<u64>,
     project: Option<&str>,
     json: bool,
 ) -> Result<()> {
@@ -27,7 +26,7 @@ pub(crate) fn commit(
     let refuse = |error: anyhow::Error| anyhow::anyhow!("{error:#}; nothing was committed");
     let default = default_ref(&main);
     let branch = default.trim_start_matches("refs/heads/");
-    let (commit, tip) = copy::commit_files(&main, branch, files, message).map_err(refuse)?;
+    let (commit, tip) = project_ops::commit_files(&main, branch, files, message).map_err(refuse)?;
     let settings = load_task_config(&main).map_err(|error| refuse(anyhow::anyhow!(error)))?;
     let commands: Vec<&String> = settings.checks.iter().filter(|c| light(c)).collect();
     let checks = if commands.is_empty() {
@@ -45,7 +44,7 @@ pub(crate) fn commit(
             failed.output.trim_end()
         );
     }
-    copy::take_commit(&main, branch, &tip, &commit, files)?;
+    project_ops::take_commit(&main, branch, &tip, &commit, files)?;
     if json {
         return print_json(&json!({
             "commit": commit,
@@ -82,12 +81,13 @@ fn check(
     commands: &[&String],
     settings: &TaskConfig,
 ) -> Result<Vec<CheckResult>> {
-    let scratch = copy::working_copy_path_named(main, &format!("commit-{}", std::process::id()))?;
-    let made = copy::create_detached(main, commit, &scratch);
+    let scratch =
+        project_ops::working_copy_path_named(main, &format!("commit-{}", std::process::id()))?;
+    let made = project_ops::create_detached(main, commit, &scratch);
     let ran = made.map(|_| run(&scratch, project_id, commands, settings));
     if scratch.exists() {
         ops::cargo_clean(&scratch);
-        copy::remove(main, &scratch, None)?;
+        project_ops::remove(main, &scratch, None)?;
     }
     ran?
 }
@@ -99,7 +99,7 @@ fn run(
     settings: &TaskConfig,
 ) -> Result<Vec<CheckResult>> {
     let timeout = Duration::from_secs(settings.check_timeout_secs);
-    let beside = store::follow_up_log_path(project_id)?;
+    let beside = project_ops::follow_up_log_path(project_id)?;
     let mut ran = Vec::new();
     for (index, command) in commands.iter().enumerate() {
         let log = beside.with_file_name(format!("commit-check-{}.log", index + 1));

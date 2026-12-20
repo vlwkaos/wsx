@@ -25,7 +25,7 @@ use wsx_core::{
         AgentSessionRefKind, AgentState, Client, Pane, PaneId, Project, Request, Response,
         SessionId, Snapshot, WorktreeId,
     },
-    task::now_unix_ms,
+    workspace::now_unix_ms,
 };
 
 const TIMELINE_ITEMS: usize = 400;

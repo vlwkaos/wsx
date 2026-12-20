@@ -4,35 +4,12 @@
 use crate::cli::{PromptSource, RoutineCmd};
 use clap::Subcommand;
 
-/// `--owner-said <id>` on an action that needs the owner's approval (docs/tasks.md "Approvals").
-#[derive(clap::Args)]
-pub struct OwnerSaid {
-    /// The lead: the owner's message of this turn that asked for it (its id), which
-    /// approves it without a new request
-    #[arg(long, value_name = "MESSAGE")]
-    pub(super) owner_said: Option<u64>,
-}
-
-/// `--owner-said <id>` and `--after <n>` on `land`, `deploy`, `release` and
-/// `push`: the owner's go of this turn for an action that can run only once #n has landed.
-#[derive(clap::Args)]
-pub struct OwnerSaidAfter {
-    #[command(flatten)]
-    pub(super) said: OwnerSaid,
-    /// The lead: record the approved action to run when this task lands, not now
-    #[arg(long, value_name = "TASK", requires = "owner_said")]
-    pub(super) after: Option<u32>,
-}
-
 /// The detached run that a `deploy` or `release` by hand starts: it holds `deploy.lock` as
 /// this descriptor, and its checks ran before it started (docs/tasks.md "Deploy and release").
 #[derive(clap::Args)]
 pub struct RunLocked {
     #[arg(long, hide = true, value_name = "FD")]
     pub(super) run_locked: Option<i32>,
-    /// Run from an approval (now or after a land): wait for a running deploy or release
-    #[arg(long, hide = true)]
-    pub(super) approved: bool,
 }
 
 #[derive(clap::Args)]
@@ -59,8 +36,6 @@ pub struct DeployArgs {
     pub(crate) quiet: Option<u64>,
     #[command(flatten)]
     pub(crate) run: RunLocked,
-    #[command(flatten)]
-    pub(crate) said: OwnerSaidAfter,
 }
 
 #[derive(clap::Args)]
@@ -70,8 +45,6 @@ pub struct ReleaseArgs {
     pub(crate) commit: Option<String>,
     #[command(flatten)]
     pub(crate) run: RunLocked,
-    #[command(flatten)]
-    pub(crate) said: OwnerSaidAfter,
 }
 
 #[derive(clap::Args)]
@@ -85,8 +58,6 @@ pub struct PushArgs {
     /// The origin tip an approved request saw; the push refuses when origin moved since
     #[arg(long, hide = true, requires = "force", value_name = "COMMIT")]
     pub(crate) lease: Option<String>,
-    #[command(flatten)]
-    pub(crate) said: OwnerSaidAfter,
 }
 
 /// `wsx project`: the project's code side, its default branch, deploys, workflow and routines (docs/tasks.md).
@@ -107,8 +78,6 @@ pub enum ProjectGroup {
         files: Vec<String>,
         #[arg(short, long)]
         message: String,
-        #[command(flatten)]
-        said: OwnerSaid,
     },
     /// Run tasks.deploy.command in a temporary copy of one default-branch commit and record it
     Deploy(DeployArgs),
@@ -133,9 +102,6 @@ pub enum ProjectGroup {
     Routine {
         #[command(subcommand)]
         action: RoutineCmd,
-        /// The lead: the owner's message of this turn that asked to add, edit or delete it
-        #[arg(long, value_name = "MESSAGE", global = true)]
-        owner_said: Option<u64>,
     },
 }
 
@@ -155,8 +121,6 @@ pub enum WorkflowCmd {
         /// In the owner's file (~/.config/wsx/wsx.config.yml), not the project's wsx.config.yml
         #[arg(long)]
         global: bool,
-        #[command(flatten)]
-        said: OwnerSaid,
     },
 }
 
@@ -171,8 +135,6 @@ pub enum ProjectCmd {
         /// The ssh or https git URL to clone into a folder that does not exist yet
         #[arg(long, value_name = "URL")]
         clone: Option<String>,
-        #[command(flatten)]
-        said: OwnerSaid,
     },
 }
 

@@ -1,13 +1,12 @@
 {
-  "CLI": [6000, 1000],
+  "CLI": [6250, 1000],
   "TUI": [15250, 8000],
   "browser": [8500, 0],
-  "core (rest)": [30750, 6250],
+  "core (rest)": [31750, 6500],
   "daemon": [13750, 5500],
   "other": [500, 250],
-  "tasks and chats": [32000, 1500],
   "terminal": [4500, 1500],
-  "tests (integration)": [0, 16000],
+  "tests (integration)": [0, 9000],
   "web server": [11000, 500],
-  "wsx (rest)": [3250, 1750]
+  "wsx (rest)": [9250, 2250]
 }

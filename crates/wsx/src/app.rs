@@ -41,7 +41,6 @@ use wsx_core::{
         flatten_tree_filtered, FlatEntry, GitInfo, Project, Selection, WorkspaceState,
     },
     ops, runtime, stale,
-    task::needs::ChatCounts,
 };
 
 use git_info::FetchOutcome;
@@ -292,7 +291,21 @@ type ReadSelection = (
 );
 
 /// What a project asks of the owner: the Workspace row's accent and marks (`Attention::total`).
-pub(crate) type ProjectAttention = ChatCounts;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ProjectAttention {
+    pub running: usize,
+    pub open: usize,
+    pub turns: usize,
+    pub needs: usize,
+    pub asks: usize,
+    pub threads: Option<usize>,
+}
+
+impl ProjectAttention {
+    pub fn waits(&self) -> bool {
+        self.needs > 0
+    }
+}
 
 const WORKSPACE_SCROLL_LINES: isize = 3;
 const NOTICE_MIN_DWELL: Duration = Duration::from_secs(2);

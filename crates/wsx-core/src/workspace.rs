@@ -323,6 +323,16 @@ pub fn read_bounded_if_exists(path: &Path, limit: u64) -> Result<Option<Vec<u8>>
     }
 }
 
+/// The last `limit` bytes of `file`, and how many bytes came before them.
+pub fn read_tail_bytes(file: &mut File, limit: u64) -> std::io::Result<(Vec<u8>, u64)> {
+    use std::io::{Seek, SeekFrom};
+    let start = file.metadata()?.len().saturating_sub(limit);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    Read::take(&mut *file, limit).read_to_end(&mut bytes)?;
+    Ok((bytes, start))
+}
+
 /// Atomically replace a private note file.
 pub fn write_note(path: &Path, text: &str) -> Result<()> {
     if let Some(parent) = path.parent() {

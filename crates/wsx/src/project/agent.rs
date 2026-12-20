@@ -18,9 +18,8 @@ use std::process::{Child, ChildStderr, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Sender, SyncSender, TrySendError};
 use std::time::{Duration, Instant};
+use wsx_core::agent::{self as agent_support, TurnUsage, TREE_ENV};
 use wsx_core::process::Tree;
-use wsx_core::task::replace::TREE_ENV;
-use wsx_core::task::{status, store, usage, TurnUsage};
 use wsx_core::{local, policy};
 
 /// Ping turns in a row, without a real turn between: three keep a conversation warm for
@@ -89,7 +88,7 @@ pub fn hung_turn(quiet: Duration) -> TurnResult {
         subtype: "error".into(),
         text: format!(
             "no output for {}: the agent was stopped",
-            status::span(quiet.as_millis() as u64)
+            agent_support::span(quiet.as_millis() as u64)
         ),
         structured: None,
         denials: Vec::new(),
@@ -365,25 +364,26 @@ pub struct Choice {
     pub model: String,
 }
 
-pub use store::account;
+pub use agent_support::account;
 
 /// When `account` may be tried again: its usage limit or its failed sign-in on record, the
 /// later of the two. ref: docs/tasks.md "Agents"
 pub fn blocked_until(account: &str, now_ms: u64) -> Option<u64> {
-    store::limited_until(account, now_ms).max(store::sign_in_failed_until(account, now_ms))
+    agent_support::limited_until(account, now_ms)
+        .max(agent_support::sign_in_failed_until(account, now_ms))
 }
 
 /// Note that `account`'s sign-in failed, so every host skips it until the retry time returned
 /// (unix ms), and the message when the record cannot be written. Claude's token is then tried
 /// outside the boundary at once (`claude::probe_account`). ref: docs/tasks.md "Agents"
 pub fn record_sign_in_failed(adapter: &str, model: &str, now_ms: u64) -> (u64, Option<String>) {
-    let problem = store::mark_sign_in_failed(&account(adapter, model), now_ms)
+    let problem = agent_support::mark_sign_in_failed(&account(adapter, model), now_ms)
         .err()
         .map(|error| format!("cannot record the failed sign-in: {error:#}"));
     if adapter == "claude" {
         super::claude::probe_account();
     }
-    (now_ms + store::sign_in_retry_ms(), problem)
+    (now_ms + agent_support::sign_in_retry_ms(), problem)
 }
 
 /// The first of `names` (the global `[[agents]]`) with a headless adapter and a model, and no
@@ -454,9 +454,9 @@ pub fn next(own: (&str, &str), ask: Ask, now_ms: u64) -> Next {
     let account = account(own.0, own.1);
     let blocked = match ask {
         Ask::Look => blocked_until(&account, now_ms),
-        Ask::Turn => store::sign_in_failed_until(&account, now_ms).or_else(|| {
+        Ask::Turn => agent_support::sign_in_failed_until(&account, now_ms).or_else(|| {
             (own.0 != "claude")
-                .then(|| store::limited_until(&account, now_ms))
+                .then(|| agent_support::limited_until(&account, now_ms))
                 .flatten()
         }),
     };
@@ -492,19 +492,19 @@ pub fn note_spend(adapter: &str, model: &str, micro_usd: u64, now_ms: u64) -> Op
                 .min()
         })
         .unwrap_or(DEFAULT_BUDGET_USD_PER_DAY);
-    let today = usage::local_midnight_ms(now_ms);
-    let spent = match store::add_spend(&account, today, micro_usd) {
+    let today = agent_support::local_midnight_ms(now_ms);
+    let spent = match agent_support::add_spend(&account, today, micro_usd) {
         Ok(spent) => spent,
         Err(error) => return Some(format!("cannot record the spend: {error:#}")),
     };
     if spent < u64::from(budget) * 1_000_000 {
         return None;
     }
-    let midnight = usage::local_midnight_ms(today + 26 * 3_600_000);
-    match store::mark_limited(&account, midnight, now_ms, false, None) {
+    let midnight = agent_support::local_midnight_ms(today + 26 * 3_600_000);
+    match agent_support::mark_limited(&account, midnight, now_ms, false, None) {
         Ok(()) => Some(format!(
             "{account} spent {} of its {budget} USD for today: limited until midnight",
-            usage::usd(spent)
+            agent_support::usd(spent)
         )),
         Err(error) => Some(format!("cannot record the budget: {error:#}")),
     }

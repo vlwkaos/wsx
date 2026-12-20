@@ -46,7 +46,13 @@ fn open(scope: Option<&str>) -> SkillResult<(SkillStore, usize)> {
         .map_err(|e| Error::Store(format!("cannot read the config: {e:#}")))?
         .skills;
     let cap = settings.body_bytes;
-    let store = SkillStore::open(id, name, path, settings, crate::task::owner_skill_names())?;
+    let store = SkillStore::open(
+        id,
+        name,
+        path,
+        settings,
+        crate::project::owner_skill_names(),
+    )?;
     Ok((store, cap))
 }
 

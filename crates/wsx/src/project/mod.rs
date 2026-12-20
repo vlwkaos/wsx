@@ -26,9 +26,7 @@ use cmd::project::project;
 use cmd::routine::routine_command;
 use std::path::PathBuf;
 
-use wsx_core::policy::Trust;
-use wsx_core::task::{store, DeployKind};
-pub(crate) use wsx_core::workspace::acting_as_chat;
+use wsx_core::project_ops::{self, DeployKind};
 
 /// The names of the owner's own skills: a project skill never takes one.
 pub(crate) fn owner_skill_names() -> Vec<String> {
@@ -41,20 +39,15 @@ pub fn run(command: ProjectGroup, common: Common) -> Result<()> {
     let Common { project, json } = common;
     let project = project.as_deref();
     match command {
-        ProjectGroup::Commit {
-            files,
-            message,
-            said,
-        } => commit(&files, &message, said.owner_said, project, json),
+        ProjectGroup::Commit { files, message } => commit(&files, &message, project, json),
         ProjectGroup::Deploy(args) => deploy(DeployKind::Deploy, args, project, json),
-        ProjectGroup::Release(ReleaseArgs { commit, run, said }) => deploy(
+        ProjectGroup::Release(ReleaseArgs { commit, run }) => deploy(
             DeployKind::Release,
             DeployArgs {
                 commit,
                 if_new: false,
                 quiet: None,
                 run,
-                said,
             },
             project,
             json,
@@ -65,12 +58,9 @@ pub fn run(command: ProjectGroup, common: Common) -> Result<()> {
         ProjectGroup::Stop { off } => stop_all(project, off, json),
         ProjectGroup::Manage(action) => self::project(action, project, json),
         ProjectGroup::Workflow { action } => cmd::workflow::workflow(action, project, json),
-        ProjectGroup::Routine {
-            mut action,
-            owner_said,
-        } => {
+        ProjectGroup::Routine { mut action } => {
             action.inherit(project, json);
-            routine_command(action, owner_said)
+            routine_command(action)
         }
     }
 }
@@ -78,8 +68,8 @@ pub fn run(command: ProjectGroup, common: Common) -> Result<()> {
 /// Stop every open work item of the project, or with `--off` release the stop.
 fn stop_all(project: Option<&str>, off: bool, json: bool) -> Result<()> {
     let (name, main) = project_entry(project)?;
-    let project_id = store::project_id(&name, &main);
-    store::set_project_stopped(&project_id, !off)?;
+    let project_id = wsx_core::workspace::project_id(&name, &main);
+    project_ops::set_project_stopped(&project_id, !off)?;
     let message = if off {
         format!("the stop of {name} ended")
     } else {
@@ -129,32 +119,4 @@ pub(crate) fn project_entry(name: Option<&str>) -> Result<(String, PathBuf)> {
                 .join(", ")
         ),
     }
-}
-
-fn actor() -> wsx_core::task::Actor {
-    wsx_core::task::Actor::from_env()
-}
-
-/// Whether the lead's agent must ask the owner for an outward command: its configured
-/// `tasks.*.approve`, or always when the agent is untrusted (`WSX_TASK_TRUST`, set by its
-/// broker). ref: docs/tasks.md "Permissions"
-fn asks_owner(configured: bool) -> bool {
-    acting_as_chat() && (configured || Trust::from_env() == Trust::Untrusted)
-}
-
-/// `--owner-said` and `--after` of an action the lead runs: the owner's message (trusted
-/// agents only) and the task whose landing the approved action waits for. `--after` is the
-/// lead's and needs the message. ref: docs/tasks.md "Approvals"
-fn outward_said(said: &args::OwnerSaidAfter) -> Result<(Option<u64>, Option<u32>)> {
-    let owner = owner_said(said.said.owner_said);
-    if said.after.is_some() && !(acting_as_chat() && owner.is_some()) {
-        bail!("--after is a chat's, with --owner-said from a trusted agent; nothing was recorded");
-    }
-    Ok((owner, said.after))
-}
-
-/// The owner's message that approves an action; an untrusted agent has none: a model's word
-/// that the owner asked is no approval.
-fn owner_said(said: Option<u64>) -> Option<u64> {
-    said.filter(|_| Trust::from_env() == Trust::Trusted)
 }

@@ -40,7 +40,7 @@ tasks:
     memory: cargo build -p wsx && python3 -B scripts/test-memory.py "target/debug/wsx memory"
   scenarioPaths:
     # ^ Each scenario names every path whose output it reads, not its crate edges.
-    boundary: [crates/wsx/src/task, crates/wsx/src/cli, crates/wsx/src/cli.rs, crates/wsx/src/main.rs,
+    boundary: [crates/wsx/src/project, crates/wsx/src/cli, crates/wsx/src/cli.rs, crates/wsx/src/main.rs,
       crates/wsx-core, crates/wsx-daemon, crates/wsx-terminal, scripts/test-manager-boundary.py]
     memory: [crates/wsx-core/src/memory, crates/wsx/src/cli/memory.rs, scripts/test-memory.py,
       scripts/fake-memory-backend.py]

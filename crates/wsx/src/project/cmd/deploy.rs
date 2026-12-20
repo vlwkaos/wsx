@@ -1,11 +1,8 @@
 //! `wsx project push`, `sync`, `deploy`, `release` and `deployed` (docs/tasks.md).
 
-use super::approve::{after_landing, ask_covering, request_of};
+use crate::project::args::{DeployArgs, PushArgs};
+use crate::project::{checks, hosting, project_entry};
 use crate::runtime_util::print_json;
-use crate::task::args::{DeployArgs, PushArgs};
-use crate::task::{acting_as_chat, project_entry};
-use crate::task::{asks_owner, outward_said};
-use crate::task::{checks, hosting};
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::os::unix::io::AsRawFd;
@@ -14,28 +11,21 @@ use std::time::{Duration, Instant};
 use wsx_core::config::project::load_task_config;
 use wsx_core::git::ssh_agent;
 use wsx_core::ops;
+use wsx_core::project_ops::{self, default_ref, short_commit};
+use wsx_core::project_ops::{DeployKind, DeployRecord};
 use wsx_core::runtime;
-use wsx_core::task::chat_host::{ApprovalAction, ApprovalLine, ChatEvent};
-use wsx_core::task::ledger::{default_ref, deploy_status, kind_name, made_live, previous_success};
-use wsx_core::task::owner::{self};
-use wsx_core::task::view::short_commit;
-use wsx_core::task::{
-    copy, now_unix_ms,
-    store::{self, TaskDir},
-    DeployKind, DeployRecord,
-};
 
 /// ^ A deploy or release longer than this is killed with its process group and recorded as
 /// failed, so a hung command frees `deploy.lock`. wsx's own release takes about 30 minutes.
 pub(crate) const DEPLOY_TIMEOUT: Duration = Duration::from_secs(2 * 3600);
 
-/// Readers see the run (`ledger::running_deploy`) while this lives. A record that cannot be
-/// written only hides the run, so it does not stop the deploy.
+/// Readers see the run (`project_ops::running_deploy`) while this lives. A record that cannot
+/// be written only hides the run, so it does not stop the deploy.
 struct ShownAsRunning<'a>(&'a str);
 
 impl<'a> ShownAsRunning<'a> {
     fn new(project_id: &'a str, kind: DeployKind, commit: &str) -> Self {
-        if let Err(error) = store::begin_deploy(project_id, kind, commit) {
+        if let Err(error) = project_ops::begin_deploy(project_id, kind, commit) {
             eprintln!("this run does not show as running: {error:#}");
         }
         Self(project_id)
@@ -45,7 +35,7 @@ impl<'a> ShownAsRunning<'a> {
 impl Drop for ShownAsRunning<'_> {
     fn drop(&mut self) {
         // ^ Nothing to do when it stays: its process is gone then, so no reader shows it.
-        let _ = store::end_deploy(self.0);
+        let _ = project_ops::end_deploy(self.0);
     }
 }
 
@@ -54,37 +44,26 @@ pub(crate) const PUSH_REMOTE: &str = "origin";
 
 /// Push the default branch tip, or `commit`, to origin's default branch, then move the local
 /// default branch there. A fast-forward of both, unless `force`: then it may rewrite them, with
-/// `--force-with-lease` on origin's tip seen when it was asked (`lease`). The lead always
-/// asks the owner (or names the owner's message); its broker runs this in the chat host,
-/// outside the boundary, so the owner's ssh setup applies. ref: docs/tasks.md "Push"
+/// `--force-with-lease` on origin's tip seen when it was asked (`lease`). ref: docs/tasks.md "Push"
 pub(crate) fn push(args: PushArgs, project: Option<&str>, json: bool) -> Result<()> {
     let PushArgs {
         commit,
         force,
         lease,
-        said,
     } = args;
     let (commit, lease) = (commit.as_deref(), lease.as_deref());
-    let (owner_said, after) = outward_said(&said)?;
     let (project_name, main) = project_entry(project)?;
-    let project_id = store::project_id(&project_name, &main);
+    let project_id = wsx_core::workspace::project_id(&project_name, &main);
     let default = default_ref(&main);
     let branch = default.trim_start_matches("refs/heads/").to_string();
     let refuse = |error: anyhow::Error| anyhow::anyhow!("{error:#}; nothing was pushed");
-    // ^ One approved push of a project at a time, and origin's tip is read under the lock: two
-    // approved pushes ran together once and the older won the ref. A request waits for nothing.
-    let asks = acting_as_chat() && (owner_said.is_none() || after.is_some());
-    let _one_at_a_time = if asks {
-        None
-    } else {
-        Some(store::lock_pushes(&project_id).map_err(refuse)?)
+    let _one_at_a_time = project_ops::lock_pushes(&project_id).map_err(refuse)?;
+    let local = project_ops::resolve_commit(&main, &default).map_err(refuse)?;
+    let target = project_ops::resolve_commit(&main, commit.unwrap_or(&local)).map_err(refuse)?;
+    let remote = project_ops::remote_tip(&main, PUSH_REMOTE, &branch).map_err(refuse)?;
+    let contains = |ancestor: &str, commit: &str| {
+        project_ops::is_ancestor(&main, ancestor, commit).unwrap_or(false)
     };
-    let local = copy::resolve_commit(&main, &default).map_err(refuse)?;
-    let target = copy::resolve_commit(&main, commit.unwrap_or(&local)).map_err(refuse)?;
-    let remote = copy::remote_tip(&main, PUSH_REMOTE, &branch).map_err(refuse)?;
-    let contains =
-        |ancestor: &str, commit: &str| copy::is_ancestor(&main, ancestor, commit).unwrap_or(false);
-    // ^ A request leases what it saw; when origin moved since, the owner approved another state.
     if let Some(seen) = lease.filter(|seen| *seen != remote.as_deref().unwrap_or_default()) {
         bail!(
             "{PUSH_REMOTE} {branch} moved from {} to {} since the push was asked; ask again. Nothing was pushed",
@@ -110,7 +89,6 @@ pub(crate) fn push(args: PushArgs, project: Option<&str>, json: bool) -> Result<
             remote.as_deref().map_or("", short_commit)
         );
     }
-    // ^ Local main moves to the pushed commit unless it has it already (lands since the ask).
     let local_moves = !contains(&target, &local);
     let local_ff = contains(&local, &target);
     let rewrite = local_moves && !local_ff;
@@ -122,58 +100,12 @@ pub(crate) fn push(args: PushArgs, project: Option<&str>, json: bool) -> Result<
         );
     }
     if local_moves {
-        copy::check_move(&main, &branch, &target, "push").map_err(refuse)?;
+        project_ops::check_move(&main, &branch, &target, "push").map_err(refuse)?;
     }
-    // ^ A lease that is not origin's tip was refused above, so the push leases what it saw now.
     let lease = force.then(|| remote.clone().unwrap_or_default());
-    if acting_as_chat() {
-        // ^ The request says what it carries: the landed tasks and the commits origin lacks.
-        // ^ A push that waits for a land names no commit unless the lead did: the default
-        // branch tip is read when it runs.
-        let mut request = request_of(
-            ApprovalAction::Push,
-            None,
-            if after.is_some() {
-                commit
-            } else {
-                Some(&target)
-            },
-            lease.as_deref(),
-        );
-        request = after_landing(request, after);
-        if let (ApprovalLine::Request { tasks, commits, .. }, Ok((found, count))) = (
-            &mut request,
-            owner::carried(&project_id, &main, remote.as_deref(), &target),
-        ) {
-            *tasks = found;
-            *commits = Some(count);
-        }
-        if ask_covering(&main, &project_id, request, owner_said, json)? {
-            return Ok(());
-        }
-    }
-    // ^ A rewrite leaves open tasks on commits the new branch lacks: name them.
-    let mut old_base = Vec::new();
-    if rewrite {
-        for id in store::task_numbers(&project_id)? {
-            let Ok(record) = TaskDir::open(&project_id, id).and_then(|dir| dir.read_record())
-            else {
-                continue;
-            };
-            if !record.state.is_open() || record.default_branch != branch {
-                continue;
-            }
-            // ^ Where its branch leaves `branch` now; the stored base of an older record may lag.
-            let fork = copy::fork_point(&main, &record.branch, &branch)
-                .unwrap_or_else(|_| record.base.clone());
-            if !contains(&fork, &target) {
-                old_base.push(id);
-            }
-        }
-    }
-    copy::push(&main, PUSH_REMOTE, &branch, &target, lease.as_deref()).map_err(refuse)?;
+    project_ops::push(&main, PUSH_REMOTE, &branch, &target, lease.as_deref()).map_err(refuse)?;
     if local_moves {
-        copy::move_branch(&main, &branch, &local, &target, rewrite).map_err(|error| {
+        project_ops::move_branch(&main, &branch, &local, &target, rewrite).map_err(|error| {
             anyhow::anyhow!(
                 "pushed {} to {PUSH_REMOTE} {branch}, but local {branch} stayed at {}: {error:#}",
                 short_commit(&target),
@@ -191,10 +123,6 @@ pub(crate) fn push(args: PushArgs, project: Option<&str>, json: bool) -> Result<
     if rewrite {
         message += &format!("; local {branch} was {}", short_commit(&local));
     }
-    if !old_base.is_empty() {
-        let tasks: Vec<String> = old_base.iter().map(|id| format!("#{id}")).collect();
-        message += &format!("; open tasks on the old {branch}: {}", tasks.join(", "));
-    }
     if json {
         return print_json(&json!({
             "pushed": true,
@@ -204,7 +132,6 @@ pub(crate) fn push(args: PushArgs, project: Option<&str>, json: bool) -> Result<
             "remote_was": remote,
             "local_was": local,
             "forced": force,
-            "old_base_tasks": old_base,
             "message": message,
         }));
     }
@@ -214,34 +141,33 @@ pub(crate) fn push(args: PushArgs, project: Option<&str>, json: bool) -> Result<
 
 /// Whether the last successful deploy or release of `kind` ran `commit`.
 fn last_deployed(project_id: &str, kind: DeployKind, commit: &str) -> Result<bool> {
-    Ok(store::read_deploys(project_id)?
+    Ok(project_ops::read_deploys(project_id)?
         .into_iter()
         .rev()
         .find(|record| record.kind == kind && record.exit == Some(0))
         .is_some_and(|record| record.commit == commit))
 }
 
-/// `wsx project sync`: the default branch follows origin when the owner asks, with no approval and
-/// no `--force`, since it moves only when no commit or file is lost. ref: docs/tasks.md "Sync"
+/// `wsx project sync`: the default branch follows origin with no approval and no `--force`.
+/// ref: docs/tasks.md "Sync"
 pub(crate) fn sync(project: Option<&str>, json: bool) -> Result<()> {
     let (project_name, main) = project_entry(project)?;
-    let project_id = store::project_id(&project_name, &main);
+    let project_id = wsx_core::workspace::project_id(&project_name, &main);
     let refuse = |error: anyhow::Error| anyhow::anyhow!("{error:#}; nothing was moved");
-    if copy::read(&main, &["remote", "get-url", PUSH_REMOTE]).is_err() {
+    if project_ops::read(&main, &["remote", "get-url", PUSH_REMOTE]).is_err() {
         bail!("the project has no remote {PUSH_REMOTE}; nothing was moved");
     }
     let branch = default_ref(&main)
         .trim_start_matches("refs/heads/")
         .to_string();
-    // ^ Under the push lock, so no approved push runs between the read and the move.
-    let _one_at_a_time = store::lock_pushes(&project_id).map_err(refuse)?;
-    let target = copy::fetch_tip(&main, PUSH_REMOTE, &branch).map_err(refuse)?;
-    let synced = copy::sync(&main, &branch, &target).map_err(refuse)?;
+    let _one_at_a_time = project_ops::lock_pushes(&project_id).map_err(refuse)?;
+    let target = project_ops::fetch_tip(&main, PUSH_REMOTE, &branch).map_err(refuse)?;
+    let synced = project_ops::sync(&main, &branch, &target).map_err(refuse)?;
     let message = synced.words(&branch, PUSH_REMOTE);
     if json {
         let (from, to) = match &synced {
-            copy::Synced::Moved { from, to } => (Some(from), Some(to)),
-            copy::Synced::Current => (None, None),
+            project_ops::Synced::Moved { from, to } => (Some(from), Some(to)),
+            project_ops::Synced::Current => (None, None),
         };
         return print_json(
             &json!({ "moved": from.is_some(), "from": from, "to": to, "message": message }),
@@ -252,12 +178,10 @@ pub(crate) fn sync(project: Option<&str>, json: bool) -> Result<()> {
 }
 
 /// Run the project's deploy or release command in a temporary copy of one commit.
-/// ^ Never from a task's working copy: what runs is always a default-branch commit.
 /// `if_new`: skip a commit that is already deployed, so the deploys that follow quick lands
 /// run once for the newest one (docs/tasks.md "Deploy and release").
-/// One by hand checks, takes the lock and answers at once: a detached `wsx task` holding the
-/// lock (`run_locked`) runs and records it, so no caller's time limit (the lead's broker)
-/// cuts a long release.
+/// One by hand checks, takes the lock and answers at once: a detached `wsx project deploy`
+/// holding the lock (`run_locked`) runs and records it, so no caller's time limit cuts a long release.
 pub(crate) fn deploy(
     kind: DeployKind,
     args: DeployArgs,
@@ -269,18 +193,12 @@ pub(crate) fn deploy(
         if_new,
         quiet,
         run,
-        said,
     } = args;
     let commit = commit.as_deref();
     let run_locked = run.run_locked;
-    let (owner_said, after) = outward_said(&said)?;
     let by_hand = !if_new && run_locked.is_none();
-    // ^ The run of an approved request (the owner's go, now or after a land) waits for the
-    // lock instead of refusing: a refused approval is spent. The lead cannot pass the flag.
-    let approved = run.approved && !acting_as_chat();
-    let name = kind_name(kind);
+    let name = project_ops::kind_name(kind);
     let (project_name, main) = project_entry(project)?;
-    // ^ Each answer is JSON with `--json`, else its message.
     let answer = |value: serde_json::Value| -> Result<()> {
         if json {
             return print_json(&value);
@@ -290,13 +208,10 @@ pub(crate) fn deploy(
     };
     let skip =
         |message: String| answer(json!({ "kind": kind, "skipped": true, "message": message }));
-    // ^ The deploy after a land waits without the lock, and before any check, so a deploy by
-    // hand runs at once. A land that
-    // moved the default branch meanwhile started its own deploy.
     if let Some(secs) = quiet.filter(|secs| *secs > 0) {
-        let tip = copy::resolve_commit(&main, &default_ref(&main))?;
+        let tip = project_ops::resolve_commit(&main, &default_ref(&main))?;
         std::thread::sleep(Duration::from_secs(secs));
-        if copy::resolve_commit(&main, &default_ref(&main))? != tip {
+        if project_ops::resolve_commit(&main, &default_ref(&main))? != tip {
             return skip(format!(
                 "the default branch moved during the {secs} s quiet window; the land after {tip:.12} deploys"
             ));
@@ -304,55 +219,32 @@ pub(crate) fn deploy(
     }
     let settings =
         load_task_config(&main).map_err(|error| anyhow::anyhow!("{error}; nothing was run"))?;
-    let (command, approve, action) = match kind {
-        DeployKind::Deploy => (
-            settings.deploy_command.clone(),
-            settings.deploy_approve,
-            ApprovalAction::Deploy,
-        ),
-        DeployKind::Release => (
-            settings.release_command.clone(),
-            settings.release_approve,
-            ApprovalAction::Release,
-        ),
+    let command = match kind {
+        DeployKind::Deploy => settings.deploy_command.clone(),
+        DeployKind::Release => settings.release_command.clone(),
     };
     let command = command.with_context(|| {
         format!("tasks.{name}.command is not set in wsx.config.yml; nothing was run")
     })?;
-    let project_id = store::project_id(&project_name, &main);
-    if run_locked.is_none()
-        && (after.is_some() || asks_owner(approve))
-        && ask_covering(
-            &main,
-            &project_id,
-            after_landing(request_of(action, None, commit, None), after),
-            owner_said,
-            json,
-        )?
-    {
-        return Ok(());
-    }
-    // ^ One deploy or release at a time per project: one by hand refuses while another runs,
-    // and one that a land or an approval started waits here.
+    let project_id = wsx_core::workspace::project_id(&project_name, &main);
     let mut waited = false;
     let running = match run_locked {
-        Some(fd) => store::adopt_deploy_lock(&project_id, fd)?,
-        None if by_hand => match store::try_lock_deploys(&project_id)? {
+        Some(fd) => project_ops::adopt_deploy_lock(&project_id, fd)?,
+        None if by_hand => match project_ops::try_lock_deploys(&project_id)? {
             Some(lock) => lock,
-            None if approved => {
-                waited = true;
-                store::lock_deploys(&project_id)?
-            }
             None => bail!("a deploy or release of {project_name} runs; its result arrives in `wsx project deployed`. Nothing was run"),
         },
-        None => store::lock_deploys(&project_id)?,
+        None => {
+            waited = true;
+            project_ops::lock_deploys(&project_id)?
+        }
     };
     let revision = match commit {
         Some(commit) => commit.to_string(),
         None => default_ref(&main),
     };
     if if_new {
-        let tip = copy::resolve_commit(&main, &revision)?;
+        let tip = project_ops::resolve_commit(&main, &revision)?;
         if last_deployed(&project_id, kind, &tip)? {
             let message = format!("{name} of {tip:.12}: already deployed");
             return answer(
@@ -361,8 +253,8 @@ pub(crate) fn deploy(
         }
     }
     if by_hand {
-        let commit = copy::resolve_commit(&main, &revision)?;
-        let log = store::follow_up_log(&project_id)?;
+        let commit = project_ops::resolve_commit(&main, &revision)?;
+        let log = project_ops::follow_up_log(&project_id)?;
         let fd = running.as_raw_fd().to_string();
         let args = [
             "project",
@@ -379,20 +271,19 @@ pub(crate) fn deploy(
         let message = format!(
             "{name} of {commit:.12} started{}; its output goes to {}, its result to `wsx project deployed`",
             if waited { " after waiting for the deploy or release that ran" } else { "" },
-            store::follow_up_log_path(&project_id)?.display(),
+            project_ops::follow_up_log_path(&project_id)?.display(),
         );
         return answer(
             json!({ "kind": kind, "commit": commit, "started": true, "message": message }),
         );
     }
-    let path = copy::working_copy_path_named(&main, &format!("{name}-{}", std::process::id()))?;
-    let commit = copy::create_detached(&main, &revision, &path)
+    let path =
+        project_ops::working_copy_path_named(&main, &format!("{name}-{}", std::process::id()))?;
+    let commit = project_ops::create_detached(&main, &revision, &path)
         .map_err(|error| error.context(format!("nothing was run or recorded for this {name}")))?;
     let shown = ShownAsRunning::new(&project_id, kind, &commit);
     let started = Instant::now();
     // ^ The output's tail is kept like a check's: a failed deploy records it for the ledger.
-    // ^ Like wsx's own push, the command's git and ssh reach the login session's agent when
-    // this host's environment has none that answers. ref: docs/tasks.md "Push"
     let (agent, no_key) = ssh_agent();
     let mut env = checks::kept_env();
     env.push(("WSX_DEPLOY_COMMIT".into(), commit.clone()));
@@ -405,7 +296,7 @@ pub(crate) fn deploy(
     let ran = run_in_wsxd(&main, &command, &path, env);
     let duration_ms = started.elapsed().as_millis() as u64;
     ops::cargo_clean(&path);
-    let removed = copy::remove_run(
+    let removed = project_ops::remove_run(
         &main,
         &path,
         !ran.as_ref().is_ok_and(|output| output.status.success()),
@@ -423,15 +314,13 @@ pub(crate) fn deploy(
     {
         output = format!("{output}\n{no_key}");
     }
-    // ^ Last, so the output's kept tail names it: paths the command printed are gone with the copy.
     if let Ok(Some(kept)) = &removed {
         output = format!(
             "{output}\nwhat the run left in {} is kept at {}",
-            path.join(copy::SCRATCH_DIR).display(),
+            path.join(project_ops::SCRATCH_DIR).display(),
             kept.display()
         );
     }
-    // ^ JSON callers parse stdout, so the command's output goes to stderr then.
     if !output.is_empty() {
         if json {
             eprintln!("{output}");
@@ -441,10 +330,10 @@ pub(crate) fn deploy(
     }
     let exit = status.and_then(|status| status.code());
     let succeeded = status.is_some_and(|status| status.success());
-    let before = store::read_deploys(&project_id)?;
-    let since = previous_success(&before, kind).map(str::to_string);
+    let before = project_ops::read_deploys(&project_id)?;
+    let since = project_ops::previous_success(&before, kind).map(str::to_string);
     let live = match succeeded {
-        true => made_live(&project_id, &main, &before, kind, &commit),
+        true => project_ops::made_live(&project_id, &main, &before, kind, &commit),
         false => None,
     };
     let record = DeployRecord {
@@ -452,27 +341,13 @@ pub(crate) fn deploy(
         commit: commit.clone(),
         live,
         exit,
-        unix_ms: now_unix_ms(),
+        unix_ms: wsx_core::workspace::now_unix_ms(),
         duration_ms,
         output: (!succeeded).then(|| output.clone()),
         since,
     };
-    store::append_deploy(&project_id, &record)?;
-    // ^ The record has the run now: it no longer reads as running. The main chat says how it ended.
+    project_ops::append_deploy(&project_id, &record)?;
     drop(shown);
-    let ended = ChatEvent::DeployEnded {
-        release: kind == DeployKind::Release,
-        ok: succeeded,
-        commit: commit.clone(),
-        live: record.live.clone().unwrap_or_default(),
-        since: record.since.clone(),
-        at: record.unix_ms,
-    };
-    if let Err(error) = store::ChatDir::main(&project_id)
-        .and_then(|chat| chat.map_or(Ok(()), |chat| chat.append(ended)))
-    {
-        eprintln!("cannot note the end in the main chat: {error}");
-    }
     removed.with_context(|| {
         format!(
             "the {name} was recorded, but its copy {} remains",
@@ -491,11 +366,6 @@ pub(crate) fn deploy(
     answer(value)?;
     if !status.success() {
         bail!("tasks.{name}.command failed ({status}); the failure is recorded and nothing else changed");
-    }
-    // ^ A deploy that installed wsx reaches a host only before its next turn; one hung in a turn
-    // under the older wsx is replaced now. ref: docs/tasks.md "Host"
-    for error in wsx_core::task::replace::sweep() {
-        eprintln!("cannot replace a hung host: {error}");
     }
     Ok(())
 }
@@ -584,7 +454,7 @@ fn file_tail(path: &Path, keep: usize) -> Vec<u8> {
 pub(crate) fn deployed(project: Option<&str>, json: bool) -> Result<()> {
     let (project_name, main) = project_entry(project)?;
     let settings = load_task_config(&main).map_err(|error| anyhow::anyhow!(error))?;
-    let mut out = deploy_status(&project_name, &main, &settings)?;
+    let mut out = project_ops::deploy_status(&project_name, &main, &settings)?;
     let default = out["default_branch"]
         .as_str()
         .unwrap_or_default()
@@ -600,15 +470,15 @@ pub(crate) fn deployed(project: Option<&str>, json: bool) -> Result<()> {
         );
     }
     for kind in [DeployKind::Deploy, DeployKind::Release] {
-        let entry = &out[kind_name(kind)];
+        let entry = &out[project_ops::kind_name(kind)];
         match entry["commit"].as_str() {
             Some(commit) => println!(
                 "{:<8} {:.12}  {} commit(s) behind {default}",
-                kind_name(kind),
+                project_ops::kind_name(kind),
                 commit,
                 entry["behind"]
             ),
-            None => println!("{:<8} none", kind_name(kind)),
+            None => println!("{:<8} none", project_ops::kind_name(kind)),
         }
     }
     Ok(())

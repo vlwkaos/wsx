@@ -292,7 +292,7 @@ pub fn run(cmd: Command) -> Result<()> {
         Command::Workstream { common, subcommand } => {
             workstream::cmd_workstream(common, subcommand)
         }
-        Command::Project { common, subcommand } => crate::task::run(subcommand, common),
+        Command::Project { common, subcommand } => crate::project::run(subcommand, common),
         Command::Web { subcommand } => match subcommand {
             None => wsx_web::open(None, false, false),
             Some(WebCmd::Open { site, pair, print }) => wsx_web::open(site.named(), pair, print),

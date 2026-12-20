@@ -1,10 +1,10 @@
 //! `wsx project workflow`: show a workflow's steps and change one (docs/tasks.md "Workflow").
 //! A chat's command runs in its host, outside the boundary that keeps the owner's file from it.
 
+use crate::project::args::WorkflowCmd;
+use crate::project::claude::{config_root, shown_prompt, stored_prompt};
+use crate::project::project_entry;
 use crate::runtime_util::print_json;
-use crate::task::args::WorkflowCmd;
-use crate::task::claude::{config_root, shown_prompt, stored_prompt};
-use crate::task::project_entry;
 use anyhow::Result;
 use serde_json::json;
 use std::path::PathBuf;
@@ -35,7 +35,6 @@ pub(crate) fn workflow(action: WorkflowCmd, project: Option<&str>, json: bool) -
             name,
             prompt,
             global,
-            said: _,
         } => {
             let main = if global {
                 main_of(global)?

@@ -11,7 +11,7 @@ fn send(action: Action) -> Result<Response> {
     Ok(secret::request(&client, action)?)
 }
 
-/// The list `-p <project>` names: its project id (`task::store::project_id`), and its name.
+/// The list `-p <project>` names: its project id (`workspace::project_id`), and its name.
 fn project_list(project: &str) -> Result<(String, String)> {
     let (config, _) = GlobalConfig::load()?;
     let found = config

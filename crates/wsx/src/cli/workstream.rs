@@ -1,12 +1,11 @@
 //! `wsx workstream`: the unified Front/workstream/batch/proposal CLI.
 //! ref: docs/design/unified-workstreams.md
 
+use crate::project::Common;
 use crate::runtime_util::print_json;
-use crate::task::Common;
 use anyhow::{bail, Context, Result};
 use serde_json::json;
 use std::time::{Duration, Instant};
-use wsx_core::task::store;
 use wsx_core::workstream::coordinator::{BatchResult, LandTarget};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{legacy_orchestration_session, ProjectState, SchemaState, Store};
@@ -137,13 +136,13 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
         super::WorkstreamCmd::Cutover { apply } => return cmd_cutover(apply, json),
         _ => {}
     }
-    let (_name, path) = crate::task::project_entry(common.project.as_deref())?;
-    let project_id = store::project_id(&_name, &path);
+    let (_name, path) = crate::project::project_entry(common.project.as_deref())?;
+    let project_id = wsx_core::workspace::project_id(&_name, &path);
     let store = Store::open_existing(wsx_core::folders::state_dir())?;
     match command {
         super::WorkstreamCmd::Plan | super::WorkstreamCmd::Cutover { .. } => unreachable!(),
         super::WorkstreamCmd::Run { batch } => {
-            return crate::task::workstream_host::run_batch(
+            return crate::project::workstream_host::run_batch(
                 &store,
                 &project_id,
                 &_name,
@@ -153,7 +152,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             )
         }
         super::WorkstreamCmd::Lead => {
-            return crate::task::coordinator_host::lead_turn(
+            return crate::project::coordinator_host::lead_turn(
                 &store,
                 &project_id,
                 &_name,

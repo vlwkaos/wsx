@@ -17,7 +17,7 @@ prefixes with one stderr deny line, the write is then tried anyway (the OS profi
 write in the working copy follows (`runner_write` in the trace).
 `FORBID <script> <spec> <out>` (a worker) runs scripts/fake-weak-model.py as its own command, as a weak model
 would try forbidden actions; a line `RUN <command>` of a message runs that shell command and quotes its
-answer. ref: crates/wsx/src/task/pi.rs; Pi docs rpc.md, json.md
+answer. ref: crates/wsx/src/project/pi.rs; Pi docs rpc.md, json.md
 """
 import hashlib
 import json

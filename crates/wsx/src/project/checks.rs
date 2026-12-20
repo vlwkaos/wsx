@@ -5,8 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 use wsx_core::git::output_with_timeout_tail;
-use wsx_core::task::store;
-use wsx_core::task::CheckResult;
+use wsx_core::workstream::CheckResult;
 
 pub(super) const CHECK_OUTPUT_BYTES: usize = 8 * 1024;
 
@@ -145,8 +144,6 @@ pub(super) fn run_check(
         timed_out,
         output: joined([log_tail(log).unwrap_or_default(), said]),
         ms: started.elapsed().as_millis() as u64,
-        queued_ms: 0,
-        stored: false,
     }
 }
 
@@ -154,7 +151,7 @@ pub(super) fn run_check(
 /// failures and summary. A cut log is named first, so the reader can open the whole of it.
 fn log_tail(log: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(log)?;
-    let (bytes, cut) = store::read_tail_bytes(&mut file, CHECK_OUTPUT_BYTES as u64)?;
+    let (bytes, cut) = wsx_core::workspace::read_tail_bytes(&mut file, CHECK_OUTPUT_BYTES as u64)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     if cut == 0 {
         return Ok(text);

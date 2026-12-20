@@ -122,16 +122,16 @@ pub enum Command {
     /// Unified workstreams: one Front, durable workstreams, grouped batches and proposals
     Workstream {
         #[command(flatten)]
-        common: crate::task::Common,
+        common: crate::project::Common,
         #[command(subcommand)]
         subcommand: WorkstreamCmd,
     },
     /// A project's code side: push, sync, commit, deploy, release, checks, routines (docs/tasks.md)
     Project {
         #[command(flatten)]
-        common: crate::task::Common,
+        common: crate::project::Common,
         #[command(subcommand)]
-        subcommand: crate::task::ProjectGroup,
+        subcommand: crate::project::ProjectGroup,
     },
 }
 

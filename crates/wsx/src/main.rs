@@ -7,12 +7,12 @@ mod cli;
 mod event;
 mod follow;
 mod panel_view;
+mod project;
 mod refresh;
 mod review;
 mod runtime_util;
 mod search;
 mod session_state;
-mod task;
 mod terminal_surface;
 #[cfg(test)]
 mod terminal_surface_tests;

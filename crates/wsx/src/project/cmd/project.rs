@@ -1,19 +1,15 @@
 //! `wsx project add`: clone and register a project (docs/tasks.md "Approvals").
 
 use crate::cli::load_config;
+use crate::project::args::ProjectCmd;
+use crate::project::project_entry;
 use crate::runtime_util::print_json;
-use crate::task::args::ProjectCmd;
-use crate::task::project_entry;
 use anyhow::Result;
 use serde_json::json;
 use wsx_core::{ops, runtime};
 
 pub(crate) fn project(action: ProjectCmd, project: Option<&str>, json: bool) -> Result<()> {
-    let ProjectCmd::Add {
-        path,
-        clone,
-        said: _,
-    } = action;
+    let ProjectCmd::Add { path, clone } = action;
     let mut config = load_config()?;
     // ^ A git URL alone is cloned beside the project this runs from (`ops::clone_place`).
     // ^ A folder never reads as a URL: `/a@b:c` would pass as scp-style `user@host:path`.
