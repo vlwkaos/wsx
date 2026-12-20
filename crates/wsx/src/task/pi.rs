@@ -18,9 +18,9 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use wsx_core::policy::{RunnerFile, RUNNER_POLICY_ENV, RUNNER_POLICY_SHA_ENV};
-use wsx_core::task::chat_host::LINE_CHARS;
 use wsx_core::task::TurnUsage;
 use wsx_core::workspace::clip;
+use wsx_core::workspace::LINE_CHARS;
 
 const PROGRESS_CHARS: usize = 160;
 /// Variables the agent keeps from the host, as the Claude adapter's, with Pi's own.

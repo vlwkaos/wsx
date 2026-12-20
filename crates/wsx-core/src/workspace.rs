@@ -221,6 +221,24 @@ pub fn first_line(text: &str) -> String {
     }
 }
 
+/// The longest line treated as progress when a tool call follows it.
+pub const LINE_CHARS: usize = 200;
+
+/// Whether an agent reply says nothing to the owner (`-` or empty text).
+pub fn says_nothing(text: &str) -> bool {
+    matches!(text.trim(), "" | "-")
+}
+
+/// Whether a short single-line text block is progress before a tool call.
+pub fn progress_line(text: &str) -> bool {
+    let text = text.trim();
+    !text.contains('\n')
+        && text.chars().count() <= LINE_CHARS
+        && !text.contains("> message ")
+        && !text.contains("> task ")
+        && text != "> main"
+}
+
 /// UTC date `YYYY-MM-DD` for unix ms.
 pub fn day_of(unix_ms: u64) -> String {
     let days = (unix_ms / 86_400_000) as i64 + 719_468;

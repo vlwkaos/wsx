@@ -175,10 +175,10 @@ pub fn turn_text(blocks: &[Block], fallback: String) -> String {
         .enumerate()
         .map(|(at, block)| (at, block.text.trim(), block.tool_after))
         .filter(|(at, text, tool_after)| {
-            *at == last || !(*tool_after && wsx_core::task::chat_host::progress_line(text))
+            *at == last || !(*tool_after && wsx_core::workspace::progress_line(text))
         })
         .map(|(_, text, _)| text)
-        .filter(|text| !wsx_core::task::chat_host::says_nothing(text))
+        .filter(|text| !wsx_core::workspace::says_nothing(text))
         .collect::<Vec<_>>()
         .join("\n\n")
 }
@@ -210,7 +210,7 @@ impl TurnResult {
     /// a `-` or empty reply has none): the answer may be in the thinking. Both adapters count
     /// the thinking, so one rule serves both; an error result is judged before (`on_result`). ref: docs/tasks.md "Reply text"
     pub fn answered_in_thinking(&self) -> bool {
-        let said = if wsx_core::task::chat_host::says_nothing(&self.text) {
+        let said = if wsx_core::workspace::says_nothing(&self.text) {
             0
         } else {
             self.text.trim().chars().count()
