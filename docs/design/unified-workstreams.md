@@ -63,6 +63,34 @@ writes the new store in a staging directory, archives the legacy folder as a sib
 `tasks.migrated-<timestamp>`, and commits atomically. A failure leaves the legacy store untouched.
 Runtime code reads only the new schema; `workstream::migrate` is the sole legacy reader.
 
+## Web curation
+
+- **Home** shows one two-line row per project with its preview, trays and time; projects quiet
+  for 14 days with nothing open fold behind a button so current work stays at a glance.
+- **Chats vs Front**: the project screen opens Front; each created chat is a separate workstream
+  with its own title, goal, model and context. The header's Chats sheet shows Front and recent
+  chats (or search results), a New chat form, and the archive folded away. The queue lives in the
+  same sheet only when items wait. New chat and model switching are also in the `⋯` menu.
+- **Mentions**: `@` in a composer picks Front or another chat. Sending posts one peer message
+  between those conversations; a workstream target queues it and Front records it. Authors show
+  chat names, not worker numbers.
+- **Model**: the project Front model is the default for new chats and can be changed with the
+  model sheet's presets — including `pi` `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
+  1214 on OpenCode Go) and Claude models — configured agents, or a custom adapter/model/effort.
+  A per-chat change applies only to that chat and preserves the cache when the pair is unchanged.
+- **Routines**: a Routines pill appears only when the project has routines and lists schedule,
+  last run, target and enable/run-now actions from wsxd's scheduler.
+- **Transcript**: background events and system notices fold into one quiet activity line; long
+  chat updates fold their details; proposals show concise summaries and a detail sheet with
+  checks, files, evidence images/videos and knowledge. The open chat shows a typing bubble with
+  elapsed time while a batch works and a replying link while another chat works from Front.
+- **Payload and rendering**: the preview trims archived chat bodies, proposal summaries and
+  check output, and scopes messages/proposals to the open conversation; the page caches rows by
+  signature so polls only redraw changed rows. Idle polls wait longer than active ones.
+- **Worker workflow**: batch instructions follow context → plan → build → focused checks →
+  review → knowledge, include the owner's configured workflow steps, and ask for a short
+  `What changed` / `Verification` / `Left open` summary.
+
 ## CLI
 
 `wsx workstream status|say|dispatch|complete|land|review` exposes the state machine headlessly
@@ -78,4 +106,5 @@ boundary. `opencode-go` and `opencode` are Pi providers with base
 `https://opencode.ai/inference/go` / `https://opencode.ai/inference`, key `OPENCODE_API_KEY`, and
 `opencode.ai` egress. Pi's own provider catalog and `x-opencode-session` header cover Go's models;
 wsx passes the key only to agents whose provider names it and keeps each launch's models/auth
-isolation.
+isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
+1214) as a Pi preset alongside Claude models, plus configured agents and custom pairs.

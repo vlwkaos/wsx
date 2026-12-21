@@ -89,7 +89,19 @@ pub(crate) fn routes() -> Table {
         .post("/api/chat/{session}/queue/{id}/steer", queue_steer)
         .get("/api/workstreams", ws_projects)
         .get("/api/workstreams/{project}", ws_overview)
+        .get("/api/workstreams/{project}/models", ws_models)
+        .get("/api/workstreams/{project}/routines", ws_routines)
+        .post(
+            "/api/workstreams/{project}/routines/{name}/{action}",
+            ws_routine_act,
+        )
         .post("/api/workstreams/{project}/say", ws_say)
+        .post("/api/workstreams/{project}/peer", ws_peer)
+        .post(
+            "/api/workstreams/{project}/workstreams",
+            ws_create_workstream,
+        )
+        .post("/api/workstreams/{project}/model", ws_switch_model)
         .post("/api/workstreams/{project}/items/{item}/route", ws_route)
         .post(
             "/api/workstreams/{project}/items/{item}/backlog",
@@ -2462,14 +2474,55 @@ async fn ws_projects(
     .map(Json)
 }
 
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct WsOverviewQuery {
+    workstream: Option<u64>,
+}
+
 async fn ws_overview(
     State(app): State<Shared>,
     Paired(_): Paired,
     UrlPath(project): UrlPath<u64>,
+    Query(query): Query<WsOverviewQuery>,
 ) -> Outcome<Json<crate::workstreams::WorkstreamStateReply>> {
     tasks_allowed(&app, false)?;
     with_scope(&app, project, |scope| {
-        crate::workstreams::overview(&app, scope)
+        crate::workstreams::overview(&app, scope, query.workstream)
+    })
+    .map(Json)
+}
+
+async fn ws_models(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+) -> Outcome<Json<crate::workstreams::WorkstreamModelsReply>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, |_scope| Ok(crate::workstreams::models())).map(Json)
+}
+
+async fn ws_routines(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+) -> Outcome<Json<crate::workstreams::WorkstreamRoutinesReply>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::routines(&app, scope)
+    })
+    .map(Json)
+}
+
+async fn ws_routine_act(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath((project, name, action)): UrlPath<(u64, String, String)>,
+) -> Outcome<Json<crate::workstreams::WorkstreamRoutinesReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::routine_act(&app, scope, &name, &action)
     })
     .map(Json)
 }
@@ -2500,6 +2553,104 @@ async fn ws_say(
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default)]
+struct WsPeerInput {
+    from: Option<u64>,
+    to: Option<u64>,
+    text: String,
+    attachments: Vec<String>,
+}
+
+async fn ws_peer(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Json(input): Json<WsPeerInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::peer_message(
+            &app,
+            scope,
+            input.from,
+            input.to,
+            &input.text,
+            input.attachments,
+        )
+    })
+    .map(Json)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct WsCreateInput {
+    title: String,
+    goal: String,
+    adapter: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    private: bool,
+}
+
+async fn ws_create_workstream(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Json(input): Json<WsCreateInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::create_workstream(
+            &app,
+            scope,
+            &input.title,
+            &input.goal,
+            input.adapter.as_deref(),
+            input.model.as_deref(),
+            input.effort.as_deref(),
+            input.private,
+        )
+    })
+    .map(Json)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct WsModelInput {
+    workstream: Option<u64>,
+    adapter: String,
+    model: String,
+    effort: Option<String>,
+    level: Option<u8>,
+    view: Option<u64>,
+}
+
+async fn ws_switch_model(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Json(input): Json<WsModelInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::switch_model(
+            &app,
+            scope,
+            input.workstream,
+            &input.adapter,
+            &input.model,
+            input.effort.as_deref(),
+            input.level,
+            input.view,
+        )
+    })
+    .map(Json)
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
 struct WsActionInput {
     workstream: Option<u64>,
     group: Option<String>,
@@ -2509,6 +2660,7 @@ struct WsActionInput {
     pr_url: Option<String>,
     level: Option<u8>,
     accepted: Option<bool>,
+    view: Option<u64>,
 }
 
 async fn ws_route(
@@ -2522,7 +2674,7 @@ async fn ws_route(
         .workstream
         .ok_or_else(|| Fault::new(400, "missing_workstream", "workstream is required"))?;
     with_scope(&app, project, |scope| {
-        crate::workstreams::route_item(&app, scope, item, workstream)
+        crate::workstreams::route_item(&app, scope, item, workstream, input.view)
     })
     .map(Json)
 }
@@ -2535,7 +2687,7 @@ async fn ws_backlog(
 ) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
     tasks_allowed(&app, true)?;
     with_scope(&app, project, |scope| {
-        crate::workstreams::backlog_item(&app, scope, item, input.group)
+        crate::workstreams::backlog_item(&app, scope, item, input.group, input.view)
     })
     .map(Json)
 }
@@ -2549,7 +2701,7 @@ async fn ws_pin(
     tasks_allowed(&app, true)?;
     let pinned = input.pinned.unwrap_or(true);
     with_scope(&app, project, |scope| {
-        crate::workstreams::pin_item(&app, scope, item, pinned, input.priority)
+        crate::workstreams::pin_item(&app, scope, item, pinned, input.priority, input.view)
     })
     .map(Json)
 }
@@ -2563,7 +2715,7 @@ async fn ws_land(
     tasks_allowed(&app, true)?;
     let target = input.target.unwrap_or_else(|| "main".into());
     with_scope(&app, project, |scope| {
-        crate::workstreams::land(&app, scope, proposal, &target, input.pr_url)
+        crate::workstreams::land(&app, scope, proposal, &target, input.pr_url, input.view)
     })
     .map(Json)
 }
@@ -2580,7 +2732,7 @@ async fn ws_review(
         .ok_or_else(|| Fault::new(400, "missing_level", "reviewer level is required"))?;
     let accepted = input.accepted.unwrap_or(false);
     with_scope(&app, project, |scope| {
-        crate::workstreams::review(&app, scope, proposal, level, accepted)
+        crate::workstreams::review(&app, scope, proposal, level, accepted, input.view)
     })
     .map(Json)
 }

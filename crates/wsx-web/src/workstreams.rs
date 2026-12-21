@@ -6,20 +6,41 @@ use crate::chat::{self, Attachment, Fault, Outcome};
 use crate::site::Access;
 use crate::App;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::path::PathBuf;
 use ts_rs::TS;
-use wsx_core::workstream::coordinator::LandTarget;
+use wsx_core::config::global::GlobalConfig;
+use wsx_core::provider;
+use wsx_core::routine::{self, Action, Counts, Response as RoutineResponse};
+use wsx_core::workstream::coordinator::{LandTarget, SwitchOutcome};
 use wsx_core::workstream::migrate::now_ms;
-use wsx_core::workstream::{ItemPlacement, ProjectState, ProposalState, Store, ThreadKey};
+use wsx_core::workstream::{
+    AgentSpec, Author, Conversation, ItemPlacement, Privacy, ProjectState, ProposalState, Store,
+    ThreadKey,
+};
 
 const MAX_TEXT: usize = 60 * 1024;
 const MAX_ATTACHMENTS: usize = 16;
+const MAX_TITLE: usize = 160;
+const MAX_GOAL: usize = 8000;
+/// Model presets offered in the chat model picker. OpenCode Go models use Pi's named provider.
+const MODEL_PRESETS: &[(&str, &str, &str, &str)] = &[
+    (
+        "DeepSeek V4.1 Flash 1214",
+        "pi",
+        "opencode-go/deepseek-v4.1-flash",
+        "OpenCode Go",
+    ),
+    ("Claude Opus", "claude", "opus", "Claude"),
+    ("Claude Sonnet", "claude", "sonnet", "Claude"),
+];
 
 /// A granted project and its unified workstream store.
 pub struct Scope {
     pub project: u64,
     pub name: String,
     pub store: String,
+    pub path: PathBuf,
 }
 
 pub fn scopes(snapshot: &wsx_core::runtime::Snapshot, access: &Access) -> Vec<Scope> {
@@ -29,6 +50,7 @@ pub fn scopes(snapshot: &wsx_core::runtime::Snapshot, access: &Access) -> Vec<Sc
             project: project.id.0,
             name: project.name.clone(),
             store: wsx_core::workspace::project_id(&project.name, &project.path),
+            path: project.path.clone(),
         })
         .collect()
 }
@@ -58,6 +80,8 @@ pub struct WorkstreamActionReply {
     pub message: Option<u64>,
     pub item: Option<u64>,
     pub proposal: Option<u64>,
+    pub workstream: Option<u64>,
+    pub warning: Option<String>,
 }
 
 /// Every granted project's Home row, without sending each project's whole store to the page.
@@ -90,6 +114,41 @@ pub struct WorkstreamLastMessage {
     pub created_ms: u64,
 }
 
+#[derive(Clone, Serialize, TS)]
+pub struct WorkstreamModelsReply {
+    pub presets: Vec<WorkstreamModelOption>,
+    pub configured: Vec<WorkstreamModelOption>,
+}
+
+#[derive(Clone, Serialize, TS)]
+pub struct WorkstreamModelOption {
+    pub label: String,
+    pub adapter: String,
+    pub model: String,
+    pub hint: String,
+}
+
+#[derive(Clone, Serialize, TS)]
+pub struct WorkstreamRoutinesReply {
+    pub routines: Vec<WorkstreamRoutineRow>,
+    pub counts: Counts,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Serialize, TS)]
+pub struct WorkstreamRoutineRow {
+    pub name: String,
+    pub enabled: bool,
+    pub trigger: String,
+    pub running: bool,
+    pub next_run_epoch: Option<i64>,
+    pub agent: bool,
+    pub workstream: Option<u64>,
+    pub last_status: Option<String>,
+    pub last_exit: Option<i32>,
+    pub last_finished_epoch: Option<i64>,
+}
+
 fn store() -> Outcome<Store> {
     Store::open_existing(wsx_core::folders::state_dir())
         .map_err(|error| Fault::new(409, "workstream_store", format!("{error:#}")))
@@ -107,7 +166,20 @@ fn save(store: &Store, state: &mut ProjectState, now: u64) -> Outcome<()> {
     store.save(state, now).map_err(internal)
 }
 
-fn state_json(app: &App, state: &ProjectState) -> Outcome<Value> {
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        let mut out: String = text.chars().take(max).collect();
+        out.push('…');
+        out
+    }
+}
+
+/// The project state the page needs for one conversation view. `target` is the open workstream,
+/// or `None` for Front. Archived chat bodies stay in the store but are not sent on every poll:
+/// only the open conversation, Front, open proposals and compact metadata for the archive.
+fn state_json(app: &App, state: &ProjectState, target: Option<u64>) -> Outcome<Value> {
     let mut value = serde_json::to_value(state)
         .map_err(|error| Fault::new(500, "workstream_store", error.to_string()))?;
     // Messages store attachment hashes; the web contract wants the media entries to draw them.
@@ -126,6 +198,99 @@ fn state_json(app: &App, state: &ProjectState) -> Outcome<Value> {
                 .map_err(|error| Fault::new(500, "workstream_store", error.to_string()))?;
         }
     }
+    if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
+        messages.retain(|message| {
+            let conversation = message.get("conversation");
+            let kind = conversation
+                .and_then(|c| c.get("kind"))
+                .and_then(Value::as_str);
+            match target {
+                Some(id) => {
+                    kind == Some("workstream")
+                        && conversation
+                            .and_then(|c| c.get("id"))
+                            .and_then(Value::as_u64)
+                            == Some(id)
+                }
+                None => kind == Some("front"),
+            }
+        });
+    }
+    if let Some(workstreams) = value.get_mut("workstreams").and_then(Value::as_array_mut) {
+        for workstream in workstreams {
+            let Some(object) = workstream.as_object_mut() else {
+                continue;
+            };
+            object.remove("handoff");
+            object.remove("proposals");
+            if let Some(batches) = object.get_mut("batches").and_then(Value::as_array_mut) {
+                for batch in batches {
+                    if let Some(batch) = batch.as_object_mut() {
+                        batch.remove("prompt");
+                    }
+                }
+            }
+        }
+    }
+    if let Some(proposals) = value.get_mut("proposals").and_then(Value::as_array_mut) {
+        for proposal in proposals {
+            if let Some(evidence) = proposal.get_mut("evidence").and_then(Value::as_array_mut) {
+                for item in evidence {
+                    let Some(path) = item.get("path").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    if path.len() == 64 && path.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                        if let Some(entry) = app.media.by_hash(path) {
+                            item["url"] = Value::String(format!("media/{}", entry.file_name()));
+                        }
+                    }
+                }
+            }
+            let state_word = proposal.get("state").and_then(Value::as_str);
+            let open = matches!(state_word, Some("ready" | "pending_review" | "pr_open"));
+            let belongs =
+                target.is_some() && proposal.get("workstream").and_then(Value::as_u64) == target;
+            if !(open || belongs) {
+                if let Some(object) = proposal.as_object_mut() {
+                    const KEEP: &[&str] = &[
+                        "id",
+                        "workstream",
+                        "state",
+                        "title",
+                        "created_ms",
+                        "updated_ms",
+                        "commits",
+                        "pr_url",
+                        "required_level",
+                        "reviewed_level",
+                    ];
+                    object.retain(|key, _| KEEP.contains(&key.as_str()));
+                }
+                continue;
+            }
+            if let Some(checks) = proposal.get_mut("checks").and_then(Value::as_array_mut) {
+                for check in checks {
+                    let Some(object) = check.as_object_mut() else {
+                        continue;
+                    };
+                    let failed = object
+                        .get("exit")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|exit| exit != 0);
+                    let output = object
+                        .get("output")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if failed && !output.is_empty() {
+                        object.insert("output".into(), json!(truncate_chars(&output, 2000)));
+                    } else {
+                        object.remove("output");
+                    }
+                }
+            }
+        }
+    }
     Ok(value)
 }
 
@@ -142,13 +307,24 @@ fn preview_line(body: &str) -> String {
     }
 }
 
+fn is_noise_author(author: &Author) -> bool {
+    matches!(author, Author::System)
+        || matches!(author, Author::Peer { label } if label == "events")
+}
+
 fn project_summary(project: &Scope, state: &ProjectState) -> WorkstreamProjectSummary {
-    let last = state
+    let newest = state
         .messages
         .iter()
         .max_by_key(|message| message.created_ms);
+    let human = state
+        .messages
+        .iter()
+        .filter(|message| !is_noise_author(&message.author))
+        .max_by_key(|message| message.created_ms);
+    let last = human.or(newest);
     let active = state.active.and_then(|id| state.workstream(id));
-    let last_at_ms = last
+    let last_at_ms = newest
         .map(|message| message.created_ms)
         .or_else(|| active.map(|ws| ws.updated_ms))
         .unwrap_or(0);
@@ -237,7 +413,11 @@ fn check_attachments(app: &App, attachments: Vec<String>) -> Outcome<Vec<String>
     Ok(hashes)
 }
 
-pub fn overview(app: &App, scope: &Scope) -> Outcome<WorkstreamStateReply> {
+pub fn overview(
+    app: &App,
+    scope: &Scope,
+    workstream: Option<u64>,
+) -> Outcome<WorkstreamStateReply> {
     let state = load(scope)?;
     let state = match state {
         Some(state) => state,
@@ -247,7 +427,7 @@ pub fn overview(app: &App, scope: &Scope) -> Outcome<WorkstreamStateReply> {
         project: scope.project,
         name: scope.name.clone(),
         project_id: scope.store.clone(),
-        state: state_json(app, &state)?,
+        state: state_json(app, &state, workstream)?,
     })
 }
 
@@ -255,6 +435,7 @@ fn action(
     app: &App,
     scope: &Scope,
     state: ProjectState,
+    view: Option<u64>,
     message: Option<u64>,
     item: Option<u64>,
     proposal: Option<u64>,
@@ -262,10 +443,12 @@ fn action(
     Ok(WorkstreamActionReply {
         project: scope.project,
         project_id: scope.store.clone(),
-        state: state_json(app, &state)?,
+        state: state_json(app, &state, view)?,
         message,
         item,
         proposal,
+        workstream: None,
+        warning: None,
     })
 }
 
@@ -305,7 +488,341 @@ pub fn say(
         }
     }
     save(&store, &mut state, now)?;
-    action(app, scope, state, Some(message_id), item, None)
+    action(app, scope, state, workstream, Some(message_id), item, None)
+}
+
+pub fn peer_message(
+    app: &App,
+    scope: &Scope,
+    from: Option<u64>,
+    to: Option<u64>,
+    text: &str,
+    attachments: Vec<String>,
+) -> Outcome<WorkstreamActionReply> {
+    let text = check_text(text)?;
+    let attachments = check_attachments(app, attachments)?;
+    if from == to {
+        return Err(Fault::new(400, "same_chat", "a chat cannot mention itself"));
+    }
+    let store = store()?;
+    let now = now_ms();
+    let mut state =
+        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+    let from_conversation = match from {
+        Some(id) => {
+            if state.workstream(id).is_none() {
+                return Err(Fault::new(404, "workstream_not_found", "chat not found"));
+            }
+            Conversation::Workstream(id)
+        }
+        None => Conversation::Front,
+    };
+    let to_conversation = match to {
+        Some(id) => {
+            if state.workstream(id).is_none() {
+                return Err(Fault::new(404, "workstream_not_found", "chat not found"));
+            }
+            Conversation::Workstream(id)
+        }
+        None => Conversation::Front,
+    };
+    let label = match from {
+        None => "Front".to_string(),
+        Some(id) => {
+            let title = state
+                .workstream(id)
+                .map(|ws| ws.title.as_str())
+                .unwrap_or("Chat");
+            format!("Chat · {}", truncate_chars(title, 60))
+        }
+    };
+    let message_id = state
+        .send_peer_message(
+            from_conversation,
+            to_conversation,
+            &label,
+            text,
+            true,
+            vec![],
+            vec![],
+            now,
+        )
+        .map_err(|error| Fault::new(409, "peer_refused", format!("{error:#}")))?;
+    if !attachments.is_empty() {
+        if let Some(target) = state
+            .messages
+            .iter_mut()
+            .find(|entry| entry.id == message_id)
+        {
+            target.attachments = attachments;
+        }
+    }
+    save(&store, &mut state, now)?;
+    let mut reply = action(app, scope, state, from, Some(message_id), None, None)?;
+    reply.workstream = to;
+    Ok(reply)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_workstream(
+    app: &App,
+    scope: &Scope,
+    title: &str,
+    goal: &str,
+    adapter: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    private: bool,
+) -> Outcome<WorkstreamActionReply> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Fault::new(400, "empty_title", "chat title is empty"));
+    }
+    if title.chars().count() > MAX_TITLE {
+        return Err(Fault::new(400, "title_too_long", "chat title is too long"));
+    }
+    let goal = if goal.trim().is_empty() {
+        title
+    } else {
+        goal.trim()
+    };
+    if goal.len() > MAX_GOAL {
+        return Err(Fault::new(400, "goal_too_long", "chat goal is too long"));
+    }
+    let store = store()?;
+    let now = now_ms();
+    let mut state =
+        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+    let mut agent = state.settings.default_agent.clone();
+    match (
+        adapter.map(str::trim).filter(|value| !value.is_empty()),
+        model.map(str::trim).filter(|value| !value.is_empty()),
+    ) {
+        (Some(adapter), Some(model)) => {
+            agent.adapter = adapter.to_string();
+            agent.model = model.to_string();
+            if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
+                agent.effort = effort.to_string();
+            }
+        }
+        (None, None) => {}
+        _ => {
+            return Err(Fault::new(
+                400,
+                "model_incomplete",
+                "adapter and model are both required",
+            ))
+        }
+    }
+    let privacy = if private {
+        if provider::is_remote(&agent.adapter, &agent.model) {
+            return Err(Fault::new(
+                400,
+                "private_remote",
+                "a private chat only reaches local models",
+            ));
+        }
+        Privacy::Private
+    } else {
+        Privacy::Public
+    };
+    let id = state.create_workstream(title, goal, agent, privacy, now);
+    save(&store, &mut state, now)?;
+    let mut reply = action(app, scope, state, None, None, None, None)?;
+    reply.workstream = Some(id);
+    Ok(reply)
+}
+
+fn empty_agent(
+    adapter: &str,
+    model: &str,
+    effort: Option<&str>,
+    level: Option<u8>,
+) -> Outcome<AgentSpec> {
+    let adapter = adapter.trim();
+    let model = model.trim();
+    if adapter.is_empty() || model.is_empty() {
+        return Err(Fault::new(
+            400,
+            "model_incomplete",
+            "adapter and model are both required",
+        ));
+    }
+    Ok(AgentSpec {
+        adapter: adapter.to_string(),
+        model: model.to_string(),
+        effort: effort.map(str::trim).unwrap_or("").to_string(),
+        level: level.unwrap_or(0),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn switch_model(
+    app: &App,
+    scope: &Scope,
+    workstream: Option<u64>,
+    adapter: &str,
+    model: &str,
+    effort: Option<&str>,
+    level: Option<u8>,
+    view: Option<u64>,
+) -> Outcome<WorkstreamActionReply> {
+    let requested = empty_agent(adapter, model, effort, level)?;
+    let store = store()?;
+    let now = now_ms();
+    let mut state =
+        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+    let outcome: SwitchOutcome = if let Some(id) = workstream {
+        let mut next = state
+            .workstream(id)
+            .ok_or_else(Fault::not_found)?
+            .agent
+            .clone();
+        next.adapter = requested.adapter;
+        next.model = requested.model;
+        if !requested.effort.is_empty() {
+            next.effort = requested.effort;
+        }
+        if requested.level != 0 {
+            next.level = requested.level;
+        }
+        state
+            .switch_workstream_agent(id, next, now)
+            .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
+    } else {
+        let mut next = state.settings.default_agent.clone();
+        next.adapter = requested.adapter;
+        next.model = requested.model;
+        if !requested.effort.is_empty() {
+            next.effort = requested.effort;
+        }
+        if requested.level != 0 {
+            next.level = requested.level;
+        }
+        state
+            .switch_lead_agent(next, now)
+            .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
+    };
+    save(&store, &mut state, now)?;
+    let mut reply = action(app, scope, state, view, None, None, None)?;
+    reply.workstream = outcome.workstream;
+    reply.warning = outcome.warning;
+    Ok(reply)
+}
+
+pub fn models() -> WorkstreamModelsReply {
+    let mut presets: Vec<WorkstreamModelOption> = MODEL_PRESETS
+        .iter()
+        .map(|(label, adapter, model, hint)| WorkstreamModelOption {
+            label: (*label).to_string(),
+            adapter: (*adapter).to_string(),
+            model: (*model).to_string(),
+            hint: (*hint).to_string(),
+        })
+        .collect();
+    let mut configured = Vec::new();
+    if let Ok((config, _)) = GlobalConfig::load() {
+        for agent in config.agents {
+            let (Some(adapter), Some(model)) = (agent.adapter, agent.model) else {
+                continue;
+            };
+            if adapter != "claude" && adapter != "pi" {
+                continue;
+            }
+            let exists = presets
+                .iter()
+                .chain(configured.iter())
+                .any(|option| option.adapter == adapter && option.model == model);
+            if !exists {
+                configured.push(WorkstreamModelOption {
+                    label: agent.name,
+                    adapter,
+                    model,
+                    hint: "Config".to_string(),
+                });
+            }
+        }
+    }
+    presets.truncate(32);
+    configured.truncate(32);
+    WorkstreamModelsReply {
+        presets,
+        configured,
+    }
+}
+
+fn routine_reply(views: &[routine::RoutineView]) -> WorkstreamRoutinesReply {
+    let routines = views
+        .iter()
+        .take(100)
+        .map(|view| {
+            let latest = view.latest_run.as_ref();
+            WorkstreamRoutineRow {
+                name: view.routine.name.clone(),
+                enabled: view.routine.enabled,
+                trigger: routine::local::trigger_text(&view.routine.trigger),
+                running: view.running,
+                next_run_epoch: view.next_run_epoch,
+                agent: view.routine.agent.is_some(),
+                workstream: view
+                    .routine
+                    .agent
+                    .as_ref()
+                    .and_then(|agent| agent.workstream),
+                last_status: latest.and_then(|run| {
+                    serde_json::to_value(run.status)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_string))
+                }),
+                last_exit: latest.and_then(|run| run.exit_code),
+                last_finished_epoch: latest.and_then(|run| run.finished_epoch),
+            }
+        })
+        .collect();
+    WorkstreamRoutinesReply {
+        routines,
+        counts: Counts::of(views),
+        error: None,
+    }
+}
+
+pub fn routines(app: &App, scope: &Scope) -> Outcome<WorkstreamRoutinesReply> {
+    match routine::request(&app.client, &scope.path, Action::List) {
+        Ok(RoutineResponse::Routines { routines, .. }) => Ok(routine_reply(&routines)),
+        Ok(_) => Ok(WorkstreamRoutinesReply {
+            routines: Vec::new(),
+            counts: Counts::default(),
+            error: Some("the routine scheduler returned an unexpected answer".into()),
+        }),
+        Err(error) => Ok(WorkstreamRoutinesReply {
+            routines: Vec::new(),
+            counts: Counts::default(),
+            error: Some(error.to_string()),
+        }),
+    }
+}
+
+pub fn routine_act(
+    app: &App,
+    scope: &Scope,
+    name: &str,
+    action: &str,
+) -> Outcome<WorkstreamRoutinesReply> {
+    let sent = match action {
+        "run" => routine::request(
+            &app.client,
+            &scope.path,
+            Action::Run {
+                name: name.to_string(),
+            },
+        ),
+        "enable" | "disable" => {
+            routine::set_enabled(&app.client, &scope.path, name, None, action == "enable")
+        }
+        _ => return Err(Fault::new(400, "unsupported", "not a routine action")),
+    };
+    sent.map_err(|error| Fault::new(409, "routine_refused", error.to_string()))?;
+    routines(app, scope)
 }
 
 pub fn route_item(
@@ -313,6 +830,7 @@ pub fn route_item(
     scope: &Scope,
     item: u64,
     workstream: u64,
+    view: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -327,7 +845,7 @@ pub fn route_item(
         .route_item_to_workstream(item, workstream, now)
         .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
-    action(app, scope, state, None, Some(item), None)
+    action(app, scope, state, view, None, Some(item), None)
 }
 
 pub fn backlog_item(
@@ -335,6 +853,7 @@ pub fn backlog_item(
     scope: &Scope,
     item: u64,
     group: Option<String>,
+    view: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -349,7 +868,7 @@ pub fn backlog_item(
         .move_item_to_backlog(item, group, now)
         .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
-    action(app, scope, state, None, Some(item), None)
+    action(app, scope, state, view, None, Some(item), None)
 }
 
 pub fn pin_item(
@@ -358,6 +877,7 @@ pub fn pin_item(
     item: u64,
     pinned: bool,
     priority: Option<i32>,
+    view: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -375,7 +895,7 @@ pub fn pin_item(
     }
     target.updated_ms = now;
     save(&store, &mut state, now)?;
-    action(app, scope, state, None, Some(item), None)
+    action(app, scope, state, view, None, Some(item), None)
 }
 
 pub fn land(
@@ -384,6 +904,7 @@ pub fn land(
     proposal: u64,
     target: &str,
     pr_url: Option<String>,
+    view: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -409,7 +930,7 @@ pub fn land(
         .land_proposal(proposal, target, pr_url, now)
         .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
-    action(app, scope, state, None, None, Some(proposal))
+    action(app, scope, state, view, None, None, Some(proposal))
 }
 
 pub fn review(
@@ -418,6 +939,7 @@ pub fn review(
     proposal: u64,
     level: u8,
     accepted: bool,
+    view: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -432,7 +954,7 @@ pub fn review(
         .review_proposal(proposal, level, accepted, now)
         .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
-    action(app, scope, state, None, None, Some(proposal))
+    action(app, scope, state, view, None, None, Some(proposal))
 }
 
 #[cfg(test)]
@@ -486,6 +1008,7 @@ mod tests {
             project: 7,
             name: "scratch".into(),
             store: "scratch-4ca27e4f".into(),
+            path: PathBuf::from("/tmp/scratch"),
         };
         let summary = project_summary(&scope, &state);
         assert_eq!(summary.project, 7);
@@ -505,5 +1028,59 @@ mod tests {
                 .count(),
             160
         );
+    }
+
+    #[test]
+    fn project_summary_preview_and_last_activity_skip_background_events() {
+        let value = json!({
+            "project_id": "scratch-4ca27e4f",
+            "name": "scratch",
+            "messages": [
+                {"id": 1, "conversation": {"kind": "front"}, "author": {"kind": "owner"},
+                 "body": "please fix docs", "created_ms": 10, "kind": "chat", "state": "answered"},
+                {"id": 2, "conversation": {"kind": "front"},
+                 "author": {"kind": "peer", "label": "events"},
+                 "body": "background event", "created_ms": 50, "kind": "chat", "state": "answered"}
+            ],
+            "next_id": 10,
+            "next_proposal_id": 10,
+            "settings": {
+                "context_limits": {"soft_cap": 500000, "hard_cap": 800000,
+                    "soft_window_frac": [3, 5], "hard_window_frac": [4, 5], "output_reserve": 32000},
+                "default_agent": {"adapter": "claude", "model": "opus", "effort": "high", "level": 1}
+            }
+        });
+        let state: ProjectState = serde_json::from_value(value).unwrap();
+        let scope = Scope {
+            project: 7,
+            name: "scratch".into(),
+            store: "scratch-4ca27e4f".into(),
+            path: PathBuf::from("/tmp/scratch"),
+        };
+        let summary = project_summary(&scope, &state);
+        assert_eq!(summary.last_at_ms, 50);
+        let last = summary.last_message.unwrap();
+        assert_eq!(last.body, "please fix docs");
+        assert_eq!(last.created_ms, 10);
+        assert_eq!(last.author["kind"], "owner");
+    }
+
+    #[test]
+    fn model_presets_include_opencode_go_deepseek_v4_1_flash() {
+        let models = models();
+        let preset = models
+            .presets
+            .iter()
+            .find(|option| option.model == "opencode-go/deepseek-v4.1-flash")
+            .expect("OpenCode Go DeepSeek preset");
+        assert_eq!(preset.adapter, "pi");
+        assert_eq!(preset.label, "DeepSeek V4.1 Flash 1214");
+    }
+
+    #[test]
+    fn truncate_chars_keeps_short_text_and_bounds_long_text() {
+        assert_eq!(truncate_chars("hello", 10), "hello");
+        let long = truncate_chars("abcdef", 3);
+        assert_eq!(long, "abc…");
     }
 }

@@ -49,6 +49,7 @@ silent: Array<Switch>, };
 export type Command = { name: string, description: string, source: CommandSource, };
 export type CommandSource = "builtin" | "project" | "user" | "plugin";
 export type Commands = { provider: string, listed: boolean, commands: Array<Command>, truncated: boolean, skipped: number, runs: boolean, };
+export type Counts = { total: number, on: number, failed: number, found: number, };
 export type DaemonState = { available: boolean, upgrade_failed?: string | null, };
 export type DeviceInfo = { id: string, name: string, };
 export type Done = { ok: boolean, };
@@ -201,14 +202,18 @@ activity: string | null, id: SessionId, label: string, project: ProjectRef, work
  * Set by a timeline: whether the session has had a conversation.
  */
 conversation?: boolean | null, };
-export type WorkstreamActionReply = { project: number, project_id: string, state: unknown, message: number | null, item: number | null, proposal: number | null, };
+export type WorkstreamActionReply = { project: number, project_id: string, state: unknown, message: number | null, item: number | null, proposal: number | null, workstream: number | null, warning: string | null, };
 export type WorkstreamLastMessage = { author: unknown, body: string, created_ms: number, };
+export type WorkstreamModelOption = { label: string, adapter: string, model: string, hint: string, };
+export type WorkstreamModelsReply = { presets: Array<WorkstreamModelOption>, configured: Array<WorkstreamModelOption>, };
 export type WorkstreamProjectSummary = { project: number, name: string, project_id: string, workstreams: number, active: number | null, active_title: string | null, queue: number, 
 /**
  * Proposals that wait for an owner action (ready to land or pending review).
  */
 proposals: number, last_message: WorkstreamLastMessage | null, last_at_ms: number, };
 export type WorkstreamProjectsReply = { projects: Array<WorkstreamProjectSummary>, };
+export type WorkstreamRoutineRow = { name: string, enabled: boolean, trigger: string, running: boolean, next_run_epoch: number | null, agent: boolean, workstream: number | null, last_status: string | null, last_exit: number | null, last_finished_epoch: number | null, };
+export type WorkstreamRoutinesReply = { routines: Array<WorkstreamRoutineRow>, counts: Counts, error: string | null, };
 export type WorkstreamStateReply = { project: number, name: string, project_id: string, state: unknown, };
 export type WorktreeId = number;
 export type WorktreeLoss = { branch: string, sessions: number, dirty: Array<string>, dirty_total: number, unmerged: number, lost: string, };

@@ -1,7 +1,7 @@
 // Written by crates/wsx-web/tests/types.rs from the server's Rust types; run it with UPDATE_TYPES=1 to rewrite.
 // Do not edit.
 
-import type { AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeId, AgentExchangeState, AgentState, Attachment, AuditAction, AuditLine, BuildInfo, Capability, Card, Choices, Command, CommandSource, Commands, DaemonState, DeviceInfo, Done, Empty, Entry, ExchangeView, FileList, FileRead, FileSaved, Folder, HistoryChanged, Item, Kind, Level, Link, ListView, NameView, Num, PageToken, PairCode, PairState, PaneId, Panel, PanelDoc, PanelInfo, PanelList, PanelRun, PanelScope, PanelStatus, PanelView, ProjectAdded, ProjectId, ProjectRef, ProjectRemoved, ProjectView, PushView, Question, QuestionOption, QuestionRequest, Queue, QueuedView, Reminder, Saved, SecretChallenge, SecretProject, SecretSaved, SecretValue, SecretsList, Section, Sent, ServerEvent, SessionAgent, SessionId, SessionInfo, SessionRemoved, SessionView, SiteInfo, Started, Submitted, Suggestion, Suggestions, Switch, TerminalInfo, Timeline, TimelineItem, TimelineKind, ToolCall, ToolStatus, Working, Workspace, WorkspaceSession, WorkstreamActionReply, WorkstreamLastMessage, WorkstreamProjectSummary, WorkstreamProjectsReply, WorkstreamStateReply, WorktreeId, WorktreeLoss, WorktreeRemoved, WorktreeView } from "./replies";
+import type { AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeId, AgentExchangeState, AgentState, Attachment, AuditAction, AuditLine, BuildInfo, Capability, Card, Choices, Command, CommandSource, Commands, Counts, DaemonState, DeviceInfo, Done, Empty, Entry, ExchangeView, FileList, FileRead, FileSaved, Folder, HistoryChanged, Item, Kind, Level, Link, ListView, NameView, Num, PageToken, PairCode, PairState, PaneId, Panel, PanelDoc, PanelInfo, PanelList, PanelRun, PanelScope, PanelStatus, PanelView, ProjectAdded, ProjectId, ProjectRef, ProjectRemoved, ProjectView, PushView, Question, QuestionOption, QuestionRequest, Queue, QueuedView, Reminder, Saved, SecretChallenge, SecretProject, SecretSaved, SecretValue, SecretsList, Section, Sent, ServerEvent, SessionAgent, SessionId, SessionInfo, SessionRemoved, SessionView, SiteInfo, Started, Submitted, Suggestion, Suggestions, Switch, TerminalInfo, Timeline, TimelineItem, TimelineKind, ToolCall, ToolStatus, Working, Workspace, WorkspaceSession, WorkstreamActionReply, WorkstreamLastMessage, WorkstreamModelOption, WorkstreamModelsReply, WorkstreamProjectSummary, WorkstreamProjectsReply, WorkstreamRoutineRow, WorkstreamRoutinesReply, WorkstreamStateReply, WorktreeId, WorktreeLoss, WorktreeRemoved, WorktreeView } from "./replies";
 
 /** Method, path pattern and reply of each JSON route, most specific path first. */
 export type Routes = [
@@ -9,11 +9,17 @@ export type Routes = [
   ["POST", `api/workstreams/${string}/proposals/${string}/land`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/backlog`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/route`, WorkstreamActionReply],
+  ["POST", `api/workstreams/${string}/workstreams`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/pin`, WorkstreamActionReply],
+  ["POST", `api/workstreams/${string}/routines/${string}/${string}`, WorkstreamRoutinesReply],
+  ["GET", `api/workstreams/${string}/routines`, WorkstreamRoutinesReply],
+  ["GET", `api/workstreams/${string}/models`, WorkstreamModelsReply],
   ["POST", `api/chat/${string}/queue/${string}/retry`, Queue],
   ["POST", `api/chat/${string}/queue/${string}/steer`, Queue],
+  ["POST", `api/workstreams/${string}/model`, WorkstreamActionReply],
   ["GET", `api/projects/${string}/panels/${string}`, PanelView],
   ["POST", `api/secrets/challenge`, SecretChallenge],
+  ["POST", `api/workstreams/${string}/peer`, WorkstreamActionReply],
   ["GET", `api/projects/${string}/panels`, PanelList],
   ["GET", `api/projects/suggest`, Suggestions],
   ["POST", `api/workstreams/${string}/say`, WorkstreamActionReply],

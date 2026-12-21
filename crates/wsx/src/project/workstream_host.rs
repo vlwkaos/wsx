@@ -106,15 +106,45 @@ fn ensure_worktree(
     Ok((path, branch, base))
 }
 
-fn instructions(ws: &Workstream, branch: &str) -> String {
+/// The workflow guidance a worker turn follows: the shared lean loop, plus the owner's configured
+/// `tasks.workflow.steps` (the project's own or the owner's). The old multi-turn task host ran
+/// each step separately; a workstream batch runs as one turn and follows the same order.
+fn workflow_guide(project_path: &Path) -> String {
+    let steps = wsx_core::config::workflow::workflow_steps(Some(project_path))
+        .map(|(_, steps)| steps)
+        .unwrap_or_default();
+    let mut out = String::from(
+        "Follow this workflow before finishing, without spending tokens on unnecessary work:\n\
+         1. Context: read the repository guidance and only the code and knowledge this batch needs; use the project's recall/seek skills when they fit.\n\
+         2. Plan: briefly name what changes and which readers, writers and stored formats are affected.\n\
+         3. Build: make the smallest complete change in the repository's existing style.\n\
+         4. Check: run focused checks that prove the changed behavior; do not run the whole suite when a smaller check is enough.\n\
+         5. Review: inspect your diff for removed behavior, stale callers and unneeded code.\n\
+         6. Knowledge: update durable project knowledge when the change establishes or corrects a rule, using the project's memo/knowledge workflow when available.\n",
+    );
+    if !steps.is_empty() {
+        out.push_str("The owner's project workflow steps, in order:\n");
+        for step in steps.iter().take(12) {
+            let prompt: String = step.prompt.trim().chars().take(1200).collect();
+            out.push_str(&format!("- {}: {prompt}\n", step.name));
+        }
+    }
+    out.push_str(
+        "Finish with a concise plain-text summary under the headings: What changed, Verification, Left open.\n",
+    );
+    out
+}
+
+fn instructions(ws: &Workstream, branch: &str, project_path: &Path) -> String {
     format!(
         "You are a workstream worker on branch {branch} working in this repository worktree. \
          Nobody reads your terminal, so work without asking questions. Make the changes needed \
          for every requirement in this batch, build and test what you change, and commit every \
          change with git before you finish. If you cannot continue, stop and explain what blocked \
-         you in your final message. Finish with a concise plain-text summary of what changed, what \
-         you verified, and anything left open. Project: {}. Workstream: {}.",
-        ws.goal, ws.title
+         you in your final message. Project: {}. Workstream: {}.\n{}",
+        ws.goal,
+        ws.title,
+        workflow_guide(project_path)
     )
 }
 
@@ -229,7 +259,7 @@ fn run_turn(
         ws.context.session_id.as_deref(),
         prompt,
         None,
-        &instructions(ws, branch),
+        &instructions(ws, branch, project_path),
         json,
     )?;
     let summary = if outcome.text.trim().is_empty() {
