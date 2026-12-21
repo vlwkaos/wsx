@@ -193,7 +193,8 @@ pub enum WorkstreamCmd {
         #[arg(long)]
         skip_migrated: bool,
     },
-    /// Process pending Front (or one companion's) owner messages with one Lead agent turn
+    /// Process pending Front (or one companion's) owner messages with one Front agent turn
+    #[command(alias = "front")]
     Lead {
         /// Run the companion conversation's turn instead of Front's
         #[arg(long)]

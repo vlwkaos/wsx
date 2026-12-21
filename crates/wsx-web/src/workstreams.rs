@@ -196,14 +196,29 @@ fn state_json(
             let Some(hashes) = message.get("attachments").and_then(Value::as_array) else {
                 continue;
             };
-            let files: Vec<Attachment> = hashes
-                .iter()
-                .filter_map(Value::as_str)
-                .filter_map(|hash| app.media.by_hash(hash))
-                .map(Attachment::from)
-                .collect();
-            message["attachments"] = serde_json::to_value(files)
-                .map_err(|error| Fault::new(500, "workstream_store", error.to_string()))?;
+            let mut files: Vec<Value> = Vec::new();
+            for hash in hashes.iter().filter_map(Value::as_str) {
+                match app.media.by_hash(hash) {
+                    Some(entry) => {
+                        files.push(serde_json::to_value(Attachment::from(entry)).map_err(
+                            |error| Fault::new(500, "workstream_store", error.to_string()),
+                        )?);
+                    }
+                    None => {
+                        // ^ Expired/missing media stays visible as expired, never silently gone.
+                        files.push(serde_json::json!({
+                            "hash": hash,
+                            "expired": true,
+                            "name": "expired attachment",
+                            "mime": "application/octet-stream",
+                            "size": 0,
+                            "image": false,
+                            "url": null,
+                        }));
+                    }
+                }
+            }
+            message["attachments"] = Value::Array(files);
         }
     }
     if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {

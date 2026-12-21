@@ -559,6 +559,16 @@ pub(crate) fn lead_turn(
     let skills_note =
         super::turn_support::prepare_skills(project_id, project_name, project_path, &lead_folder)
             .unwrap_or_default();
+    {
+        let hashes: Vec<String> = pending
+            .iter()
+            .flat_map(|m| m.attachments.iter().cloned())
+            .collect();
+        let section = super::turn_support::stage_attachments(&hashes, &lead_folder);
+        if !section.is_empty() {
+            prompt_text.push_str(&section);
+        }
+    }
     // The adapter's trust is authoritative: only Claude on Anthropic's own endpoint may be
     // trusted. LeadSettings still disables direct writing unless the owner opted in.
     let adapter_policy = super::agent::policy(Role::Lead, &agent.adapter, &agent.model, &[]);

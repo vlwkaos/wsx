@@ -168,7 +168,7 @@ export const Attachments = ({ files }) => files?.length ? html`
     ${files.map((file) => html`
       <li key=${file.hash}>
         ${file.image
-          ? html`<a href=${resolve(file.url)} data-view><img src=${resolve(file.url)} alt=${file.name} loading="lazy" /></a>`
+          ? html`<a href=${resolve(file.url)} data-view><img src=${resolve(file.url)} alt=${file.name} loading="lazy" decoding="async" /></a>`
           : file.mime?.startsWith("video/") ? html`<${VideoTile} file=${file} />`
           : file.mime?.startsWith("audio/") ? html`<${AudioTile} src=${resolve(file.url)} name=${file.name} size=${file.size} />`
           : file.mime?.startsWith("text/") ? html`<a href=${resolve(file.url)} download=${file.name} data-text=${file.name}

@@ -7,13 +7,13 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 ## Contract
 
 - **Front**: one owner conversation per project with its own persisted `ContextState` (provider
-  session, token count, generation, cumulative session cost and wait). A normal lead turn resumes
+  session, token count, generation, cumulative session cost and wait). A normal Front turn resumes
   the same provider session and sends only the waiting messages plus the small live
   workstream/queue summary, so the provider's cached conversation prefix stays valid and a fixed
   transcript window is not resent every turn. A first turn, a renewed conversation (provider
   context threshold), or a model switch starts a fresh provider session with the bounded recent
   Front transcript (~24k chars, older messages named as omitted) and the project-wide memory rules;
-  after that the new session resumes incrementally. The lead answers, routes, accepts queued
+  after that the new session resumes incrementally. Front answers, routes, accepts queued
   peer messages from chats, calls `recall`/`seek` for bounded context, and records owner-level
   decisions. It is one agent entry; `LeadSettings` (`direct_write`, `trusted`) allows
   owner-requested direct edits in the main checkout without a second agent hierarchy, and the
@@ -24,7 +24,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   notes and agent, answers like Front, and spawns/routes only workstreams it owns
   (`Workstream.owner_companion`); prompts list only its own queue namespace. It shares the
   project's files, skills and written memory (landed knowledge, area briefs, notes read via
-  recall), never a live transcript or backlog with Front or another companion. A lead
+  recall), never a live transcript or backlog with Front or another companion. A Front
   `spawn` action creates an owned workstream and optionally routes the pending message into
   it. Closing the loop stays explicit: mentions are peer messages, outcomes are written
   knowledge. Companions appear in lists only where one was opened.
@@ -38,7 +38,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   pinned item (backlog triage's Pin/elevate) or one that waited out `waitSeconds` starts
   past the budget, up to the hard max. Host checks additionally serialize machine-wide
   through a flock check slot.
-- **Queue item**: owner/peer/lead/migrated request in `Backlog { group }`, `Queued { workstream }`,
+- **Queue item**: owner/peer/Front-routed/migrated request in `Backlog { group }`, `Queued { workstream }`,
   `InBatch` or `Done`, namespaced by `owner_companion` (Front's daily queue is the unowned
   namespace). Scheduling stays project-global. The scheduler (`workstream::scheduler`) picks a context-affinity priority
   item: owner pin/priority first, then target/focus affinity by tags, files and words, then a
@@ -50,7 +50,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Context policy** (`provider.rs`): provider descriptors own endpoint, key variable, account
   bucket, context window, compaction mode and cache TTL. Thresholds are
   `soft = min(500k, 60% window - reserve)`, `hard = min(800k, 80% window - reserve)`.
-  `Keep` continues the cached conversation; at `Compact` (soft) a lead/companion turn first
+  `Keep` continues the cached conversation; at `Compact` (soft) a Front/companion turn first
   checkpoints a structured digest from the warm session into `ContextState.digest` and renews
   from digest + recent tail, while a worker's every-batch structured `Handoff` is its
   checkpoint; `Renew` starts a fresh conversation from the workstream's
@@ -65,7 +65,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   switch returns a clear cache-bust warning. Handover is checkpoint-first and token-bounded:
   a worker renews from its stored `Handoff`, rendered under a hard char budget scaled to the
   new model's window (goal, decisions, open loops, next steps, files — never a transcript
-  bulk); a lead/companion switch instead *defers* disposal — the old session is kept, and the
+  bulk); a Front/companion switch instead *defers* disposal — the old session is kept, and the
   next turn first checkpoints it on the old agent into `ContextState.digest` only when its
   measured size is at most 150k tokens (or still cache-warm for the soft checkpoint), then
   clears it, bumps the generation, and starts fresh from digest + a recent tail capped at
@@ -75,7 +75,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   refuse remote models.
 - **Routines**: a routine remains either a plain command argv or a wsx-native `agent` action.
   `wsx routine add ... --agent [--workstream <id>] [--agent-adapter A --agent-model M]` posts the
-  prompt into the unified workstream store (target workstream, or the project Front lead) instead
+  prompt into the unified workstream store (target workstream, or the project Front) instead
   of naming an external model CLI. Model choice, fallback, context policy and cache-switch warnings
   stay in wsx's own interface; an optional adapter/model override uses the same cache-impact rule.
 - **Proposal**: what a batch produced: base/branch, commits/paths, checks, advisory evidence,
@@ -103,7 +103,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   workstream run` for queued work or an interrupted active batch; one CLI process per project
   runs at a time. Before a long turn the host claims pending messages as `Delivered` and after it
   reloads the state before applying the result, so messages, model switches and other edits made
-  while the agent works are kept. Adapter failures are recorded (a lead error reply or a failed
+  while the agent works are kept. Adapter failures are recorded (a Front error reply or a failed
   proposal), answer the messages and clear the lane instead of leaving the UI waiting forever.
   `ContextWait` pauses the affected Front conversation or active batch until its reset time and
   the host wakes itself to retry; the web UI shows the wait instead of a forever typing bubble.
@@ -115,7 +115,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   (check-retry / review-proof), then fails the batch. A worker may instead end `blocked` with
   one owner `question`: the workstream waits on the owner (`WaitingOwner`, items `Held`), the
   question is posted in its chat, and the owner's next message there answers it. Failed
-  proposals and failed lead replies carry Retry actions that re-queue the same work/message.
+  proposals and failed Front replies carry Retry actions that re-queue the same work/message.
 - **Progress**: adapter progress lines during a turn are persisted throttled (10s) as quiet
   notice messages in the turn's conversation, so the open page shows work moving; they fold
   into the activity row and never become bubbles.
@@ -123,7 +123,7 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   in-page via the device flow (`POST /api/harness/login/opencode`, code + URL, polled status);
   Pi sign-in (`/login` in a terminal) reaches launches through the linked `auth.json` in the
   isolated Pi home; Claude sign-in stays in its config dir.
-- **Accounts, usage and waits**: lead and worker turns run through the existing adapter policy,
+- **Accounts, usage and waits**: Front and worker turns run through the existing adapter policy,
   share `wsx_core::agent` account records for usage limits, failed sign-ins and daily budgets,
   and check the account before launching. A limit, sign-in failure or budget overrun records the
   account wait and persists a `ContextWait` rather than failing the work; a missing API key is
@@ -174,9 +174,9 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 - **Mentions**: `@` in a composer picks Front or another chat. Sending posts one peer message
   between those conversations; a workstream target queues it and Front records it. Authors show
   chat names, not worker numbers.
-- **Lead identity and numbers**: like a project's lead in the legacy chat, Front's lead reads as
-  the project name with a muted `(lead)`, painted with one of the five `color-peer-N` colors from
-  the project id (`leadColor`); chat speakers use the same palette from their workstream id.
+- **Front identity and numbers**: one word everywhere — the coordinator conversation is
+  **Front** (its speaker reads "Front", colored by `leadColor` from the project id); there is
+  no second "lead" name for it. Chat speakers use the same palette from their workstream id.
   Workstreams keep their `#id` in the chats list and the Front "replying" line, and proposals
   keep their preserved numbers. The header shows the short model name and keeps the full
   adapter/model/effort in its title and the model sheet.
@@ -223,7 +223,7 @@ worker batch (`--skip-migrated` ignores legacy items); `complete` records the wo
 handoff context/session and proposal; `land` performs the git landing on main (or records a PR
 URL); `review` accepts/rejects a pending-review proposal. The web server drives `lead` and
 `run` automatically; a missing provider key or adapter failure is shown in the conversation as
-a lead error reply or a failed proposal and never leaves the queue or active lane stuck.
+a Front error reply or a failed proposal and never leaves the queue or active lane stuck.
 
 ## Lifecycle (worktrees and artifacts)
 

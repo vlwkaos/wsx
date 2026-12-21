@@ -241,6 +241,101 @@ fn copy_skill_dirs(source: &Path, dest: &Path, names: &mut BTreeSet<String>) {
     }
 }
 
+/// Copy a turn's attachments out of the web media store into the boundary-readable skills
+/// tree (`<home>/skills-plugin/skills/attachments/`), preferring each entry's compact copy,
+/// and return the prompt section naming them. Expired/missing hashes are named as such
+/// instead of vanishing. The media index is read best-effort; a missing index falls back
+/// to the `<hash>.<ext>` file name search.
+pub(crate) fn stage_attachments(hashes: &[String], home: &Path) -> String {
+    if hashes.is_empty() {
+        return String::new();
+    }
+    let state = wsx_core::folders::state_dir();
+    let mut media_dirs: Vec<PathBuf> = vec![state.join("media")];
+    if let Ok(web) = fs::read_dir(state.join("web")) {
+        for entry in web.flatten() {
+            media_dirs.push(entry.path().join("media"));
+        }
+    }
+    let dest = home
+        .join("skills-plugin")
+        .join("skills")
+        .join("attachments");
+    let mut lines = Vec::new();
+    for hash in hashes {
+        let mut found: Option<(PathBuf, String, String)> = None;
+        for dir in &media_dirs {
+            let Ok(index_text) = fs::read_to_string(dir.join("index.json")) else {
+                continue;
+            };
+            let Ok(index) = serde_json::from_str::<serde_json::Value>(&index_text) else {
+                continue;
+            };
+            let Some(entries) = index.as_array() else {
+                continue;
+            };
+            let Some(entry) = entries
+                .iter()
+                .find(|e| e.get("hash").and_then(serde_json::Value::as_str) == Some(hash.as_str()))
+            else {
+                continue;
+            };
+            let name = entry
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("attachment")
+                .to_string();
+            let mime = entry
+                .get("mime")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let compact_file = entry
+                .pointer("/compact/files/0")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            let source_name = compact_file.unwrap_or_else(|| {
+                let ext = entry
+                    .get("ext")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("bin");
+                format!("{hash}.{ext}")
+            });
+            let source = dir.join(&source_name);
+            if source.is_file() {
+                let safe: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || "._-".contains(c) {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                found = Some((source, format!("{hash}-{safe}"), format!("{name} ({mime})")));
+                break;
+            }
+        }
+        match found {
+            Some((source, dest_name, label)) => {
+                let _ = fs::create_dir_all(&dest);
+                let target = dest.join(&dest_name);
+                if fs::copy(&source, &target).is_ok() {
+                    lines.push(format!("- attachment `{}` ({label})", target.display()));
+                } else {
+                    lines.push(format!("- attachment {hash} ({label}) could not be staged"));
+                }
+            }
+            None => lines.push(format!("- attachment {hash} (expired or missing)")),
+        }
+    }
+    format!(
+        "Attachments for this turn (read them if relevant):\n{}\n",
+        lines.join("\n")
+    )
+}
+
 /// Prepare the owner's and project's skills in a host-owned folder readable by the agent's
 /// boundary, and return the instruction sentence naming that folder. Empty when no skill exists.
 pub(crate) fn prepare_skills(

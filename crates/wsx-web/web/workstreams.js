@@ -63,10 +63,10 @@ const peerLabel = (label) => {
   const words = { chat: "Chat", "chat-reply": "Reply", manager: "Lead", "manager-reply": "Lead reply" };
   return name ? `${words[kind] ?? kind} · ${name}` : raw;
 };
-const authorName = (author, labels, projectName = "Lead") => {
+const authorName = (author, labels, _projectName = "Front") => {
   switch (author?.kind) {
     case "owner": return "You";
-    case "lead": return projectName || "Lead";
+    case "lead": return "Front";
     case "worker": return labels?.get(author.workstream) || `Chat #${author.workstream}`;
     case "peer": return peerLabel(author.label);
     case "shared_private": return `Shared from ${labels?.get(author.workstream) ?? `#${author.workstream}`}`;
@@ -288,7 +288,8 @@ function MessageBubble({ row, isNew, relative, onRetry }) {
       author=${author} head=${row.status ? html`<p class="bubble-tag">${row.status}</p>` : null}>
       ${body}
       ${row.lead_error && onRetry && can("task_act") && html`<div class="bubble-actions"><button class="button button-sm" type="button" onClick=${() => onRetry(row.message.id)}>Retry</button></div>`}
-      <${Attachments} files=${row.attachments} />
+      ${(row.attachments ?? []).filter((a) => a.expired).map((a) => html`<p class="note" key=${a.hash}>attachment expired</p>`)}
+      <${Attachments} files=${(row.attachments ?? []).filter((a) => !a.expired)} />
     <//>`;
 }
 
@@ -902,7 +903,7 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
           ${!search && html`
             <h2 class="label chat-section-label">Recent</h2>
             <ul class="chat-list" aria-label="Recent chats">
-              <${ListRow} rowKey="front" icon="reply" label=${projectName} current=${target == null && companion == null}
+              <${ListRow} rowKey="front" icon="reply" label="Front" current=${target == null && companion == null}
                 context=${agentWords(data.settings?.default_agent)}
                 openLabel="Open Front" onClick=${async () => { await close(); onOpen(null); }} />
               ${shown.map(row)}
@@ -988,7 +989,7 @@ function WorkstreamComposer({ project, target, companion = null, chats, skills =
   const mentionOptions = useMemo(() => {
     if (mentionQuery == null) return [];
     const result = [];
-    if (target != null || companion != null) result.push({ key: "front", name: "Front", handle: "@Front", state: "Lead", tone: null, description: agentWords(chats?.lead) || "Project lead", mention: { to: null, to_companion: null, label: "Front" } });
+    if (target != null || companion != null) result.push({ key: "front", name: "Front", handle: "@Front", state: "Front", tone: null, description: agentWords(chats?.lead) || "Project Front", mention: { to: null, to_companion: null, label: "Front" } });
     for (const c of (chats?.companions ?? []).filter((c) => c.id !== companion)) {
       if (mentionQuery && !`${c.title} ${c.id}`.toLowerCase().includes(mentionQuery)) continue;
       result.push({ key: `companion-${c.id}`, name: c.title, handle: `@epic-${c.id}`, state: "Epic", tone: null, description: agentWords(c.agent), mention: { to: null, to_companion: c.id, label: c.title } });
@@ -1493,6 +1494,17 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
       ${tray === "routines" && html`<${RoutineRows} routines=${routines} busy=${busy} onAct=${actRoutine} />`}
     </${Reservoir}>`;
 
+  const latestProgress = (() => {
+    const rows = timeline.rows;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i];
+      if (row.kind === "activity") {
+        const last = row.items?.at(-1);
+        if (last?.text) return last.text;
+      }
+    }
+    return null;
+  })();
   const rowNodes = [];
   let insertedNew = false;
   for (const row of recent) {
@@ -1517,7 +1529,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
         <div class="bar-title">
           <span class="bar-name"><span class="bar-label">${companionTitle ? `${projectName} · ${companionTitle}` : headerTitle(projectName, selected)}</span>${selected?.privacy === "private" && html`<${PrivateMark} />`}</span>
           <span class="bar-line">
-            <span class="bar-projects" data-peer=${leadColor(selected ? selected.id : project)}><span class="lead-name">${selected ? selectedLabel : companionTitle ?? projectName}</span></span>
+            <span class="bar-projects" data-peer=${leadColor(selected ? selected.id : project)}><span class="lead-name">${selected ? selectedLabel : companionTitle ?? "Front"}</span></span>
             ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
             <span class="bar-model" title=${`Model · ${agentWords(modelAgent) || "Model"} · change from ⋯ → Model…`}>${modelShort(modelAgent) || "Model"}</span>
           </span>
@@ -1547,7 +1559,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
             ${earlier}
             ${rowNodes}
             ${(workingHere || selectedWaitLine) && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
-              line=${selectedWaitLine || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
+              line=${selectedWaitLine || latestProgress || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
             ${queuedHere && html`<p class="status-line" role="status">Queued for the next worker turn.</p>`}
             ${atFront && activeWs && html`
               <div role="status" aria-busy="true">
@@ -1559,9 +1571,9 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
                 </button>
               </div>`}
             ${companionId != null && companionBusy && !activeWs && html`<${TypingBubble} name=${companionTitle} peer=${leadColor(companionId)}
-              line=${companionWaitLine || (companionDelivered ? "Working" : "Waiting")} />`}
-            ${atFront && !activeWs && frontBusy && html`<${TypingBubble} name=${projectName} peer=${leadColor(project)}
-              line=${frontWaitLine || (frontDelivered ? "Working" : "Waiting")} />`}
+              line=${companionWaitLine || latestProgress || (companionDelivered ? "Working" : "Waiting")} />`}
+            ${atFront && !activeWs && frontBusy && html`<${TypingBubble} name="Front" peer=${leadColor(project)}
+              line=${frontWaitLine || latestProgress || (frontDelivered ? "Working" : "Waiting")} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${toEnd} />`}
         </div>

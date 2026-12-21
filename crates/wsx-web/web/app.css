@@ -626,8 +626,8 @@ div.steps .steps-summary { cursor: default; }
 @media (prefers-reduced-motion: no-preference) {
   .pulse, .mark[data-running] { animation: pulse calc(var(--motion-duration) * 8) ease-in-out infinite; }
   .typing-dot { animation: typing calc(var(--motion-duration) * 8) ease-in-out infinite; }
-  .typing-dot:nth-child(3) { animation-delay: calc(var(--motion-duration) * 2); }
-  .typing-dot:nth-child(4) { animation-delay: calc(var(--motion-duration) * 4); }
+  .typing-dots .typing-dot:nth-child(2) { animation-delay: calc(var(--motion-duration) * 2); }
+  .typing-dots .typing-dot:nth-child(3) { animation-delay: calc(var(--motion-duration) * 4); }
   .steps .icon { transition: transform var(--motion-duration) var(--motion-easing); }
   /* Purposeful motion (docs/web-client.md "Motion"): something arrives, changes or leaves.
      Reduced motion keeps the static page; script-driven motion (lib.js `motion`) is off too. */
@@ -1692,8 +1692,6 @@ a.panel-tile .panel-tile-title { color: var(--color-accent); text-decoration: un
 .activity-list .status-line, .activity-single .status-line { padding-inline: 0; }
 .activity-single { max-width: var(--size-prose); padding-inline: var(--space-1); }
 .typing-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
-.typing-dots .typing-dot:nth-child(2) { animation-delay: calc(var(--motion-duration) * 2); }
-.typing-dots .typing-dot:nth-child(3) { animation-delay: calc(var(--motion-duration) * 4); }
 .composer > .mention-bar { margin: 0 var(--space-2) var(--space-1); padding-left: var(--space-2); }
 .chat-list { list-style: none; margin: 0; padding: 0 var(--space-4); }
 .chat-list .need + .need { border-top: var(--border-width) solid var(--color-hairline); }

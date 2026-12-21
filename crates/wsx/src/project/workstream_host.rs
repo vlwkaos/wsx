@@ -907,6 +907,7 @@ fn run_turn(
     json: bool,
     session: Option<&str>,
     cost_base: u64,
+    attachment_hashes: &[String],
 ) -> Result<WorkerTurn> {
     let runtime = super::turn_support::runtime_home(project_id, "agent");
     let _ = std::fs::create_dir_all(&runtime);
@@ -925,6 +926,10 @@ fn run_turn(
     let schema = (ws.agent.adapter == "claude").then(worker_schema);
     let skills_picked = pick_skills(&runtime, prompt);
     let mut full_instructions = instructions(ws, branch, project_path, &skills_note, &profile_note);
+    let attachment_section = super::turn_support::stage_attachments(attachment_hashes, &runtime);
+    if !attachment_section.is_empty() {
+        full_instructions.push_str(&attachment_section);
+    }
     if !skills_picked.is_empty() {
         full_instructions.push_str(&format!(
             "Picked for this batch: {}. Read its SKILL.md first.\n",
@@ -1206,6 +1211,20 @@ pub(crate) fn run_batch(
     let mut turn_cost = ws.context.session_cost_micro_usd;
     let mut attempt = 0u32;
     let turn = loop {
+        let batch_attachment_hashes: Vec<String> = {
+            let batch = ws.batches.iter().find(|b| b.id == batch_id);
+            batch
+                .map(|b| {
+                    b.item_ids
+                        .iter()
+                        .filter_map(|item_id| state.item(*item_id))
+                        .flat_map(|item| item.message_ids.iter())
+                        .filter_map(|mid| state.message(*mid))
+                        .flat_map(|m| m.attachments.iter().cloned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let current = match run_turn(
             store,
             &ws,
@@ -1218,6 +1237,7 @@ pub(crate) fn run_batch(
             json,
             turn_session.as_deref(),
             turn_cost,
+            &batch_attachment_hashes,
         ) {
             Ok(turn) => turn,
             Err(error) => {
