@@ -93,6 +93,9 @@ pub struct WorkstreamProjectsReply {
 /// One row of Home: the project's state at a glance.
 #[derive(Clone, Serialize, TS)]
 pub struct WorkstreamProjectSummary {
+    /// Whether this project has an opened Front (a persisted unified state), as opposed to
+    /// only being registered. Home lists only these.
+    pub front: bool,
     pub project: u64,
     pub name: String,
     pub project_id: String,
@@ -338,7 +341,7 @@ fn is_noise_author(author: &Author) -> bool {
         || matches!(author, Author::Peer { label } if label == "events")
 }
 
-fn project_summary(project: &Scope, state: &ProjectState) -> WorkstreamProjectSummary {
+fn project_summary(project: &Scope, state: &ProjectState, front: bool) -> WorkstreamProjectSummary {
     let newest = state
         .messages
         .iter()
@@ -355,6 +358,7 @@ fn project_summary(project: &Scope, state: &ProjectState) -> WorkstreamProjectSu
         .or_else(|| active.map(|ws| ws.updated_ms))
         .unwrap_or(0);
     WorkstreamProjectSummary {
+        front,
         project: project.project,
         name: project.name.clone(),
         project_id: project.store.clone(),
@@ -389,9 +393,11 @@ pub fn summaries(app: &App) -> Outcome<Vec<WorkstreamProjectSummary>> {
     let snapshot = chat::snapshot(&app.client)?;
     let mut summaries = Vec::new();
     for project in scopes(&snapshot, &app.site.access) {
-        let state = load(&project)?
+        let loaded = load(&project)?;
+        let front = loaded.is_some();
+        let state = loaded
             .unwrap_or_else(|| ProjectState::new(project.store.clone(), project.name.clone()));
-        summaries.push(project_summary(&project, &state));
+        summaries.push(project_summary(&project, &state, front));
     }
     // Chat-like Home order: newest activity first, then by name.
     summaries.sort_by(|a, b| {
@@ -1128,6 +1134,114 @@ pub fn opencode_login_cancel() -> HarnessLoginReply {
     }
 }
 
+#[derive(Clone, Serialize, TS)]
+pub struct SkillOption {
+    pub name: String,
+    pub description: String,
+    pub project: bool,
+}
+
+#[derive(Clone, Serialize, TS)]
+pub struct WorkstreamSkillsReply {
+    pub skills: Vec<SkillOption>,
+}
+
+/// One skill description for the picker: frontmatter `description:` else the first
+/// paragraph line, clipped.
+fn skill_description(text: &str) -> String {
+    for line in text.lines().take(12) {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("description:") {
+            let value = rest.trim().trim_matches('"').trim_matches('\'');
+            if !value.is_empty() {
+                return value.chars().take(140).collect();
+            }
+        }
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let start = if lines.first().is_some_and(|l| l.trim() == "---") {
+        lines
+            .iter()
+            .skip(1)
+            .position(|l| l.trim() == "---")
+            .map(|p| p + 2)
+            .unwrap_or(lines.len())
+    } else {
+        0
+    };
+    for line in lines.iter().skip(start) {
+        let line = line.trim().trim_start_matches('#').trim();
+        if !line.is_empty() {
+            return line.chars().take(140).collect();
+        }
+    }
+    String::new()
+}
+
+fn list_skills(
+    dir: &std::path::Path,
+    project: bool,
+    into: &mut std::collections::BTreeMap<String, SkillOption>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let file = entry.path().join("SKILL.md");
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        into.insert(
+            name.clone(),
+            SkillOption {
+                description: skill_description(&text),
+                name,
+                project,
+            },
+        );
+    }
+}
+
+/// Every skill the composer can offer with `/`: the owner's (from its skills folder) plus
+/// this project's served skills, owner's winning a name collision.
+pub fn skills(scope: &Scope) -> Outcome<WorkstreamSkillsReply> {
+    let mut by_name: std::collections::BTreeMap<String, SkillOption> = Default::default();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let owner_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".claude")))
+        .map(|d| d.join("skills"));
+    if let Some(dir) = &owner_dir {
+        list_skills(dir, false, &mut by_name);
+    }
+    let owner_names: Vec<String> = by_name.keys().cloned().collect();
+    let settings = GlobalConfig::load()
+        .map(|(config, _)| config.skills)
+        .unwrap_or_default();
+    if let Ok(store) = wsx_core::skill::SkillStore::open(
+        &scope.store,
+        &scope.name,
+        &scope.path,
+        settings,
+        owner_names,
+    ) {
+        if store.serve().is_ok() {
+            let mut project_skills: std::collections::BTreeMap<String, SkillOption> =
+                Default::default();
+            list_skills(&store.current_dir(), true, &mut project_skills);
+            for (name, option) in project_skills {
+                by_name.entry(name).or_insert(option);
+            }
+        }
+    }
+    Ok(WorkstreamSkillsReply {
+        skills: by_name.into_values().collect(),
+    })
+}
+
 pub fn models() -> WorkstreamModelsReply {
     let mut presets: Vec<WorkstreamModelOption> = MODEL_PRESETS
         .iter()
@@ -1641,7 +1755,7 @@ mod tests {
             store: "scratch-4ca27e4f".into(),
             path: PathBuf::from("/tmp/scratch"),
         };
-        let summary = project_summary(&scope, &state);
+        let summary = project_summary(&scope, &state, true);
         assert_eq!(summary.project, 7);
         assert_eq!(summary.workstreams, 1);
         assert_eq!(summary.active, Some(1));
@@ -1688,12 +1802,28 @@ mod tests {
             store: "scratch-4ca27e4f".into(),
             path: PathBuf::from("/tmp/scratch"),
         };
-        let summary = project_summary(&scope, &state);
+        let summary = project_summary(&scope, &state, true);
         assert_eq!(summary.last_at_ms, 50);
         let last = summary.last_message.unwrap();
         assert_eq!(last.body, "please fix docs");
         assert_eq!(last.created_ms, 10);
         assert_eq!(last.author["kind"], "owner");
+    }
+
+    #[test]
+    fn skill_description_prefers_frontmatter_then_first_line() {
+        assert_eq!(
+            skill_description("---\nname: vet\ndescription: Review a diff.\n---\nBody"),
+            "Review a diff."
+        );
+        assert_eq!(
+            skill_description("# Vet\n\nCheck the diff carefully."),
+            "Vet"
+        );
+        assert_eq!(
+            skill_description("---\nname: x\n---\nReal first line"),
+            "Real first line"
+        );
     }
 
     #[test]

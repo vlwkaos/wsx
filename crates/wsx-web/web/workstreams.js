@@ -960,7 +960,7 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
 // into the site's media store and sent as attachment hashes, quotes above the field, @ mentions
 // of another chat, Enter to send on a hardware keyboard, the pills over the field and the open
 // reservoir as the card's top.
-function WorkstreamComposer({ project, target, companion = null, chats, pills, tray, reply, onUnquote, onSent }) {
+function WorkstreamComposer({ project, target, companion = null, chats, skills = [], pills, tray, reply, onUnquote, onSent }) {
   const key = `${project}/${companion != null ? `companion-${companion}` : target ?? "front"}`;
   const [text, setText] = useState(() => {
     const saved = readMap(DRAFTS_KEY)[key];
@@ -1003,6 +1003,39 @@ function WorkstreamComposer({ project, target, companion = null, chats, pills, t
     return result;
   }, [mentionQuery, target, companion, chats]);
   const mentionOpen = mentionQuery != null && mentionOptions.length > 0;
+  const skillMatch = !mention && !shut && mentionQuery == null ? /(?:^|\s)\/([^\s/]*)$/.exec(text) : null;
+  const skillQuery = skillMatch ? (skillMatch[1] ?? "").toLowerCase() : null;
+  const skillOptions = useMemo(() => {
+    if (skillQuery == null) return [];
+    return skills
+      .filter((skill) => !skillQuery || skill.name.toLowerCase().includes(skillQuery))
+      .slice(0, 8)
+      .map((skill) => ({
+        key: `skill-${skill.name}`,
+        name: `/${skill.name}`,
+        handle: `/${skill.name}`,
+        state: skill.project ? "project skill" : "skill",
+        tone: null,
+        description: skill.description || "",
+      }));
+  }, [skillQuery, skills]);
+  const skillOpen = skillQuery != null && skillOptions.length > 0;
+  const pickSkill = (option) => {
+    const node = field.current;
+    const name = option.name.replace(/^\//, "");
+    if (node) {
+      const match = /(?:^|\s)\/([^\s/]*)$/.exec(node.value);
+      if (match) {
+        const cut = node.value.slice(0, match.index + (match[0].startsWith(" ") ? 1 : 0)).replace(/\s+$/, "");
+        node.value = cut ? `${cut} /${name} ` : `/${name} `;
+      }
+      setText(node.value);
+      keepIn(DRAFTS_KEY, key, node.value);
+      grow(node);
+    }
+    setError("");
+    node?.focus();
+  };
   const pickMention = (option) => {
     const node = field.current;
     if (node) {
@@ -1066,6 +1099,7 @@ function WorkstreamComposer({ project, target, companion = null, chats, pills, t
   const keydown = (event) => {
     if (event.isComposing || event.keyCode === 229) return;
     if (mentionOpen && keys(event, mentionOptions, pickMention)) return;
+    if (skillOpen && keys(event, skillOptions, pickSkill)) return;
     if (event.key !== "Enter" || event.shiftKey || touch()) return;
     event.preventDefault();
     send();
@@ -1079,11 +1113,13 @@ function WorkstreamComposer({ project, target, companion = null, chats, pills, t
   const suggestionList = mentionOpen
     ? html`<${Suggestions} label="Chats to mention" options=${mentionOptions} active=${active} onHover=${setActive} onPick=${pickMention}
         notes=${[mentionQuery && !mentionOptions.length && "No other chat matches."]} />`
-    : null;
+    : skillOpen
+      ? html`<${Suggestions} label="Skills" options=${skillOptions} active=${active} onHover=${setActive} onPick=${pickSkill} />`
+      : null;
   const trayNode = html`${mentionBar}${tray}`;
   const targetTitle = companion != null ? (chats?.companions?.find((c) => c.id === companion)?.title ?? "epic") : target == null ? "Front" : (chats?.list?.find((ws) => ws.id === target)?.title ?? `chat #${target}`);
   const placeholder = mention ? `Message to ${mention.label}` : target != null ? "Give the next requirement · @ to mention" : companion != null ? "Talk it through · @ to mention" : "Message · @ to mention";
-  const activeId = mentionOpen ? `slash-${active}` : null;
+  const activeId = mentionOpen || skillOpen ? `slash-${active}` : null;
   return html`
     <${ComposerBox} files=${files} draft=${drafting} quote=${reply?.line} onQuote=${onUnquote} pills=${pills}
       tray=${trayNode} list=${suggestionList} active=${activeId} inputRef=${field}
@@ -1131,7 +1167,7 @@ function headerTitle(projectName, selected) {
   return selected ? `${projectName} · #${selected.id}` : projectName;
 }
 
-export function WorkstreamScreen({ project, workstream = null, companion = null }) {
+export function WorkstreamScreen({ project, workstream = null, companion = null, epic = false }) {
   const store = useStore();
   const [data, setData] = useState(/** @type {any} */ (null));
   const [loadedKey, setLoadedKey] = useState(/** @type {string | null} */ (null));
@@ -1143,7 +1179,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
   const [routines, setRoutines] = useState(/** @type {any} */ (null));
   const [chatsOpen, setChatsOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
-  const [epicOpen, setEpicOpen] = useState(false);
+  const [epicOpen, setEpicOpen] = useState(Boolean(epic));
+  const [skills, setSkills] = useState(/** @type {any[]} */ ([]));
   const [modelOpen, setModelOpen] = useState(false);
   const projectName = store.projects.find((item) => item.id === project)?.name ?? "Project";
   const target = workstream ?? null;
@@ -1193,6 +1230,11 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
     return () => { live = false; clearTimeout(timer); };
   }, [project]);
 
+  useEffect(() => {
+    let live = true;
+    api(`api/workstreams/${project}/skills`).then((answer) => { if (live) setSkills(answer.skills ?? []); }, () => {});
+    return () => { live = false; };
+  }, [project]);
   useEffect(() => {
     setReply(null);
     setTray(null);
@@ -1464,7 +1506,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
   const pills = html`<${Pills} proposals=${needs} routines=${routines} open=${tray} onToggle=${toggleTray} />`;
   const opened = openedProposal != null ? proposals.find((proposal) => proposal.id === openedProposal) ?? null : null;
   const composer = can("task_act") && html`
-    <${WorkstreamComposer} key=${viewKey} project=${project} target=${activeTarget} companion=${companionId} chats=${chats}
+    <${WorkstreamComposer} key=${viewKey} project=${project} target=${activeTarget} companion=${companionId} chats=${chats} skills=${skills}
       pills=${pills} tray=${reservoir} reply=${reply} onUnquote=${() => setReply(null)}
       onSent=${(answer) => { if (answer?.state) { setData(answer.state); setLoadedKey(viewKey); } toEnd(); }} />`;
 
@@ -1581,6 +1623,9 @@ function ProjectRow({ summary, project, now }) {
                 ${queue > 0 && html`<span class="tray" data-kind="queue" role="img" aria-label=${plural(queue, "open queue item")}><${Icon} name="inbox" /><span class="tray-count">${queue}</span></span>`}
               </span>`}
             ${lastAt > 0 && html`<span class="time">${ago(now - lastAt)}</span>`}
+            <span class="icon-button" role="button" tabindex="0" title="New epic" aria-label=${`New epic in ${name}`}
+              onClick=${(event) => { event.preventDefault(); location.hash = `#/w/${project.id}/epic`; }}
+              onKeyDown=${(event) => { if (event.key === "Enter") { event.preventDefault(); location.hash = `#/w/${project.id}/epic`; } }}><${Icon} name="plus" /></span>
           </span>
           <span class="row-context">${preview}</span>
         </span>
@@ -1632,15 +1677,19 @@ export function WorkstreamHome({ rail }) {
   for (const project of store.projects) {
     if (known.has(project.id)) ordered.push({ project, summary: null });
   }
-  const recent = ordered.filter((entry) => !quiet(entry.summary));
-  const older = ordered.filter((entry) => quiet(entry.summary));
-  const rows = recent.length ? recent : ordered;
+  // ^ Home lists only projects whose Front has actually been opened (a persisted state);
+  // a merely registered project has no chat to show yet.
+  const frontOrdered = summaries == null ? ordered : ordered.filter((entry) => entry.summary?.front === true);
+  const recent = frontOrdered.filter((entry) => !quiet(entry.summary));
+  const older = frontOrdered.filter((entry) => quiet(entry.summary));
+  const rows = recent.length ? recent : frontOrdered;
   const [showQuiet, setShowQuiet] = useState(false);
 
   let body;
   if (!store.daemon) body = html`<p class="empty">wsx is not running on the host.</p>`;
   else if (!store.loaded) body = html`<${Loading} />`;
   else if (!store.projects.length) body = html`<p class="empty">wsx manages no project that this site may reach.</p>`;
+  else if (summaries != null && rows.length === 0) body = html`<p class="empty">No project Fronts opened yet. Open a project to start its Front.</p>`;
   else body = html`
     <ul class="rows home-rows list" ref=${list} aria-label="Projects">
       ${rows.map(({ project, summary }) => html`<${ProjectRow} key=${project.id} project=${project} summary=${summary} now=${now} />`)}

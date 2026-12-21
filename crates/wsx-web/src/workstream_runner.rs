@@ -89,7 +89,45 @@ fn front_pending(state: &ProjectState) -> bool {
 /// lead; otherwise a running batch is resumed or the next non-migrated queued item is dispatched.
 /// Legacy migrated open tasks stay visible in the queue but do not start by themselves. A
 /// persisted account wait (`ContextWait`) pauses the affected work until its reset time.
-fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
+/// Whether queued work must wait for load: the machine's lanes are full by the load
+/// budget and the next item is neither pinned (explicit elevation) nor starvation-aged.
+/// The pinned/aged check uses the same item the scheduler would choose.
+fn lane_blocked(
+    state: &ProjectState,
+    gate: &wsx_core::model::workspace::TurnGate,
+    now_ms: u64,
+) -> bool {
+    let (load, cores) = wsx_core::workstream::lanes::sample_load();
+    let budget = wsx_core::workstream::lanes::lane_budget(state, gate, load, cores, now_ms);
+    let alive = state
+        .active_ids()
+        .iter()
+        .filter(|id| {
+            state
+                .workstream(**id)
+                .is_some_and(|ws| ws.state == WorkstreamState::Active)
+        })
+        .count();
+    if alive < budget {
+        return false;
+    }
+    let focus = state
+        .focus
+        .and_then(|id| state.workstreams.iter().find(|w| w.id == id));
+    match wsx_core::workstream::scheduler::next_item_without_migrated(state, focus, now_ms) {
+        Some(item) => {
+            !(item.pinned
+                || now_ms.saturating_sub(item.created_ms) >= gate.wait_secs.saturating_mul(1000))
+        }
+        None => false,
+    }
+}
+
+fn next_job(
+    state: &ProjectState,
+    now_ms: u64,
+    gate: &wsx_core::model::workspace::TurnGate,
+) -> Option<HostJob> {
     if wsx_core::project_ops::project_stopped(&state.project_id) {
         return None;
     }
@@ -132,7 +170,7 @@ fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
                 ItemPlacement::Backlog { .. } | ItemPlacement::Queued { .. }
             )
     });
-    if live_item {
+    if live_item && !lane_blocked(state, gate, now_ms) {
         return Some(HostJob::Run(None));
     }
     // ^ Nothing to run: sweep finished worktrees so idle projects still clean up.
@@ -147,7 +185,11 @@ fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
 }
 
 /// The earliest persisted account wait that will need a rescan when it expires.
-fn earliest_wake(state: &ProjectState, now_ms: u64) -> Option<u64> {
+fn earliest_wake(
+    state: &ProjectState,
+    now_ms: u64,
+    gate: &wsx_core::model::workspace::TurnGate,
+) -> Option<u64> {
     let mut waits = Vec::new();
     if front_pending(state) {
         if let Some(wait) = &state.front_context.wait {
@@ -168,6 +210,9 @@ fn earliest_wake(state: &ProjectState, now_ms: u64) -> Option<u64> {
                 }
             }
         }
+    }
+    if lane_blocked(state, gate, now_ms) {
+        waits.push(now_ms.saturating_add(gate.poll_secs.saturating_mul(1000).max(1000)));
     }
     waits.into_iter().min()
 }
@@ -273,7 +318,10 @@ fn observe(app: Arc<App>) {
                         continue;
                     };
                     let now_ms = wsx_core::workstream::migrate::now_ms();
-                    match earliest_wake(&state, now_ms) {
+                    let gate = wsx_core::config::project::load_project_config(&scope.path)
+                        .tasks
+                        .turns;
+                    match earliest_wake(&state, now_ms, &gate) {
                         Some(until) => {
                             wakes.insert(scope.store.clone(), until);
                         }
@@ -281,7 +329,7 @@ fn observe(app: Arc<App>) {
                             wakes.remove(&scope.store);
                         }
                     }
-                    let Some(job) = next_job(&state, now_ms) else {
+                    let Some(job) = next_job(&state, now_ms, &gate) else {
                         continue;
                     };
                     let args = job.args(&scope.name);
@@ -324,7 +372,10 @@ mod tests {
     fn queued_front_message_runs_lead_before_work() {
         let (mut state, id) = state_with_workstream();
         state.owner_message_front("hello", None, None, 2);
-        assert_eq!(next_job(&state, 0), Some(HostJob::Lead));
+        assert_eq!(
+            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
+            Some(HostJob::Lead)
+        );
         assert_eq!(
             HostJob::Lead.args("demo"),
             vec!["workstream", "lead", "--project", "demo", "--json"]
@@ -338,7 +389,10 @@ mod tests {
         state
             .owner_message_workstream(id, "work", None, None, vec![], vec![], 2)
             .unwrap();
-        assert_eq!(next_job(&state, 0), Some(HostJob::Run(None)));
+        assert_eq!(
+            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
+            Some(HostJob::Run(None))
+        );
         assert_eq!(
             HostJob::Run(None).args("demo"),
             vec![
@@ -355,7 +409,10 @@ mod tests {
             wsx_core::workstream::DispatchOutcome::Started { batch, .. } => batch,
             other => panic!("expected started, got {other:?}"),
         };
-        assert_eq!(next_job(&state, 3), Some(HostJob::Run(Some(batch))));
+        assert_eq!(
+            next_job(&state, 3, &wsx_core::model::workspace::TurnGate::default()),
+            Some(HostJob::Run(Some(batch)))
+        );
         let args = HostJob::Run(Some(batch)).args("demo");
         assert_eq!(
             args,
@@ -380,7 +437,10 @@ mod tests {
             .unwrap();
         let item = state.items.last_mut().unwrap();
         item.source = ItemSource::Migrated;
-        assert_eq!(next_job(&state, 0), None);
+        assert_eq!(
+            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
+            None
+        );
     }
     #[test]
     fn companion_message_runs_its_lead_before_worker_queue() {
@@ -394,7 +454,10 @@ mod tests {
         state
             .owner_message_companion(companion, "talk", None, 2)
             .unwrap();
-        assert_eq!(next_job(&state, 0), Some(HostJob::LeadCompanion(companion)));
+        assert_eq!(
+            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
+            Some(HostJob::LeadCompanion(companion))
+        );
         assert_eq!(
             HostJob::LeadCompanion(companion).args("demo"),
             vec![
@@ -412,10 +475,16 @@ mod tests {
     #[test]
     fn maintain_runs_when_only_finished_worktrees_remain() {
         let (mut state, id) = state_with_workstream();
-        assert_eq!(next_job(&state, 0), None);
+        assert_eq!(
+            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
+            None
+        );
         let ws = state.workstream_mut(id).unwrap();
         ws.worktree = Some(std::path::PathBuf::from("/tmp/scratch-ws"));
-        assert_eq!(next_job(&state, 0), Some(HostJob::Maintain));
+        assert_eq!(
+            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
+            Some(HostJob::Maintain)
+        );
     }
 
     #[test]
@@ -426,9 +495,37 @@ mod tests {
             until_ms: 10_000,
             reason: "limit".into(),
         });
-        assert_eq!(next_job(&state, 5_000), None);
-        assert_eq!(earliest_wake(&state, 5_000), Some(10_000));
-        assert_eq!(next_job(&state, 10_000), Some(HostJob::Lead));
-        assert_eq!(earliest_wake(&state, 10_000), None);
+        assert_eq!(
+            next_job(
+                &state,
+                5_000,
+                &wsx_core::model::workspace::TurnGate::default()
+            ),
+            None
+        );
+        assert_eq!(
+            earliest_wake(
+                &state,
+                5_000,
+                &wsx_core::model::workspace::TurnGate::default()
+            ),
+            Some(10_000)
+        );
+        assert_eq!(
+            next_job(
+                &state,
+                10_000,
+                &wsx_core::model::workspace::TurnGate::default()
+            ),
+            Some(HostJob::Lead)
+        );
+        assert_eq!(
+            earliest_wake(
+                &state,
+                10_000,
+                &wsx_core::model::workspace::TurnGate::default()
+            ),
+            None
+        );
     }
 }

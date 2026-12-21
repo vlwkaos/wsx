@@ -90,6 +90,7 @@ pub(crate) fn routes() -> Table {
         .get("/api/workstreams", ws_projects)
         .get("/api/workstreams/{project}", ws_overview)
         .get("/api/workstreams/{project}/models", ws_models)
+        .get("/api/workstreams/{project}/skills", ws_skills)
         .post("/api/harness/login/opencode", ws_opencode_login_start)
         .get("/api/harness/login/opencode", ws_opencode_login_status)
         .post(
@@ -2601,6 +2602,15 @@ async fn ws_models(
 ) -> Outcome<Json<crate::workstreams::WorkstreamModelsReply>> {
     tasks_allowed(&app, false)?;
     with_scope(&app, project, |_scope| Ok(crate::workstreams::models())).map(Json)
+}
+
+async fn ws_skills(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath(project): UrlPath<u64>,
+) -> Outcome<Json<crate::workstreams::WorkstreamSkillsReply>> {
+    tasks_allowed(&app, false)?;
+    with_scope(&app, project, crate::workstreams::skills).map(Json)
 }
 
 async fn ws_routines(

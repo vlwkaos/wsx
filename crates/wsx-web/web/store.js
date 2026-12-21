@@ -289,7 +289,8 @@ export function parseRoute(hash) {
   if (first === "w" && Number(second)) {
     const workstream = third === "ws" && Number(fourth) ? Number(fourth) : undefined;
     const companion = third === "companion" && Number(fourth) ? Number(fourth) : undefined;
-    return { screen: "workstreams", id: Number(second), ...(workstream ? { workstream } : {}), ...(companion ? { companion } : {}) };
+    const epic = third === "epic" ? true : undefined;
+    return { screen: "workstreams", id: Number(second), ...(workstream ? { workstream } : {}), ...(companion ? { companion } : {}), ...(epic ? { epic } : {}) };
   }
   const old = sheetOf(third === "t" ? "task" : third, fourth);
   if (first === "p" && Number(second) && old.sheet) return { screen: "project", id: Number(second), ...old };

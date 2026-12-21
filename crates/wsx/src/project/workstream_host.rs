@@ -1044,6 +1044,20 @@ fn complete_failed_batch(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The host's lane admission for one dispatch: the load-adaptive budget (absolute cap),
+/// the gate's hard max, and its starvation wait — sampled now, from this machine.
+pub(crate) fn lane_admission(state: &ProjectState, project_path: &Path) -> (usize, usize, u64) {
+    let gate = wsx_core::config::project::load_project_config(project_path)
+        .tasks
+        .turns;
+    let (load, cores) = wsx_core::workstream::lanes::sample_load();
+    (
+        wsx_core::workstream::lanes::lane_budget(state, &gate, load, cores, now_ms()),
+        gate.max,
+        gate.wait_secs.saturating_mul(1000),
+    )
+}
+
 pub(crate) fn run_batch(
     store: &Store,
     project_id: &str,
@@ -1082,10 +1096,11 @@ pub(crate) fn run_batch(
             .context("batch disappeared")?;
         (ws.id, batch_id, found.prompt.clone())
     } else {
+        let (lane_limit, hard_max, wait_ms) = lane_admission(&state, project_path);
         let dispatched = if skip_migrated {
-            state.dispatch_batch_excluding_migrated(now)
+            state.dispatch_batch_excluding_migrated_with_limit(now, lane_limit, hard_max, wait_ms)
         } else {
-            state.dispatch_batch(now)
+            state.dispatch_batch_with_limit(now, lane_limit, hard_max, wait_ms)
         };
         match dispatched {
             (

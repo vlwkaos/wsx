@@ -101,9 +101,9 @@ pub struct LandOutcome {
     pub knowledge: Vec<KnowledgeDelta>,
 }
 
-/// Bounded worker lanes: at most this many batches run at once in a project. Checks have
-/// their own machine-wide slot in the host; turns are the scarce resource this bounds.
-pub const MAX_ACTIVE_LANES: usize = 2;
+/// Default lane admission for pure state-machine callers (tests, dry dispatch): unbounded
+/// by load; hosts pass a load-adaptive budget from `lanes::lane_budget` instead.
+pub const UNBOUNDED_LANES: usize = usize::MAX;
 
 fn first_line_title(body: &str) -> String {
     let line = body.lines().next().unwrap_or("").trim();
@@ -478,15 +478,45 @@ impl ProjectState {
     /// One dispatch tick. Only one workstream may be Active; the selected workstream either
     /// continues the focused context or starts a parked one from grouped backlog items.
     pub fn dispatch(&mut self, now_ms: u64) -> DispatchOutcome {
-        self.dispatch_filtered(now_ms, false)
+        self.dispatch_filtered(now_ms, false, UNBOUNDED_LANES, UNBOUNDED_LANES, 900_000)
+    }
+
+    /// Dispatch with a host-computed lane budget: at most `lane_limit` batches run at once,
+    /// overridable per batch by an explicit elevation (pinned item) or starvation (an item
+    /// waiting at least `wait_ms`), up to `hard_max` lanes.
+    pub fn dispatch_with_limit(
+        &mut self,
+        now_ms: u64,
+        lane_limit: usize,
+        hard_max: usize,
+        wait_ms: u64,
+    ) -> DispatchOutcome {
+        self.dispatch_filtered(now_ms, false, lane_limit, hard_max, wait_ms)
     }
 
     /// Dispatch without selecting legacy migrated queue items.
     pub fn dispatch_excluding_migrated(&mut self, now_ms: u64) -> DispatchOutcome {
-        self.dispatch_filtered(now_ms, true)
+        self.dispatch_filtered(now_ms, true, UNBOUNDED_LANES, UNBOUNDED_LANES, 900_000)
     }
 
-    fn dispatch_filtered(&mut self, now_ms: u64, skip_migrated: bool) -> DispatchOutcome {
+    pub fn dispatch_excluding_migrated_with_limit(
+        &mut self,
+        now_ms: u64,
+        lane_limit: usize,
+        hard_max: usize,
+        wait_ms: u64,
+    ) -> DispatchOutcome {
+        self.dispatch_filtered(now_ms, true, lane_limit, hard_max, wait_ms)
+    }
+
+    fn dispatch_filtered(
+        &mut self,
+        now_ms: u64,
+        skip_migrated: bool,
+        lane_limit: usize,
+        hard_max: usize,
+        wait_ms: u64,
+    ) -> DispatchOutcome {
         // ^ Prune lanes whose workstream is no longer Active, then apply the bound.
         let alive: Vec<ObjectId> = self
             .active_ids()
@@ -498,7 +528,7 @@ impl ProjectState {
             .collect();
         self.active = alive.first().copied();
         self.active_extra = alive.iter().skip(1).copied().collect();
-        let lanes_full = alive.len() >= MAX_ACTIVE_LANES;
+        let lanes_full = !alive.is_empty() && alive.len() >= lane_limit;
         let focus = self.focus.and_then(|id| self.workstream(id).cloned());
         let chosen = if skip_migrated {
             scheduler::next_item_without_migrated(self, focus.as_ref(), now_ms)
@@ -508,10 +538,11 @@ impl ProjectState {
         let Some(chosen) = chosen.cloned() else {
             return DispatchOutcome::Idle;
         };
-        // ^ Manual elevation from backlog triage: a pinned item temporarily exceeds the lane
-        // bound by one for its next batch (the pin already wins the choice by score), then
-        // the bound applies again when that batch completes.
-        if lanes_full && !chosen.pinned {
+        // ^ Explicit elevation on demand: a pinned backlog item (the triage Pin) or one that
+        // waited out the gate starts anyway, up to the hard max — the load budget is a
+        // default, not a fixed lane count; the owner asking is the override.
+        let elevated = chosen.pinned || now_ms.saturating_sub(chosen.created_ms) >= wait_ms;
+        if lanes_full && !(elevated && alive.len() < hard_max) {
             return DispatchOutcome::LaneBusy { active: alive[0] };
         }
 
@@ -1485,6 +1516,37 @@ impl ProjectState {
         self.dispatch_batch_filtered(now_ms, false)
     }
 
+    pub fn dispatch_batch_with_limit(
+        &mut self,
+        now_ms: u64,
+        lane_limit: usize,
+        hard_max: usize,
+        wait_ms: u64,
+    ) -> (DispatchOutcome, Option<String>) {
+        let outcome = self.dispatch_with_limit(now_ms, lane_limit, hard_max, wait_ms);
+        let prompt = match &outcome {
+            DispatchOutcome::Started { prompt, .. } => Some(prompt.clone()),
+            _ => None,
+        };
+        (outcome, prompt)
+    }
+
+    pub fn dispatch_batch_excluding_migrated_with_limit(
+        &mut self,
+        now_ms: u64,
+        lane_limit: usize,
+        hard_max: usize,
+        wait_ms: u64,
+    ) -> (DispatchOutcome, Option<String>) {
+        let outcome =
+            self.dispatch_excluding_migrated_with_limit(now_ms, lane_limit, hard_max, wait_ms);
+        let prompt = match &outcome {
+            DispatchOutcome::Started { prompt, .. } => Some(prompt.clone()),
+            _ => None,
+        };
+        (outcome, prompt)
+    }
+
     /// Dispatch without selecting legacy migrated queue items.
     pub fn dispatch_batch_excluding_migrated(
         &mut self,
@@ -1632,9 +1694,10 @@ mod tests {
         assert!(prompt.contains("add login"));
         assert!(prompt.contains("and add refresh"));
         assert!(!prompt.contains("fix invoice"));
-        // ^ A second lane starts the unrelated workstream; a third dispatch finds both busy.
+        // ^ With a host lane budget of 2, a second lane starts the unrelated workstream and
+        // the third dispatch finds both lanes busy.
         assert!(matches!(
-            state.dispatch(11),
+            state.dispatch_with_limit(11, 2, 16, 900_000),
             DispatchOutcome::Started { workstream, .. } if workstream == ws2
         ));
         let ws3 =
@@ -1642,8 +1705,11 @@ mod tests {
         state
             .owner_message_workstream(ws3, "third thing", None, None, vec![], vec![], 12)
             .unwrap();
-        assert_eq!(state.dispatch(12), DispatchOutcome::LaneBusy { active: ws });
-        // ^ Elevation: pinning the waiting item lets it take a temporary extra lane.
+        assert_eq!(
+            state.dispatch_with_limit(12, 2, 16, 900_000),
+            DispatchOutcome::LaneBusy { active: ws }
+        );
+        // ^ Elevation on demand: pinning the waiting item starts it anyway, past the budget.
         let third_item = state
             .items
             .iter()
@@ -1652,7 +1718,7 @@ mod tests {
             .expect("third item");
         state.item_mut(third_item).unwrap().pinned = true;
         assert!(matches!(
-            state.dispatch(13),
+            state.dispatch_with_limit(13, 2, 16, 900_000),
             DispatchOutcome::Started { workstream, .. } if workstream == ws3
         ));
         let batch = state

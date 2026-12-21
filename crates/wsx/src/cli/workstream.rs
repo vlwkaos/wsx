@@ -330,7 +330,10 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
         super::WorkstreamCmd::Dispatch => {
             let now = now_ms();
             let mut state = load_existing(&store, &project_id, &_name)?;
-            let (outcome, prompt) = state.dispatch_batch(now);
+            let (lane_limit, hard_max, wait_ms) =
+                crate::project::workstream_host::lane_admission(&state, &path);
+            let (outcome, prompt) =
+                state.dispatch_batch_with_limit(now, lane_limit, hard_max, wait_ms);
             store.save(&mut state, now)?;
             if json {
                 print_json(&json!({

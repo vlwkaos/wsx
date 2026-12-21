@@ -7,6 +7,6 @@
   "other": [500, 250],
   "terminal": [4500, 1500],
   "tests (integration)": [0, 10000],
-  "web server": [13000, 750],
+  "web server": [13250, 750],
   "wsx (rest)": [11750, 2500]
 }

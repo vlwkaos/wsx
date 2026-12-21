@@ -106,7 +106,7 @@ const Tabs = ({ current, rail }) => {
 };
 
 function Screen({ route }) {
-  if (route.screen === "workstreams" && route.id != null) return html`<${WorkstreamScreen} key=${route.id} project=${route.id} workstream=${route.workstream} companion=${route.companion} />`;
+  if (route.screen === "workstreams" && route.id != null) return html`<${WorkstreamScreen} key=${route.id} project=${route.id} workstream=${route.workstream} companion=${route.companion} epic=${route.epic} />`;
   if (route.screen === "project" && route.id != null && can("task_view")) return html`<${WorkstreamScreen} key=${route.id} project=${route.id} />`;
   if (route.screen === "chat") return html`<${WorkstreamHome} />`;
   if (route.screen === "session") return html`<${Session} key=${route.id} id=${route.id} tab=${route.tab} />`;

@@ -177,6 +177,7 @@ export type SessionView = { id: SessionId, label: string, project: ProjectRef, w
  */
 conversation?: boolean | null, };
 export type SiteInfo = { id: string, name: string, panels: Array<Panel>, capabilities: Array<Capability>, max_file_bytes: number, terminal: TerminalInfo, manage_projects: boolean, };
+export type SkillOption = { name: string, description: string, project: boolean, };
 export type Started = { session_id: number, };
 export type Submitted = { queued: QueuedView, exchange: ExchangeView | null, } | { ok: boolean, };
 export type Suggestion = { path: string, name: string, git: boolean, added: string | null, };
@@ -207,7 +208,12 @@ export type WorkstreamActionReply = { project: number, project_id: string, state
 export type WorkstreamLastMessage = { author: unknown, body: string, created_ms: number, };
 export type WorkstreamModelOption = { label: string, adapter: string, model: string, hint: string, };
 export type WorkstreamModelsReply = { presets: Array<WorkstreamModelOption>, configured: Array<WorkstreamModelOption>, };
-export type WorkstreamProjectSummary = { project: number, name: string, project_id: string, workstreams: number, active: number | null, active_title: string | null, queue: number, 
+export type WorkstreamProjectSummary = { 
+/**
+ * Whether this project has an opened Front (a persisted unified state), as opposed to
+ * only being registered. Home lists only these.
+ */
+front: boolean, project: number, name: string, project_id: string, workstreams: number, active: number | null, active_title: string | null, queue: number, 
 /**
  * Proposals that wait for an owner action (ready to land or pending review).
  */
@@ -215,6 +221,7 @@ proposals: number, last_message: WorkstreamLastMessage | null, last_at_ms: numbe
 export type WorkstreamProjectsReply = { projects: Array<WorkstreamProjectSummary>, };
 export type WorkstreamRoutineRow = { name: string, enabled: boolean, trigger: string, running: boolean, next_run_epoch: number | null, agent: boolean, workstream: number | null, last_status: string | null, last_exit: number | null, last_finished_epoch: number | null, };
 export type WorkstreamRoutinesReply = { routines: Array<WorkstreamRoutineRow>, counts: Counts, error: string | null, };
+export type WorkstreamSkillsReply = { skills: Array<SkillOption>, };
 export type WorkstreamStateReply = { project: number, name: string, project_id: string, state: unknown, };
 export type WorktreeId = number;
 export type WorktreeLoss = { branch: string, sessions: number, dirty: Array<string>, dirty_total: number, unmerged: number, lost: string, };

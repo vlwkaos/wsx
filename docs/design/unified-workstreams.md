@@ -29,11 +29,15 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   it. Closing the loop stays explicit: mentions are peer messages, outcomes are written
   knowledge. Companions appear in lists only where one was opened.
 - **Workstream**: a durable topic with one adapter conversation, optional branch/worktree and
-  proposal history. It exists without a process or worktree while parked. At most
-  `MAX_ACTIVE_LANES` (2) workstreams may be `Active` at a time in a project — a lane is one
-  batch executing now. Backlog triage can manually elevate: pinning an item lets its next
-  batch temporarily exceed the bound by one lane. Host checks additionally serialize
-  machine-wide through a flock check slot.
+  proposal history. It exists without a process or worktree while parked. A *lane* is one
+  batch executing now; there is no fixed lane count. Admission is load-adaptive
+  (`workstream::lanes`, the retired turn gate's lean rule): the host samples load and cores
+  and admits while projected load (average plus what recently started batches owe inside
+  the watch window) stays under `tasks.turns.headroom` of cores, up to `tasks.turns.max`;
+  with nothing running one batch always admits. On-demand overrides come first by score: a
+  pinned item (backlog triage's Pin/elevate) or one that waited out `waitSeconds` starts
+  past the budget, up to the hard max. Host checks additionally serialize machine-wide
+  through a flock check slot.
 - **Queue item**: owner/peer/lead/migrated request in `Backlog { group }`, `Queued { workstream }`,
   `InBatch` or `Done`, namespaced by `owner_companion` (Front's daily queue is the unowned
   namespace). Scheduling stays project-global. The scheduler (`workstream::scheduler`) picks a context-affinity priority
@@ -133,6 +137,8 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   instructions name the folders and skills without a skill listing or tools, and the layout is
   the one adapter read-detection recognizes, so a worker's skill reads are recorded on its
   proposal.
+  The composer offers `/` skill autocomplete (owner and project skills by name/description,
+  from `GET …/skills`); picking inserts `/<name>` as typed, matching the one-name rule.
 - **Memory rules and missing keys**: memory start context is bounded and omitted facts remain
   findable through `wsx memory recall`; a provider configuration error (for example no
   `OPENCODE_API_KEY`) is never converted into a silent limit wait.
@@ -152,8 +158,10 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 
 ## Web curation
 
-- **Home** shows one two-line row per project with its preview, trays and time; projects quiet
-  for 14 days with nothing open fold behind a button so current work stays at a glance.
+- **Home** shows one two-line row per project *whose Front has been opened* (a persisted
+  unified state exists) with its preview, trays and time; registered-but-unopened projects
+  are not listed as chats. Each row carries a + button opening that Front with the New epic
+  dialog open. Projects quiet for 14 days with nothing open fold behind a button.
 - **Chats vs Front**: the project screen opens Front; each created chat is a separate workstream
   with its own title, goal, model and context. Companions (epics) the owner opened appear in
   their own Epics section — a project with none shows none — and open a synchronous companion
