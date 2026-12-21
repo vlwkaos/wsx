@@ -71,10 +71,15 @@ fn ctx_mut(
 
 /// Rebuild budget in chars from the model's window: a quarter of the old fixed 24k for a
 /// 200k model, up to ~128k chars for a 1M model, instead of one constant for every window.
-fn transcript_budget(agent: &wsx_core::workstream::AgentSpec) -> usize {
+fn transcript_budget(agent: &wsx_core::workstream::AgentSpec, has_digest: bool) -> usize {
     let window =
         provider::for_model(&agent.adapter, &agent.model).map_or(200_000, |p| p.context_window);
-    (window / 8).clamp(24_000, 128_000) as usize
+    let base = (window / 8).clamp(24_000, 64_000) as usize;
+    if has_digest {
+        base.min(24_000)
+    } else {
+        base
+    }
 }
 
 /// The digest object inside a checkpoint turn's reply, when it parses.
@@ -252,7 +257,7 @@ fn prompt(
             state,
             &pending_ids,
             target.conversation(),
-            transcript_budget(agent),
+            transcript_budget(agent, !ctx_of(state, target).digest.trim().is_empty()),
         );
         if !history.is_empty() {
             out.push_str(
@@ -569,6 +574,93 @@ pub(crate) fn lead_turn(
         adapter_policy.role,
         None,
     );
+    // ^ Switch handover: a deferred switch kept the old session. Checkpoint it on the OLD
+    // agent only when its measured size is bounded (the token-safety guard: never spend a
+    // full-context rewrite just to switch), then dispose and renew from digest + tail.
+    if ctx_of(&state, target).handover_pending {
+        let old_agent = ctx_of(&state, target)
+            .handover_from
+            .clone()
+            .unwrap_or_else(|| agent.clone());
+        let ctx_now = ctx_of(&state, target);
+        let worth_checkpoint = ctx_now.tokens <= 150_000;
+        let old_session_id = ctx_now.session_id.clone();
+        let old_cost = ctx_now.session_cost_micro_usd;
+        if worth_checkpoint {
+            if let Some(old_id) = old_session_id.clone() {
+                let old_policy_base =
+                    super::agent::policy(Role::Lead, &old_agent.adapter, &old_agent.model, &[]);
+                let old_trusted = old_policy_base.trust == Trust::Trusted
+                    && state.settings.lead.trusted
+                    && state.settings.lead.direct_write;
+                let old_policy = Policy::of(
+                    if old_trusted {
+                        Trust::Trusted
+                    } else {
+                        Trust::Untrusted
+                    },
+                    old_policy_base.role,
+                    None,
+                );
+                let old_boundary = Boundary::manager(project_path, &lead_folder, old_policy)?
+                    .adapter(&old_agent.adapter, None)
+                    .reach(&old_agent.adapter, &old_agent.model, &[])
+                    .skills(Some(&lead_folder));
+                let checkpoint = adapter_turn(
+                    &old_agent.adapter,
+                    &old_agent.model,
+                    &old_agent.effort,
+                    project_path,
+                    old_boundary,
+                    Some(&old_id),
+                    old_cost,
+                    "Checkpoint this conversation now. Return JSON only: {\"digest\":\"...\"} with at most 1500 characters covering decisions made, open loops, the owner's preferences and any file paths that matter. No other text.",
+                    None,
+                    &format!("{}{}", instructions(), skills_note),
+                    json,
+                    None,
+                );
+                if let Ok(outcome) = checkpoint {
+                    let _ = super::turn_support::spend_wait(
+                        &old_agent.adapter,
+                        &old_agent.model,
+                        &outcome.usage,
+                        now_ms(),
+                    );
+                    if !outcome.is_error {
+                        if let Some(digest) = parse_digest(&outcome.text) {
+                            ctx_mut(&mut state, target).digest =
+                                digest.chars().take(4_000).collect();
+                        }
+                    }
+                }
+            }
+        }
+        {
+            let ctx = ctx_mut(&mut state, target);
+            ctx.session_id = None;
+            ctx.tokens = 0;
+            ctx.session_cost_micro_usd = 0;
+            ctx.generation = ctx.generation.saturating_add(1);
+            ctx.handover_pending = false;
+            ctx.handover_from = None;
+            ctx.last_active_ms = now;
+        }
+        fresh = true;
+        old_session = None;
+        generation_at_start = ctx_of(&state, target).generation;
+        prompt_text = prompt(&state, &pending, fresh, target, &agent);
+        if let Some(context) = super::turn_support::memory_context(
+            project_id,
+            project_name,
+            project_path,
+            &["**".to_string()],
+            false,
+        ) {
+            prompt_text.push_str("\n\n");
+            prompt_text.push_str(&context);
+        }
+    }
     let make_boundary = || {
         Boundary::manager(project_path, &lead_folder, policy).map(|b| {
             b.adapter(&agent.adapter, None)
@@ -579,7 +671,11 @@ pub(crate) fn lead_turn(
     // ^ Soft-threshold checkpoint: while this session's prefix is still cache-warm, ask it
     // for a structured digest (cheap cache reads), store it, and renew from digest + recent
     // tail instead of a raw transcript slice. Any failure falls through to a normal turn.
-    if decision.action == ContextAction::Compact && old_session.is_some() {
+    if decision.action == ContextAction::Compact
+        && old_session.is_some()
+        && (ctx_of(&state, target).tokens <= 150_000
+            || now.saturating_sub(ctx_of(&state, target).last_active_ms) <= decision.cache_ttl_ms)
+    {
         let checkpoint = adapter_turn(
             &agent.adapter,
             &agent.model,

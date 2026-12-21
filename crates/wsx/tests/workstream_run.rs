@@ -690,13 +690,16 @@ fn front_lead_resumes_its_session_and_rebuilds_from_transcript_after_model_switc
         "--json",
     ]);
     assert_eq!(switched["context_action"], "renew");
-    assert!(switched["warning"]
-        .as_str()
-        .unwrap()
-        .contains("Front transcript"));
+    assert!(switched["warning"].as_str().unwrap().contains("digest"));
     let status = env.wsx_json(&["workstream", "status", "--json"]);
-    assert!(status["front_context"]["session_id"].is_null());
-    assert_eq!(status["front_context"]["generation"], 1);
+    // ^ The switch defers disposal: the old session stays for a bounded checkpoint on the
+    // next turn, and only then is it cleared and the generation bumped.
+    assert_eq!(status["front_context"]["handover_pending"], true);
+    assert_eq!(
+        status["front_context"]["session_id"].as_str().unwrap(),
+        first_session
+    );
+    assert_eq!(status["front_context"]["generation"], 0);
 
     env.wsx_json(&["workstream", "say", "third question", "--json"]);
     env.wsx_json(&["workstream", "lead", "--json"]);

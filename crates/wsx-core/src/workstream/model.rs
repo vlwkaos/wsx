@@ -201,27 +201,35 @@ pub struct Handoff {
 impl Handoff {
     /// Bounded text included in a fresh conversation. Keeps only what a worker needs to resume.
     pub fn render(&self) -> String {
-        fn line(out: &mut String, label: &str, values: &[String]) {
-            if values.is_empty() {
+        self.render_with_budget(12_000)
+    }
+
+    /// As `render`, with a hard total char budget: goal first, then decisions, open loops,
+    /// next steps and files in that priority, each item clipped, newest categories first.
+    /// The budget is what keeps a handoff from becoming a second transcript on renew/switch.
+    pub fn render_with_budget(&self, budget_chars: usize) -> String {
+        fn section(out: &mut String, budget_chars: usize, label: &str, values: &[String]) {
+            if values.is_empty() || out.len() >= budget_chars {
                 return;
             }
             out.push_str(&format!("{label}:\n"));
-            for value in values.iter().take(32) {
-                let value: String = value.chars().take(500).collect();
-                out.push_str(&format!("- {value}\n"));
+            for value in values.iter().take(16) {
+                if out.len() >= budget_chars {
+                    break;
+                }
+                let clipped: String = value.chars().take(300).collect();
+                out.push_str(&format!("- {clipped}\n"));
             }
         }
         let mut out = String::new();
         if !self.goal.is_empty() {
-            out.push_str(&format!(
-                "Goal: {}\n",
-                self.goal.chars().take(1000).collect::<String>()
-            ));
+            let goal: String = self.goal.chars().take(500).collect();
+            out.push_str(&format!("Goal: {goal}\n"));
         }
-        line(&mut out, "Decisions", &self.decisions);
-        line(&mut out, "Changed files", &self.files);
-        line(&mut out, "Left open", &self.left_open);
-        line(&mut out, "Next steps", &self.next_steps);
+        section(&mut out, budget_chars, "Decisions", &self.decisions);
+        section(&mut out, budget_chars, "Left open", &self.left_open);
+        section(&mut out, budget_chars, "Next steps", &self.next_steps);
+        section(&mut out, budget_chars, "Changed files", &self.files);
         out
     }
 }
@@ -254,6 +262,12 @@ pub struct ContextState {
     pub turns: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<ContextWait>,
+    /// A model/harness switch deferred its session disposal: the next lead turn first
+    /// checkpoints the OLD agent's session (bounded, warm) into `digest`, then clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handover_from: Option<AgentSpec>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handover_pending: bool,
     /// Rolling checkpoint digest of the conversation so far, written while the session was
     /// warm at the soft context threshold and fed (with a recent tail) to the next fresh
     /// conversation instead of a raw transcript slice. Empty until the first checkpoint.

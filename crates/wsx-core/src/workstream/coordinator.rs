@@ -1267,6 +1267,26 @@ impl ProjectState {
             next.level = default_level();
         }
         let previous = self.settings.default_agent.clone();
+        // ^ Switching back to the agent the kept session belongs to cancels the handover:
+        // the session is valid again as-is, no checkpoint or renew needed.
+        if self.front_context.handover_pending
+            && self.front_context.handover_from.as_ref() == Some(&next)
+        {
+            self.settings.default_agent = next.clone();
+            self.front_context.handover_pending = false;
+            self.front_context.handover_from = None;
+            self.front_context.last_active_ms = now_ms;
+            return Ok(SwitchOutcome {
+                workstream: None,
+                lead: true,
+                previous,
+                current: next,
+                preserves_cache: true,
+                warning: None,
+                context_action: ContextAction::Keep,
+                context_generation: self.front_context.generation,
+            });
+        }
         let impact = provider::switch_impact(
             &previous.adapter,
             &previous.model,
@@ -1275,7 +1295,18 @@ impl ProjectState {
         );
         self.settings.default_agent = next.clone();
         let (action, generation) = if impact.preserves_cache {
+            self.front_context.handover_pending = false;
+            self.front_context.handover_from = None;
             (ContextAction::Keep, self.front_context.generation)
+        } else if self.front_context.session_id.is_some() {
+            // ^ Defer disposal: keep the old session so the next lead turn can checkpoint it
+            // (bounded) on the old agent before renewing. A repeat switch keeps the original.
+            if !self.front_context.handover_pending {
+                self.front_context.handover_from = Some(previous.clone());
+                self.front_context.handover_pending = true;
+            }
+            self.front_context.wait = None;
+            (ContextAction::Renew, self.front_context.generation)
         } else {
             self.front_context.session_id = None;
             self.front_context.tokens = 0;
@@ -1293,7 +1324,7 @@ impl ProjectState {
             preserves_cache: impact.preserves_cache,
             warning: (!impact.preserves_cache).then(|| {
                 format!(
-                    "{}; the next lead turn starts a fresh conversation from the recent Front transcript",
+                    "{}; the next lead turn first checkpoints the old conversation (bounded) into a digest, then starts fresh from digest + recent tail",
                     impact.reason
                 )
             }),
@@ -1317,6 +1348,26 @@ impl ProjectState {
             next.level = default_level();
         }
         let previous = companion.agent.clone();
+        if companion.context.handover_pending
+            && companion.context.handover_from.as_ref() == Some(&next)
+        {
+            let companion = self.companion_mut(id).expect("checked");
+            companion.agent = next.clone();
+            companion.context.handover_pending = false;
+            companion.context.handover_from = None;
+            companion.context.last_active_ms = now_ms;
+            companion.updated_ms = now_ms;
+            return Ok(SwitchOutcome {
+                workstream: None,
+                lead: false,
+                previous,
+                current: next,
+                preserves_cache: true,
+                warning: None,
+                context_action: ContextAction::Keep,
+                context_generation: companion.context.generation,
+            });
+        }
         let impact = provider::switch_impact(
             &previous.adapter,
             &previous.model,
@@ -1326,7 +1377,16 @@ impl ProjectState {
         let companion = self.companion_mut(id).expect("checked");
         companion.agent = next.clone();
         let (action, generation) = if impact.preserves_cache {
+            companion.context.handover_pending = false;
+            companion.context.handover_from = None;
             (ContextAction::Keep, companion.context.generation)
+        } else if companion.context.session_id.is_some() {
+            if !companion.context.handover_pending {
+                companion.context.handover_from = Some(previous.clone());
+                companion.context.handover_pending = true;
+            }
+            companion.context.wait = None;
+            (ContextAction::Renew, companion.context.generation)
         } else {
             companion.context.session_id = None;
             companion.context.tokens = 0;
@@ -1383,7 +1443,11 @@ fn build_batch_prompt(
     if include_handoff {
         prompt.push_str("Fresh conversation handoff for this workstream.\n");
         prompt.push_str(&format!("Workstream: {}\n", workstream.title));
-        let rendered = workstream.handoff.render();
+        let window = provider::for_model(&workstream.agent.adapter, &workstream.agent.model)
+            .map_or(200_000, |p| p.context_window);
+        let rendered = workstream
+            .handoff
+            .render_with_budget((window / 32).clamp(4_000, 16_000) as usize);
         if !rendered.is_empty() {
             prompt.push_str(&rendered);
             if !rendered.ends_with('\n') {
@@ -1478,6 +1542,50 @@ mod tests {
         assert!(text.contains("the layout to keep"), "{text}");
         assert!(text.contains("change only the header"), "{text}");
         let _ = ws;
+    }
+
+    #[test]
+    fn lead_switch_defers_disposal_and_switching_back_cancels_it() {
+        let mut state = coordinator();
+        state.front_context.session_id = Some("ses_old".into());
+        state.front_context.tokens = 50_000;
+        let mut next = state.settings.default_agent.clone();
+        next.adapter = "pi".into();
+        next.model = "opencode-go/deepseek-v4.1-flash".into();
+        let original = next.clone();
+        let outcome = state.switch_lead_agent(next, 10).unwrap();
+        assert_eq!(outcome.context_action, ContextAction::Renew);
+        assert!(state.front_context.handover_pending);
+        assert_eq!(state.front_context.session_id.as_deref(), Some("ses_old"));
+        assert_eq!(state.front_context.generation, 0);
+        let back = AgentSpec {
+            adapter: "claude".into(),
+            model: "opus".into(),
+            effort: "high".into(),
+            level: 1,
+        };
+        let _ = original;
+        state.switch_lead_agent(back, 11).unwrap();
+        assert!(!state.front_context.handover_pending);
+        assert_eq!(state.front_context.session_id.as_deref(), Some("ses_old"));
+    }
+
+    #[test]
+    fn handoff_render_respects_its_total_budget() {
+        let mut handoff = Handoff {
+            goal: "g".repeat(50),
+            decisions: (0..40)
+                .map(|i| format!("decision {i} {}", "x".repeat(200)))
+                .collect(),
+            left_open: (0..40).map(|i| format!("open {i}")).collect(),
+            next_steps: vec![],
+            files: (0..40).map(|i| format!("src/f{i}.rs")).collect(),
+        };
+        let rendered = handoff.render_with_budget(600);
+        assert!(rendered.len() <= 900, "{}", rendered.len());
+        assert!(rendered.contains("Goal:"));
+        assert!(rendered.contains("Decisions:"));
+        handoff.goal = "g".into();
     }
 
     #[test]

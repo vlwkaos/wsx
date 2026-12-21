@@ -56,12 +56,19 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   rebuilds on fresh/renew/switch use a window-derived character budget
   (`(window/8).clamp(24k, 128k)`, message clip a sixth of it), not one fixed cap.
 - **Model switching**: `wsx workstream switch-model --workstream <id> --adapter ...
-  --model ...` (or `--lead`) changes a conversation's adapter/model without locking the chat to
-  one provider. The exact same adapter/model keeps the cached session; any other switch returns a
-  clear cache-bust warning and renews the conversation from its stored `Handoff` at the next batch
-  boundary. Private workstreams refuse remote models. A Front lead model change clears only the
-  Front provider session and increments its generation; the next turn starts fresh from the
-  bounded Front transcript, while the following turns resume the new provider session.
+  --model ...` (or `--lead`/`--companion`) changes a conversation's adapter/model without locking
+  the chat to one provider. The exact same adapter/model keeps the cached session; any other
+  switch returns a clear cache-bust warning. Handover is checkpoint-first and token-bounded:
+  a worker renews from its stored `Handoff`, rendered under a hard char budget scaled to the
+  new model's window (goal, decisions, open loops, next steps, files — never a transcript
+  bulk); a lead/companion switch instead *defers* disposal — the old session is kept, and the
+  next turn first checkpoints it on the old agent into `ContextState.digest` only when its
+  measured size is at most 150k tokens (or still cache-warm for the soft checkpoint), then
+  clears it, bumps the generation, and starts fresh from digest + a recent tail capped at
+  24k chars. Oversized or cold sessions skip the checkpoint entirely and renew from the last
+  digest + tail: switching models never spends a full-context rewrite to save context.
+  Switching back to the original agent cancels the pending handover. Private workstreams
+  refuse remote models.
 - **Routines**: a routine remains either a plain command argv or a wsx-native `agent` action.
   `wsx routine add ... --agent [--workstream <id>] [--agent-adapter A --agent-model M]` posts the
   prompt into the unified workstream store (target workstream, or the project Front lead) instead
