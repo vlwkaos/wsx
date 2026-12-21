@@ -498,9 +498,7 @@ impl ProjectState {
             .collect();
         self.active = alive.first().copied();
         self.active_extra = alive.iter().skip(1).copied().collect();
-        if alive.len() >= MAX_ACTIVE_LANES {
-            return DispatchOutcome::LaneBusy { active: alive[0] };
-        }
+        let lanes_full = alive.len() >= MAX_ACTIVE_LANES;
         let focus = self.focus.and_then(|id| self.workstream(id).cloned());
         let chosen = if skip_migrated {
             scheduler::next_item_without_migrated(self, focus.as_ref(), now_ms)
@@ -510,6 +508,12 @@ impl ProjectState {
         let Some(chosen) = chosen.cloned() else {
             return DispatchOutcome::Idle;
         };
+        // ^ Manual elevation from backlog triage: a pinned item temporarily exceeds the lane
+        // bound by one for its next batch (the pin already wins the choice by score), then
+        // the bound applies again when that batch completes.
+        if lanes_full && !chosen.pinned {
+            return DispatchOutcome::LaneBusy { active: alive[0] };
+        }
 
         let (target, chosen_group) = match chosen.placement.clone() {
             ItemPlacement::Queued { workstream } => (workstream, None),
@@ -1531,6 +1535,18 @@ mod tests {
             .owner_message_workstream(ws3, "third thing", None, None, vec![], vec![], 12)
             .unwrap();
         assert_eq!(state.dispatch(12), DispatchOutcome::LaneBusy { active: ws });
+        // ^ Elevation: pinning the waiting item lets it take a temporary extra lane.
+        let third_item = state
+            .items
+            .iter()
+            .find(|item| item.target == Some(ws3))
+            .map(|item| item.id)
+            .expect("third item");
+        state.item_mut(third_item).unwrap().pinned = true;
+        assert!(matches!(
+            state.dispatch(13),
+            DispatchOutcome::Started { workstream, .. } if workstream == ws3
+        ));
         let batch = state
             .workstream(ws)
             .unwrap()

@@ -942,7 +942,7 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
                       ${placement === "backlog" && html`<button class="button button-sm" type="button" disabled=${busy} onClick=${() => setRouting(item.id)}>Route</button>`}
                       ${placement === "queued" && html`<button class="button button-sm" type="button" disabled=${busy} onClick=${() => run(`items/${item.id}/backlog`, {})}>Backlog</button>`}
                       <button class="icon-button" type="button" data-tone=${item.pinned ? "accent" : null} aria-pressed=${Boolean(item.pinned)}
-                        aria-label=${item.pinned ? `Unpin item #${item.id}` : `Pin item #${item.id}`} title=${item.pinned ? "Unpin" : "Pin"}
+                        aria-label=${item.pinned ? `Unpin item #${item.id}` : `Pin and elevate item #${item.id} for the next batch`} title=${item.pinned ? "Unpin" : "Pin · elevate next batch"}
                         disabled=${busy} onClick=${() => run(`items/${item.id}/pin`, { pinned: !item.pinned })}><${Icon} name="pin" /></button>`;
                     return html`
                       <${ListRow} key=${item.id} rowKey=${`item-${item.id}`} icon="inbox" label=${item.title || `Item #${item.id}`} id=${item.id}
