@@ -1452,6 +1452,31 @@ mod tests {
     }
 
     #[test]
+    fn item_text_carries_the_quoted_parent_into_the_batch_prompt() {
+        let mut state = coordinator();
+        let ws = state.create_workstream("T", "G", default_agent(), Privacy::Public, 0);
+        let (parent, _) = state
+            .owner_message_workstream(ws, "the layout to keep", None, None, vec![], vec![], 1)
+            .unwrap();
+        let (_, item) = state
+            .owner_message_workstream(
+                ws,
+                "change only the header",
+                Some(parent),
+                None,
+                vec![],
+                vec![],
+                2,
+            )
+            .unwrap();
+        let item = state.item(item).unwrap().clone();
+        let text = state.item_text(&item);
+        assert!(text.contains("the layout to keep"), "{text}");
+        assert!(text.contains("change only the header"), "{text}");
+        let _ = ws;
+    }
+
+    #[test]
     fn one_active_lane_groups_related_queue_items_into_one_batch() {
         let mut state = coordinator();
         let ws = state.create_workstream("Auth", "Auth work", default_agent(), Privacy::Public, 0);

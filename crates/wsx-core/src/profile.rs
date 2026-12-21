@@ -171,6 +171,30 @@ pub fn outputs(repo: &Path, profiles: &BTreeMap<String, Profile>) -> Vec<PathBuf
     found.into_iter().collect()
 }
 
+/// The unified workstream worker's edit-loop note: the detected profiles' quick check to run
+/// after each edit, and the host's full checks after its result. Unlike `note`, it never
+/// refers to the retired `wsx task` broker commands.
+pub fn edit_loop_note(repo: &Path, profiles: &BTreeMap<String, Profile>) -> String {
+    let lines: Vec<String> = detect(repo, profiles)
+        .into_iter()
+        .map(|(name, profile)| {
+            let quick = if profile.quick.is_empty() {
+                String::new()
+            } else {
+                format!("after each edit run `{}`. ", profile.quick)
+            };
+            format!("Edit loop ({name}): {quick}")
+        })
+        .collect();
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!(
+            "{}Leave the full build and all the checks to the host: it runs the project's configured checks once after your result. ",
+            lines.concat()
+        ),
+    }
+}
+
 /// What a worker is told about the profiles that apply to its copy; empty when none does.
 pub fn note(repo: &Path, profiles: &BTreeMap<String, Profile>) -> String {
     let lines: Vec<String> = detect(repo, profiles)

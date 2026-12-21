@@ -234,6 +234,12 @@ fn prompt(
             transcript_author(&message.author),
             message.body
         ));
+        if let Some(parent_id) = message.reply_to {
+            if let Some(parent) = state.message(parent_id) {
+                let quoted: String = parent.body.chars().take(500).collect();
+                out.push_str(&format!("  (quoting message {parent_id}: {quoted})\n"));
+            }
+        }
     }
     let pending_ids: Vec<u64> = pending.iter().map(|message| message.id).collect();
     if fresh {

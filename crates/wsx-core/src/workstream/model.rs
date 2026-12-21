@@ -675,6 +675,12 @@ impl ProjectState {
                 if !out.is_empty() {
                     out.push_str("\n\n");
                 }
+                if let Some(parent_id) = message.reply_to {
+                    if let Some(parent) = self.message(parent_id) {
+                        let quoted: String = parent.body.chars().take(500).collect();
+                        out.push_str(&format!("> quoted message {parent_id}: {quoted}\n"));
+                    }
+                }
                 out.push_str(&message.body);
             }
         }

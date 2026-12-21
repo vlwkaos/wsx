@@ -911,7 +911,7 @@ fn run_turn(
     let runtime = super::turn_support::runtime_home(project_id, "agent");
     let _ = std::fs::create_dir_all(&runtime);
     let project_config = wsx_core::config::project::load_project_config(project_path);
-    let profile_note = wsx_core::profile::note(worktree, &project_config.tasks.profiles);
+    let profile_note = wsx_core::profile::edit_loop_note(worktree, &project_config.tasks.profiles);
     let skills_note =
         super::turn_support::prepare_skills(project_id, project_name, project_path, &runtime)
             .unwrap_or_default();
@@ -1300,6 +1300,7 @@ pub(crate) fn run_batch(
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
+    let batch_failed = failed.is_some();
     let completion = state.complete_batch(
         batch_id,
         BatchResult {
@@ -1339,6 +1340,40 @@ pub(crate) fn run_batch(
         }
     }
     store.save(&mut state, now_ms())?;
+    // ^ Count this batch's skill uses in the project store (picks and reads; a failed batch
+    // that read a skill counts a failed use). Owner skills are not counted by the store.
+    {
+        let settings = crate::cli::load_config()
+            .map(|config| config.skills)
+            .unwrap_or_default();
+        if let Ok(skill_store) = wsx_core::skill::SkillStore::open(
+            project_id,
+            project_name,
+            project_path,
+            settings,
+            super::owner_skill_names(),
+        ) {
+            let task_ref = u32::try_from(completion.proposal).unwrap_or(0);
+            let at = now_ms();
+            for name in &turn.skills_picked {
+                let _ =
+                    skill_store.note_use(at, wsx_core::skill::Use::Pick, name, task_ref, "batch");
+            }
+            for name in &turn.skills_read {
+                let _ =
+                    skill_store.note_use(at, wsx_core::skill::Use::Read, name, task_ref, "batch");
+                if batch_failed {
+                    let _ = skill_store.note_use(
+                        at,
+                        wsx_core::skill::Use::Failed,
+                        name,
+                        task_ref,
+                        "batch",
+                    );
+                }
+            }
+        }
+    }
     if json {
         crate::runtime_util::print_json(&json!({
             "workstream": workstream_id,
