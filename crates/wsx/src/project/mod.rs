@@ -14,6 +14,7 @@ mod hosting;
 mod pi;
 #[cfg(test)]
 mod stream_tests;
+mod turn_support;
 pub(crate) mod workstream_host;
 
 use crate::cli::load_config;

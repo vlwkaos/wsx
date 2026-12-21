@@ -221,6 +221,15 @@ impl Handoff {
     }
 }
 
+/// A persisted wait on an account (usage limit, sign-in or daily budget). While `until_ms` is
+/// ahead no turn starts for this conversation; the host retries automatically when it passes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextWait {
+    pub until_ms: u64,
+    #[serde(default)]
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -229,9 +238,17 @@ pub struct ContextState {
     pub tokens: u64,
     #[serde(default)]
     pub last_active_ms: u64,
-    /// Incremented each time the conversation is renewed from a handoff.
+    /// Incremented each time the conversation is renewed from a handoff or transcript.
     #[serde(default)]
     pub generation: u32,
+    /// The provider conversation's cumulative cost, passed back as `cost_base` on resume.
+    #[serde(default)]
+    pub session_cost_micro_usd: u64,
+    /// Completed turns in this conversation generation.
+    #[serde(default)]
+    pub turns: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<ContextWait>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -398,6 +415,9 @@ pub struct Proposal {
     pub evidence_expires_ms: Option<u64>,
     #[serde(default)]
     pub evidence_pruned: bool,
+    /// The commit a main landing fast-forwarded to, when this proposal landed on main.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed_commit: Option<String>,
 }
 
 impl Proposal {
@@ -490,6 +510,9 @@ pub struct ProjectState {
     pub project_id: String,
     #[serde(default)]
     pub name: String,
+    /// The Front lead's own provider conversation, context size and wait state.
+    #[serde(default)]
+    pub front_context: ContextState,
     #[serde(default)]
     pub messages: Vec<Message>,
     #[serde(default)]
@@ -516,6 +539,7 @@ impl ProjectState {
         Self {
             project_id: project_id.into(),
             name: name.into(),
+            front_context: ContextState::default(),
             messages: Vec::new(),
             workstreams: Vec::new(),
             items: Vec::new(),

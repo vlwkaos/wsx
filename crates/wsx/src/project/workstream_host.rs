@@ -2,7 +2,7 @@
 //! adapter turn in its worktree, and persist the resulting proposal through the unified store.
 //! This replaces the old task host entry point for the unified flow.
 
-use super::agent::{self, Agent, AgentLine, Launch};
+use super::agent::{self, Agent, AgentLine, Launch, UsageLimit};
 use super::boundary::Boundary;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -10,11 +10,13 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::Duration;
+use wsx_core::agent::TurnUsage;
 use wsx_core::policy::Role;
 use wsx_core::workstream::coordinator::{BatchResult, DispatchOutcome};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{
-    CheckResult, Evidence, EvidenceKind, Handoff, KnowledgeDelta, ProjectState, Store, Workstream,
+    CheckResult, ContextWait, Evidence, EvidenceKind, Handoff, KnowledgeDelta, ProjectState, Store,
+    Workstream,
 };
 
 fn git_output(worktree: &Path, args: &[&str]) -> Option<String> {
@@ -217,16 +219,17 @@ fn result_guide(adapter: &str) -> String {
     )
 }
 
-fn instructions(ws: &Workstream, branch: &str, project_path: &Path) -> String {
+fn instructions(ws: &Workstream, branch: &str, project_path: &Path, skills_note: &str) -> String {
     let adapter = ws.agent.adapter.as_str();
     format!(
         "You are a workstream worker on branch {branch} working in this repository worktree. \
          Nobody reads your terminal, so work without asking questions. Make the changes needed \
          for every requirement in this batch, build and test what you change, and commit every \
          change with git before you finish. If you cannot continue, stop and explain what blocked \
-         you in your final message. Project: {}. Workstream: {}.\n{}{}",
+         you in your final message. Project: {}. Workstream: {}.\n{}{}{}",
         ws.goal,
         ws.title,
+        skills_note,
         workflow_guide(project_path),
         result_guide(adapter)
     )
@@ -238,6 +241,8 @@ pub(crate) struct TurnOutcome {
     pub structured: Option<serde_json::Value>,
     pub session_id: Option<String>,
     pub context_tokens: u64,
+    pub usage: TurnUsage,
+    pub limit: Option<UsageLimit>,
     pub is_error: bool,
     pub ends_on_tool: bool,
 }
@@ -250,6 +255,7 @@ pub(crate) fn adapter_turn(
     cwd: &Path,
     boundary: Boundary,
     session: Option<&str>,
+    cost_base: u64,
     prompt: &str,
     schema: Option<serde_json::Value>,
     instructions: &str,
@@ -266,7 +272,15 @@ pub(crate) fn adapter_turn(
         None => (false, agent::new_session_id()?),
     };
     let (events, rx) = channel::<Option<AgentLine>>();
-    let mut running = Agent::spawn(adapter, &launch, &session, resume, 0, events, |line| line)?;
+    let mut running = Agent::spawn(
+        adapter,
+        &launch,
+        &session,
+        resume,
+        cost_base,
+        events,
+        |line| line,
+    )?;
     running.send(prompt)?;
     let mut session_id = resume.then(|| session.clone());
     let mut context_tokens = 0u64;
@@ -309,11 +323,15 @@ pub(crate) fn adapter_turn(
     } else {
         turn.text.trim().to_string()
     };
+    let mut usage = turn.usage;
+    usage.context_tokens = usage.context_tokens.max(context_tokens);
     Ok(TurnOutcome {
         text,
         structured: turn.structured,
         session_id,
-        context_tokens: turn.usage.context_tokens.max(context_tokens),
+        context_tokens: usage.context_tokens,
+        usage,
+        limit: turn.limit,
         is_error: turn.is_error,
         ends_on_tool: turn.ends_on_tool,
     })
@@ -613,25 +631,35 @@ struct WorkerTurn {
     handoff: Option<Handoff>,
     session_id: Option<String>,
     context_tokens: u64,
+    session_cost_micro_usd: u64,
+    wait: Option<ContextWait>,
     is_error: bool,
     ends_on_tool: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_turn(
     ws: &Workstream,
+    project_id: &str,
+    project_name: &str,
     project_path: &Path,
     worktree: &Path,
     branch: &str,
     prompt: &str,
     json: bool,
 ) -> Result<WorkerTurn> {
+    let runtime = super::turn_support::runtime_home(project_id, "agent");
+    let _ = std::fs::create_dir_all(&runtime);
+    let skills_note =
+        super::turn_support::prepare_skills(project_id, project_name, project_path, &runtime)
+            .unwrap_or_default();
     let env: Vec<(String, std::ffi::OsString)> = Vec::new();
     let policy = agent::policy(Role::Worker, &ws.agent.adapter, &ws.agent.model, &env);
     let base = ws.base.clone().unwrap_or_else(|| detect_base(project_path));
     let boundary = Boundary::workstream(project_path, worktree, &base, policy)?
         .adapter(&ws.agent.adapter, None)
         .reach(&ws.agent.adapter, &ws.agent.model, &env)
-        .skills(None);
+        .skills(Some(&runtime));
     let schema = (ws.agent.adapter == "claude").then(worker_schema);
     let outcome = adapter_turn(
         &ws.agent.adapter,
@@ -640,13 +668,24 @@ fn run_turn(
         worktree,
         boundary,
         ws.context.session_id.as_deref(),
+        ws.context.session_cost_micro_usd,
         prompt,
         schema,
-        &instructions(ws, branch, project_path),
+        &instructions(ws, branch, project_path, &skills_note),
         json,
     )?;
     let parsed = parse_worker_result(&outcome, worktree);
     let tokens = outcome.context_tokens.max(ws.context.tokens);
+    let wait =
+        super::turn_support::turn_wait(&ws.agent.adapter, &ws.agent.model, &outcome, now_ms())
+            .or_else(|| {
+                super::turn_support::spend_wait(
+                    &ws.agent.adapter,
+                    &ws.agent.model,
+                    &outcome.usage,
+                    now_ms(),
+                )
+            });
     Ok(WorkerTurn {
         summary: parsed.summary.unwrap_or_default(),
         title: parsed.title,
@@ -659,9 +698,25 @@ fn run_turn(
             .clone()
             .or_else(|| ws.context.session_id.clone()),
         context_tokens: tokens,
+        session_cost_micro_usd: outcome.usage.session_cost_micro_usd,
+        wait,
         is_error: outcome.is_error,
         ends_on_tool: outcome.ends_on_tool,
     })
+}
+
+fn print_waiting(json: bool, wait: &ContextWait, extra: Value) -> Result<()> {
+    if json {
+        crate::runtime_util::print_json(&json!({
+            "started": false,
+            "waiting_until_ms": wait.until_ms,
+            "wait_reason": wait.reason,
+            "wait": extra,
+        }))?;
+    } else {
+        println!("waiting until {}: {}", wait.until_ms, wait.reason);
+    }
+    Ok(())
 }
 
 fn complete_failed_batch(
@@ -697,6 +752,14 @@ pub(crate) fn run_batch(
     json: bool,
 ) -> Result<()> {
     let now = now_ms();
+    if wsx_core::project_ops::project_stopped(project_id) {
+        if json {
+            crate::runtime_util::print_json(&json!({"started": false, "outcome": "Stopped"}))?;
+        } else {
+            println!("the project is stopped; nothing runs until the owner's next message");
+        }
+        return Ok(());
+    }
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
@@ -747,6 +810,38 @@ pub(crate) fn run_batch(
             }
         }
     };
+    let ws_before = state
+        .workstream(workstream_id)
+        .cloned()
+        .context("workstream disappeared")?;
+    if let Some(wait) = ws_before
+        .context
+        .wait
+        .as_ref()
+        .filter(|wait| wait.until_ms > now)
+    {
+        print_waiting(
+            json,
+            wait,
+            json!({"workstream": workstream_id, "batch": batch_id}),
+        )?;
+        return Ok(());
+    }
+    if let Some(wait) =
+        super::turn_support::preflight_wait(&ws_before.agent.adapter, &ws_before.agent.model, now)
+    {
+        if let Some(ws) = state.workstream_mut(workstream_id) {
+            ws.context.wait = Some(wait.clone());
+            ws.updated_ms = now;
+        }
+        store.save(&mut state, now)?;
+        print_waiting(
+            json,
+            &wait,
+            json!({"workstream": workstream_id, "batch": batch_id}),
+        )?;
+        return Ok(());
+    }
     let (worktree, branch, base) =
         match ensure_worktree(project_path, &mut state, workstream_id, now) {
             Ok(values) => {
@@ -763,7 +858,39 @@ pub(crate) fn run_batch(
         .workstream(workstream_id)
         .cloned()
         .context("workstream disappeared")?;
-    let turn = match run_turn(&ws, project_path, &worktree, &branch, &prompt, json) {
+    let mut prompt = prompt;
+    if ws.context.session_id.is_none() {
+        let mut files = ws.files.clone();
+        if let Some(batch) = ws.batches.iter().find(|batch| batch.id == batch_id) {
+            for id in &batch.item_ids {
+                if let Some(item) = state.item(*id) {
+                    files.extend(item.files.iter().cloned());
+                }
+            }
+        }
+        files.sort();
+        files.dedup();
+        if let Some(context) = super::turn_support::memory_context(
+            project_id,
+            project_name,
+            project_path,
+            &files,
+            true,
+        ) {
+            prompt.push_str("\n\n");
+            prompt.push_str(&context);
+        }
+    }
+    let turn = match run_turn(
+        &ws,
+        project_id,
+        project_name,
+        project_path,
+        &worktree,
+        &branch,
+        &prompt,
+        json,
+    ) {
         Ok(turn) => turn,
         Err(error) => {
             let message = format!("worker turn failed: {error:#}");
@@ -771,6 +898,25 @@ pub(crate) fn run_batch(
             return Err(error);
         }
     };
+    if turn.is_error {
+        if let Some(wait) = &turn.wait {
+            let finished = now_ms();
+            let mut latest = store.load(project_id)?.with_context(|| {
+                format!("no workstream state for {project_name}; run the cutover first")
+            })?;
+            if let Some(ws) = latest.workstream_mut(workstream_id) {
+                ws.context.wait = Some(wait.clone());
+                ws.updated_ms = finished;
+            }
+            store.save(&mut latest, finished)?;
+            print_waiting(
+                json,
+                wait,
+                json!({"workstream": workstream_id, "batch": batch_id}),
+            )?;
+            return Ok(());
+        }
+    }
     let summary = turn.summary;
     let files = git_output(
         &worktree,
@@ -822,6 +968,8 @@ pub(crate) fn run_batch(
             knowledge: turn.knowledge.clone(),
             context_tokens: turn.context_tokens,
             session_id: turn.session_id.clone(),
+            session_cost_micro_usd: turn.session_cost_micro_usd,
+            wait: turn.wait.clone(),
             failed,
         },
         now_ms(),

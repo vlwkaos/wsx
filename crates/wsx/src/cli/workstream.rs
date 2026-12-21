@@ -277,6 +277,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 Some(state) => state,
                 None => ProjectState::new(project_id.clone(), _name.clone()),
             };
+            let _ = wsx_core::project_ops::set_project_stopped(&project_id, false);
             let (message, item, target) = if let Some(workstream) = workstream {
                 let (message, item) = state
                     .owner_message_workstream(workstream, &text, None, None, tags, files, now)?;
@@ -353,6 +354,8 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                     knowledge: vec![],
                     context_tokens: tokens,
                     session_id: session,
+                    session_cost_micro_usd: 0,
+                    wait: None,
                     failed,
                 },
                 now,
@@ -379,14 +382,20 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 bail!("pass --main or --pr <URL>");
             }
             let now = now_ms();
-            let mut state = load_existing(&store, &project_id, &_name)?;
             let target = if pr.is_some() {
                 LandTarget::Pr
             } else {
                 LandTarget::Main
             };
-            let outcome = state.land_proposal(proposal, target, pr, now)?;
-            store.save(&mut state, now)?;
+            let outcome = wsx_core::workstream::land::land(
+                &store,
+                &project_id,
+                &path,
+                proposal,
+                target,
+                pr,
+                now,
+            )?;
             let applied = if outcome.proposal.state == wsx_core::workstream::ProposalState::Landed {
                 match wsx_core::workstream::knowledge::apply_landed(
                     &project_id,

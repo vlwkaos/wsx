@@ -11,9 +11,10 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use wsx_core::policy::{Policy, Role, Trust};
+use wsx_core::provider::{self, ContextAction};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{
-    Author, Conversation, Message, MessageKind, MessageState, ProjectState, Store,
+    Author, ContextWait, Conversation, Message, MessageKind, MessageState, ProjectState, Store,
 };
 
 fn schema() -> Value {
@@ -124,19 +125,28 @@ fn front_transcript(state: &ProjectState, pending: &[u64]) -> String {
     out
 }
 
-fn prompt(state: &ProjectState, pending: &[&Message]) -> String {
+fn prompt(state: &ProjectState, pending: &[Message], fresh: bool) -> String {
     let mut out = String::new();
-    out.push_str("Owner messages waiting for you (use their ids in actions):\n");
+    out.push_str(
+        "Messages waiting for you (answer them; use Owner message ids in route/backlog actions):\n",
+    );
     for message in pending {
-        out.push_str(&format!("- message {}: {}\n", message.id, message.body));
+        out.push_str(&format!(
+            "- message {} — {}: {}\n",
+            message.id,
+            transcript_author(&message.author),
+            message.body
+        ));
     }
     let pending_ids: Vec<u64> = pending.iter().map(|message| message.id).collect();
-    let history = front_transcript(state, &pending_ids);
-    if !history.is_empty() {
-        out.push_str(
-            "Earlier Front conversation (for context; do not answer these old messages again):\n",
-        );
-        out.push_str(&history);
+    if fresh {
+        let history = front_transcript(state, &pending_ids);
+        if !history.is_empty() {
+            out.push_str(
+                "Earlier Front conversation (for context; this starts a fresh conversation):\n",
+            );
+            out.push_str(&history);
+        }
     }
     out.push_str("Workstreams:\n");
     let mut workstreams: Vec<_> = state.workstreams.iter().collect();
@@ -247,6 +257,20 @@ fn strings(action: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn print_lead_waiting(json: bool, wait: &ContextWait) -> Result<()> {
+    if json {
+        crate::runtime_util::print_json(&json!({
+            "processed": 0,
+            "actions": [],
+            "waiting_until_ms": wait.until_ms,
+            "wait_reason": wait.reason,
+        }))?;
+    } else {
+        println!("waiting until {}: {}", wait.until_ms, wait.reason);
+    }
+    Ok(())
+}
+
 fn record_lead_error(
     store: &Store,
     project_id: &str,
@@ -295,6 +319,16 @@ pub(crate) fn lead_turn(
     json: bool,
 ) -> Result<()> {
     let now = now_ms();
+    if wsx_core::project_ops::project_stopped(project_id) {
+        if json {
+            crate::runtime_util::print_json(
+                &json!({"processed": 0, "actions": [], "stopped": true}),
+            )?;
+        } else {
+            println!("the project is stopped; nothing runs until the owner's next message");
+        }
+        return Ok(());
+    }
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
@@ -303,7 +337,7 @@ pub(crate) fn lead_turn(
         .iter()
         .filter(|message| {
             message.conversation == Conversation::Front
-                && message.author == Author::Owner
+                && matches!(message.author, Author::Owner | Author::Peer { .. })
                 && matches!(
                     message.state,
                     MessageState::Queued | MessageState::Delivered
@@ -319,29 +353,84 @@ pub(crate) fn lead_turn(
         }
         return Ok(());
     }
-    let pending: Vec<&Message> = pending_ids
+    if let Some(wait) = state
+        .front_context
+        .wait
+        .clone()
+        .filter(|wait| wait.until_ms > now)
+    {
+        print_lead_waiting(json, &wait)?;
+        return Ok(());
+    }
+    let pending: Vec<Message> = pending_ids
         .iter()
-        .filter_map(|id| state.message(*id))
+        .filter_map(|id| state.message(*id).cloned())
         .collect();
-    let prompt = prompt(&state, &pending);
     let agent = state.settings.default_agent.clone();
+    if let Some(wait) = super::turn_support::preflight_wait(&agent.adapter, &agent.model, now) {
+        state.front_context.wait = Some(wait.clone());
+        for id in &pending_ids {
+            if let Some(message) = state.messages.iter_mut().find(|message| message.id == *id) {
+                message.state = MessageState::Queued;
+            }
+        }
+        store.save(&mut state, now)?;
+        print_lead_waiting(json, &wait)?;
+        return Ok(());
+    }
+    let decision = provider::context_decision(
+        provider::for_model(&agent.adapter, &agent.model),
+        state.front_context.tokens,
+        now.saturating_sub(state.front_context.last_active_ms),
+        state.settings.context_limits,
+    );
+    if state.front_context.session_id.is_some() && decision.action == ContextAction::Renew {
+        state.front_context.session_id = None;
+        state.front_context.tokens = 0;
+        state.front_context.session_cost_micro_usd = 0;
+        state.front_context.generation = state.front_context.generation.saturating_add(1);
+    }
+    state.front_context.wait = None;
+    let fresh = state.front_context.session_id.is_none();
+    let old_session = state.front_context.session_id.clone();
+    let mut prompt = prompt(&state, &pending, fresh);
+    if fresh {
+        if let Some(context) = super::turn_support::memory_context(
+            project_id,
+            project_name,
+            project_path,
+            &["**".to_string()],
+            false,
+        ) {
+            prompt.push_str("\n\n");
+            prompt.push_str(&context);
+        }
+    }
     let lead_folder = store.store_root().join("lead");
     fs::create_dir_all(&lead_folder)?;
     let _ = fs::set_permissions(&lead_folder, fs::Permissions::from_mode(0o700));
-    let trusted = state.settings.lead.trusted && state.settings.lead.direct_write;
+    let skills_note =
+        super::turn_support::prepare_skills(project_id, project_name, project_path, &lead_folder)
+            .unwrap_or_default();
+    // The adapter's trust is authoritative: only Claude on Anthropic's own endpoint may be
+    // trusted. LeadSettings still disables direct writing unless the owner opted in.
+    let adapter_policy = super::agent::policy(Role::Lead, &agent.adapter, &agent.model, &[]);
+    let trusted = adapter_policy.trust == Trust::Trusted
+        && state.settings.lead.trusted
+        && state.settings.lead.direct_write;
     let policy = Policy::of(
         if trusted {
             Trust::Trusted
         } else {
             Trust::Untrusted
         },
-        Role::Lead,
+        adapter_policy.role,
         None,
     );
     let boundary = Boundary::manager(project_path, &lead_folder, policy)?
         .adapter(&agent.adapter, None)
         .reach(&agent.adapter, &agent.model, &[])
-        .skills(None);
+        .skills(Some(&lead_folder));
     let schema = (agent.adapter == "claude").then(schema);
     // Mark the pending messages as being handled before starting the long agent turn, so the
     // page shows working and a concurrent poll cannot queue them again. Reload after the turn
@@ -352,37 +441,58 @@ pub(crate) fn lead_turn(
         }
     }
     store.save(&mut state, now)?;
-    let turn = match adapter_turn(
+    let outcome = match adapter_turn(
         &agent.adapter,
         &agent.model,
         &agent.effort,
         project_path,
         boundary,
-        None,
+        old_session.as_deref(),
+        state.front_context.session_cost_micro_usd,
         &prompt,
         schema,
-        &instructions(),
+        &format!("{}{}", instructions(), skills_note),
         json,
     ) {
-        Ok(turn) if !turn.is_error => turn,
-        Ok(turn) => {
-            let detail = format!("the lead agent failed: {}", turn.text);
-            record_lead_error(store, project_id, &pending_ids, &detail)?;
-            anyhow::bail!("{detail}");
-        }
+        Ok(outcome) => outcome,
         Err(error) => {
             let detail = format!("{error:#}");
             record_lead_error(store, project_id, &pending_ids, &detail)?;
             return Err(error);
         }
     };
-    let (answer, actions) = parse_plan(&turn);
+    let finished = now_ms();
+    let wait = super::turn_support::turn_wait(&agent.adapter, &agent.model, &outcome, finished)
+        .or_else(|| {
+            super::turn_support::spend_wait(&agent.adapter, &agent.model, &outcome.usage, finished)
+        });
+    if outcome.is_error {
+        if let Some(wait) = wait {
+            let mut latest = store.load(project_id)?.with_context(|| {
+                format!("no workstream state for {project_name}; run the cutover first")
+            })?;
+            for id in &pending_ids {
+                if let Some(message) = latest.messages.iter_mut().find(|message| message.id == *id)
+                {
+                    message.state = MessageState::Queued;
+                }
+            }
+            latest.front_context.wait = Some(wait.clone());
+            latest.front_context.last_active_ms = finished;
+            store.save(&mut latest, finished)?;
+            print_lead_waiting(json, &wait)?;
+            return Ok(());
+        }
+        let detail = format!("the lead agent failed: {}", outcome.text);
+        record_lead_error(store, project_id, &pending_ids, &detail)?;
+        anyhow::bail!("{detail}");
+    }
+    let (answer, actions) = parse_plan(&outcome);
     let answer = if answer.trim().is_empty() {
         "Handled.".to_string()
     } else {
         answer
     };
-    let finished = now_ms();
     let mut state = store
         .load(project_id)?
         .context("workstream state disappeared")?;
@@ -398,7 +508,11 @@ pub(crate) fn lead_turn(
                 let Some(workstream) = action.get("workstream").and_then(Value::as_u64) else {
                     continue;
                 };
-                if pending_ids.contains(&message_id)
+                let owner_message = state
+                    .message(message_id)
+                    .is_some_and(|message| message.author == Author::Owner);
+                if owner_message
+                    && pending_ids.contains(&message_id)
                     && used_messages.insert(message_id)
                     && state.workstream(workstream).is_some()
                 {
@@ -416,7 +530,13 @@ pub(crate) fn lead_turn(
                 let Some(message_id) = action.get("message").and_then(Value::as_u64) else {
                     continue;
                 };
-                if pending_ids.contains(&message_id) && used_messages.insert(message_id) {
+                let owner_message = state
+                    .message(message_id)
+                    .is_some_and(|message| message.author == Author::Owner);
+                if owner_message
+                    && pending_ids.contains(&message_id)
+                    && used_messages.insert(message_id)
+                {
                     state.add_to_backlog(
                         message_id,
                         action
@@ -484,6 +604,18 @@ pub(crate) fn lead_turn(
         state: MessageState::Answered,
         attachments: vec![],
     });
+    state.front_context.session_id = outcome
+        .session_id
+        .clone()
+        .or(state.front_context.session_id.take());
+    state.front_context.tokens = outcome.usage.context_tokens.max(outcome.context_tokens);
+    state.front_context.session_cost_micro_usd = outcome.usage.session_cost_micro_usd;
+    state.front_context.turns = state.front_context.turns.saturating_add(1);
+    state.front_context.last_active_ms = finished;
+    state.front_context.wait = wait;
+    if fresh && state.front_context.session_id.is_none() {
+        state.front_context.session_id = old_session;
+    }
     store.save(&mut state, finished)?;
     if json {
         crate::runtime_util::print_json(&json!({
@@ -491,8 +623,9 @@ pub(crate) fn lead_turn(
             "answer": answer,
             "actions": applied,
             "reply": reply_id,
-            "session": turn.session_id,
-            "context_tokens": turn.context_tokens,
+            "session": outcome.session_id,
+            "context_tokens": outcome.context_tokens,
+            "usage": outcome.usage,
         }))?;
     } else {
         println!("{answer}");
@@ -522,9 +655,9 @@ mod tests {
             attachments: vec![],
         });
         let next = state.owner_message_front("what did I say?", None, None, 3);
-        let waiting = vec![state.message(next).expect("pending message")];
-        let rendered = prompt(&state, &waiting);
-        assert!(rendered.contains("Owner messages waiting for you"));
+        let waiting = vec![state.message(next).expect("pending message").clone()];
+        let rendered = prompt(&state, &waiting, true);
+        assert!(rendered.contains("Messages waiting for you"));
         assert!(rendered.contains("what did I say?"));
         assert!(rendered.contains("Earlier Front conversation"));
         assert!(rendered.contains("remember the billing race"));

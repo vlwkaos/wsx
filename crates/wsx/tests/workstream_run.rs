@@ -116,6 +116,22 @@ impl Env {
             .unwrap()
     }
 
+    fn trace(&self) -> Vec<Value> {
+        let configured = self.root.join("t/fake-claude.trace");
+        let path = if configured.is_file() {
+            configured
+        } else {
+            // ^ The agent's environment keeps only the adapter variables; the fixture's default
+            // trace is beside the project folders it runs in.
+            self.root.join("fake-claude.trace")
+        };
+        fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect()
+    }
+
     fn wsx_json(&self, args: &[&str]) -> Value {
         let output = self.wsx(args);
         assert!(
@@ -236,6 +252,11 @@ fn cutover_then_workstream_run_drives_a_real_fake_adapter_turn() {
         "--json",
     ]);
     assert_eq!(land["proposal"]["state"], "landed");
+    assert!(land["proposal"]["landed_commit"].as_str().is_some());
+    assert!(
+        env.project.join("hello.txt").is_file(),
+        "landing fast-forwards the main checkout"
+    );
     let status = env.wsx_json(&["workstream", "status", "--json"]);
     assert_eq!(status["proposals"][0]["state"], "landed");
     let plan = env.wsx_json(&["workstream", "plan", "--json"]);
@@ -502,4 +523,292 @@ fn failed_lead_turn_answers_the_message_with_a_visible_error_instead_of_waiting(
         .contains("I couldn't answer"));
     let again = env.wsx_json(&["workstream", "lead", "--json"]);
     assert_eq!(again["processed"], 0);
+}
+
+#[test]
+fn front_lead_resumes_its_session_and_rebuilds_from_transcript_after_model_switch() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    state.settings.lead = wsx_core::workstream::LeadSettings {
+        direct_write: true,
+        trusted: true,
+    };
+    store.save(&mut state, 1).unwrap();
+
+    env.wsx_json(&["workstream", "say", "first question", "--json"]);
+    env.wsx_json(&["workstream", "lead", "--json"]);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let first_session = status["front_context"]["session_id"]
+        .as_str()
+        .expect("first lead session stored")
+        .to_string();
+    assert_eq!(status["front_context"]["turns"], 1);
+    let trace = env.trace();
+    let first_launch = trace
+        .iter()
+        .rev()
+        .find(|row| row["launch"] == true)
+        .unwrap();
+    assert_eq!(first_launch["resume"], false);
+    let first_message = trace
+        .iter()
+        .rev()
+        .find(|row| row.get("message").is_some())
+        .unwrap()["message"]
+        .as_str()
+        .unwrap();
+    assert!(first_message.contains("first question"));
+
+    env.wsx_json(&["workstream", "say", "second question", "--json"]);
+    env.wsx_json(&["workstream", "lead", "--json"]);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_eq!(status["front_context"]["turns"], 2);
+    assert_eq!(
+        status["front_context"]["session_id"].as_str().unwrap(),
+        first_session
+    );
+    let trace = env.trace();
+    let second_launch = trace
+        .iter()
+        .rev()
+        .find(|row| row["launch"] == true)
+        .unwrap();
+    assert_eq!(second_launch["resume"], true);
+    let second_message = trace
+        .iter()
+        .rev()
+        .find(|row| row.get("message").is_some())
+        .unwrap()["message"]
+        .as_str()
+        .unwrap();
+    assert!(second_message.contains("second question"));
+    assert!(
+        !second_message.contains("first question"),
+        "a resumed session appends only the new turn instead of resending a transcript"
+    );
+
+    let switched = env.wsx_json(&[
+        "workstream",
+        "switch-model",
+        "--lead",
+        "--adapter",
+        "claude",
+        "--model",
+        "fake-model-2",
+        "--json",
+    ]);
+    assert_eq!(switched["context_action"], "renew");
+    assert!(switched["warning"]
+        .as_str()
+        .unwrap()
+        .contains("Front transcript"));
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert!(status["front_context"]["session_id"].is_null());
+    assert_eq!(status["front_context"]["generation"], 1);
+
+    env.wsx_json(&["workstream", "say", "third question", "--json"]);
+    env.wsx_json(&["workstream", "lead", "--json"]);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let rebuilt_session = status["front_context"]["session_id"].as_str().unwrap();
+    assert_ne!(rebuilt_session, first_session);
+    let trace = env.trace();
+    let rebuilt_launch = trace
+        .iter()
+        .rev()
+        .find(|row| row["launch"] == true)
+        .unwrap();
+    assert_eq!(rebuilt_launch["resume"], false);
+    let rebuilt_message = trace
+        .iter()
+        .rev()
+        .find(|row| row.get("message").is_some())
+        .unwrap()["message"]
+        .as_str()
+        .unwrap();
+    assert!(rebuilt_message.contains("first question"));
+    assert!(rebuilt_message.contains("second question"));
+    assert!(rebuilt_message.contains("third question"));
+}
+
+#[test]
+fn account_limit_keeps_front_message_queued_and_records_a_wait() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    state.settings.lead = wsx_core::workstream::LeadSettings {
+        direct_write: true,
+        trusted: true,
+    };
+    store.save(&mut state, 1).unwrap();
+
+    env.wsx_json(&["workstream", "say", "LIMIT 60", "--json"]);
+    let wait = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(wait["processed"], 0);
+    assert!(wait["waiting_until_ms"].as_u64().unwrap() > 0);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let messages = status["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["state"], "queued");
+    assert_eq!(
+        status["front_context"]["wait"]["until_ms"],
+        wait["waiting_until_ms"]
+    );
+    // A second turn while the wait is active does not call the model or add an error bubble.
+    let again = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(again["processed"], 0);
+    assert_eq!(again["waiting_until_ms"], wait["waiting_until_ms"]);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_eq!(status["messages"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn account_limit_keeps_worker_batch_active_for_retry() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    let agent = state.settings.default_agent.clone();
+    let ws = state.create_workstream(
+        "Limited worker",
+        "Retry after the limit",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "LIMIT 60", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let wait = env.wsx_json(&["workstream", "run", "--json"]);
+    assert_eq!(wait["started"], false);
+    assert!(wait["waiting_until_ms"].as_u64().unwrap() > 0);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_eq!(status["active"], ws);
+    assert_eq!(status["proposals"].as_array().unwrap().len(), 0);
+    let batch = status["workstreams"][0]["batches"][0]["id"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(status["workstreams"][0]["batches"][0]["done"], false);
+    let model = &status["messages"][0];
+    assert_eq!(model["state"], "queued");
+    let again = env.wsx_json(&["workstream", "run", "--batch", &batch.to_string(), "--json"]);
+    assert_eq!(again["started"], false);
+    assert_eq!(again["waiting_until_ms"], wait["waiting_until_ms"]);
+}
+
+#[test]
+fn landing_a_conflicting_branch_leaves_the_proposal_ready() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    let agent = state.settings.default_agent.clone();
+    let ws = state.create_workstream(
+        "Conflict test",
+        "Conflict handling",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "LINE README.md 1 branch", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+    let run = env.wsx_json(&["workstream", "run", "--json"]);
+    let proposal = run["proposal"].as_u64().unwrap();
+
+    // Main moves the same line after the worker branch was cut, so landing must rebase and
+    // detect the conflict without corrupting main or closing the proposal.
+    fs::write(env.project.join("README.md"), "main edit\n").unwrap();
+    env.git_in(&env.project, &["add", "README.md"]);
+    env.git_in(&env.project, &["commit", "-q", "-m", "main edit"]);
+
+    let output = env.wsx(&[
+        "workstream",
+        "land",
+        &proposal.to_string(),
+        "--main",
+        "--json",
+    ]);
+    assert!(
+        !output.status.success(),
+        "the conflicting branch must not land"
+    );
+    assert_eq!(
+        fs::read_to_string(env.project.join("README.md")).unwrap(),
+        "main edit\n"
+    );
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_eq!(status["proposals"][0]["state"], "ready");
+    assert!(status["proposals"][0]["landed_commit"].is_null());
+}
+
+#[test]
+fn peer_message_to_front_runs_a_lead_turn_and_is_answered() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    state.settings.lead = wsx_core::workstream::LeadSettings {
+        direct_write: true,
+        trusted: true,
+    };
+    let ws = state.create_workstream(
+        "Chat one",
+        "Chat one goal",
+        state.settings.default_agent.clone(),
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .send_peer_message(
+            wsx_core::workstream::Conversation::Workstream(ws),
+            wsx_core::workstream::Conversation::Front,
+            "Chat · Chat one",
+            "please check this",
+            true,
+            vec![],
+            vec![],
+            2,
+        )
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let lead = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(lead["processed"], 1);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let messages = status["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["author"]["kind"], "peer");
+    assert_eq!(messages[0]["state"], "answered");
+    assert_eq!(messages[1]["author"]["kind"], "lead");
 }

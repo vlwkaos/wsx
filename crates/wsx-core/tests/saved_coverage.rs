@@ -16,6 +16,11 @@ const OTHER: &[(&str, usize, &str)] = &[
         "a SKILL.md copied into the agent's own folder",
     ),
     (
+        "wsx/src/project/turn_support.rs",
+        1,
+        "owner/project SKILL.md files copied into the host runtime skills folder",
+    ),
+    (
         "wsx-core/src/config/project.rs",
         1,
         "the repo's wsx.config.yml, edited in place",

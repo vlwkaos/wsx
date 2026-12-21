@@ -468,6 +468,7 @@ pub fn say(
     let attachments = check_attachments(app, attachments)?;
     let store = store()?;
     let now = now_ms();
+    let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let (message_id, item) = if let Some(workstream) = workstream {
@@ -506,6 +507,7 @@ pub fn peer_message(
     }
     let store = store()?;
     let now = now_ms();
+    let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let from_conversation = match from {
@@ -908,13 +910,6 @@ pub fn land(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
-    })?;
     let target = match target {
         "main" => LandTarget::Main,
         "pr" => LandTarget::Pr,
@@ -926,10 +921,16 @@ pub fn land(
             ))
         }
     };
-    let outcome = state
-        .land_proposal(proposal, target, pr_url, now)
-        .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
-    save(&store, &mut state, now)?;
+    let outcome = wsx_core::workstream::land::land(
+        &store,
+        &scope.store,
+        &scope.path,
+        proposal,
+        target,
+        pr_url,
+        now,
+    )
+    .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
     if outcome.proposal.state == ProposalState::Landed {
         match wsx_core::workstream::knowledge::apply_landed(
             &scope.store,
@@ -945,6 +946,8 @@ pub fn land(
             Err(error) => eprintln!("wsx web: workstream knowledge: {error:#}"),
         }
     }
+    let state =
+        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     action(app, scope, state, view, None, None, Some(proposal))
 }
 

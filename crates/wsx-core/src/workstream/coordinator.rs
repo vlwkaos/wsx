@@ -78,6 +78,10 @@ pub struct BatchResult {
     pub knowledge: Vec<KnowledgeDelta>,
     pub context_tokens: u64,
     pub session_id: Option<String>,
+    /// Cumulative provider session cost after this turn.
+    pub session_cost_micro_usd: u64,
+    /// Account wait to persist for the next turn (limit, sign-in or daily budget).
+    pub wait: Option<ContextWait>,
     /// A worker-side task failure; still recorded as a proposal but never auto-landed.
     pub failed: Option<String>,
 }
@@ -509,6 +513,7 @@ impl ProjectState {
             if matches!(decision.action, ContextAction::Renew) {
                 ws.context.session_id = None;
                 ws.context.tokens = 0;
+                ws.context.session_cost_micro_usd = 0;
                 ws.context.generation = generation;
             }
             ws.batches.push(Batch {
@@ -622,6 +627,9 @@ impl ProjectState {
             if let Some(session) = &result.session_id {
                 ws.context.session_id = Some(session.clone());
             }
+            ws.context.session_cost_micro_usd = result.session_cost_micro_usd;
+            ws.context.turns = ws.context.turns.saturating_add(1);
+            ws.context.wait = result.wait.clone();
             ws.context.last_active_ms = now_ms;
             ws.updated_ms = now_ms;
         }
@@ -669,6 +677,7 @@ impl ProjectState {
             closed_ms: None,
             evidence_expires_ms: None,
             evidence_pruned: false,
+            landed_commit: None,
         };
         self.proposals.push(proposal);
         let has_more = self
@@ -1011,6 +1020,8 @@ impl ProjectState {
         let ws = self.workstream_mut(workstream).expect("checked");
         ws.context.session_id = None;
         ws.context.tokens = 0;
+        ws.context.session_cost_micro_usd = 0;
+        ws.context.wait = None;
         ws.context.generation = ws.context.generation.saturating_add(1);
         ws.context.last_active_ms = now_ms;
         ws.updated_ms = now_ms;
@@ -1029,8 +1040,10 @@ impl ProjectState {
         let ws = self
             .workstream(workstream)
             .ok_or_else(|| anyhow::anyhow!("unknown workstream {workstream}"))?;
+        // A batch paused on an account wait has no live agent: switching its model ends the wait
+        // and lets the retry continue on the newly selected model.
         ensure!(
-            ws.state != WorkstreamState::Active,
+            ws.state != WorkstreamState::Active || ws.context.wait.is_some(),
             "workstream {workstream} has a running batch"
         );
         if ws.privacy == Privacy::Private && !provider::is_local(&next.adapter, &next.model) {
@@ -1070,6 +1083,8 @@ impl ProjectState {
         } else {
             ws.context.session_id = None;
             ws.context.tokens = 0;
+            ws.context.session_cost_micro_usd = 0;
+            ws.context.wait = None;
             ws.context.generation = ws.context.generation.saturating_add(1);
             (ContextAction::Renew, ws.context.generation)
         };
@@ -1093,9 +1108,9 @@ impl ProjectState {
         })
     }
 
-    /// Change the project lead's default adapter/model. Every lead turn carries a bounded Front
-    /// transcript as prompt context, so a new model continues the conversation without reusing a
-    /// provider session cache; no cached prefix is assumed when the model changes.
+    /// Change the project lead's default adapter/model. The next fresh lead conversation starts
+    /// from the bounded Front transcript; a switched model therefore continues the conversation
+    /// without reusing another provider's session cache.
     pub fn switch_lead_agent(&mut self, mut next: AgentSpec, now_ms: u64) -> Result<SwitchOutcome> {
         if next.level == 0 {
             next.level = default_level();
@@ -1108,7 +1123,17 @@ impl ProjectState {
             &next.model,
         );
         self.settings.default_agent = next.clone();
-        let _ = now_ms;
+        let (action, generation) = if impact.preserves_cache {
+            (ContextAction::Keep, self.front_context.generation)
+        } else {
+            self.front_context.session_id = None;
+            self.front_context.tokens = 0;
+            self.front_context.session_cost_micro_usd = 0;
+            self.front_context.wait = None;
+            self.front_context.generation = self.front_context.generation.saturating_add(1);
+            (ContextAction::Renew, self.front_context.generation)
+        };
+        self.front_context.last_active_ms = now_ms;
         Ok(SwitchOutcome {
             workstream: None,
             lead: true,
@@ -1117,16 +1142,12 @@ impl ProjectState {
             preserves_cache: impact.preserves_cache,
             warning: (!impact.preserves_cache).then(|| {
                 format!(
-                    "{}; the next lead turn sends the recent Front conversation history to the new model",
+                    "{}; the next lead turn starts a fresh conversation from the recent Front transcript",
                     impact.reason
                 )
             }),
-            context_action: if impact.preserves_cache {
-                ContextAction::Keep
-            } else {
-                ContextAction::Renew
-            },
-            context_generation: 0,
+            context_action: action,
+            context_generation: generation,
         })
     }
 

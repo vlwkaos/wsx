@@ -1215,11 +1215,18 @@ export function WorkstreamScreen({ project, workstream = null }) {
   const tone = selected ? workstreamTone(selected.state) : null;
   const workingBatch = activeTarget != null ? (selected?.batches ?? []).find((batch) => !batch.done) ?? null : null;
   const workingHere = activeTarget != null && Boolean(workingBatch || selected?.state === "active");
-  const queuedHere = activeTarget != null && !workingHere && (selected?.state === "queued" || items.some((item) => item.placement?.workstream === activeTarget));
-  const frontBusy = activeTarget == null && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && ["queued", "delivered"].includes(message.state));
+  const frontBusy = activeTarget == null && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
   const frontDelivered = activeTarget == null && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && message.state === "delivered");
-  const now = useNow(workingHere || Boolean(activeWs) || frontBusy, 1000);
+  const frontWait = activeTarget == null ? data?.front_context?.wait ?? null : null;
+  const selectedWait = activeTarget != null ? selected?.context?.wait ?? null : null;
+  const now = useNow(workingHere || Boolean(activeWs) || frontBusy || Boolean(frontWait) || Boolean(selectedWait), 1000);
+  const waitLine = (wait) => wait && wait.until_ms > now
+    ? `Waiting until ${clock(wait.until_ms)} · ${wait.reason || "account limit"}`
+    : "";
+  const selectedWaitLine = selected?.state === "active" || selected?.state === "queued" ? waitLine(selectedWait) : "";
+  const frontWaitLine = waitLine(frontWait);
   const selectedLabel = selected ? labels.get(selected.id) ?? chatTitle(selected) : "Front";
+  const queuedHere = activeTarget != null && !workingHere && !selectedWaitLine && (selected?.state === "queued" || items.some((item) => item.placement?.workstream === activeTarget));
   const draw = (row, isNew) => row.kind === "proposal"
     ? html`<${ProposalCard} key=${row.key} proposal=${row.proposal} busy=${busy} labels=${labels} onOpen=${(id) => setOpenedProposal(id)}
         onAction=${(id, action, body) => onProposalAction(id, action, body)} />`
@@ -1324,8 +1331,8 @@ export function WorkstreamScreen({ project, workstream = null }) {
                 : "No messages yet. Send a message to the lead, or make a chat for a separate goal."}</p>`}
             ${earlier}
             ${rowNodes}
-            ${workingHere && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
-              line=${`Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
+            ${(workingHere || selectedWaitLine) && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
+              line=${selectedWaitLine || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
             ${queuedHere && html`<p class="status-line" role="status">Queued for the next worker turn.</p>`}
             ${activeTarget == null && activeWs && html`
               <div role="status" aria-busy="true">
@@ -1337,7 +1344,7 @@ export function WorkstreamScreen({ project, workstream = null }) {
                 </button>
               </div>`}
             ${activeTarget == null && !activeWs && frontBusy && html`<${TypingBubble} name=${projectName} role="lead" peer=${leadColor(project)}
-              line=${frontDelivered ? "Working" : "Waiting for the lead"} />`}
+              line=${frontWaitLine || (frontDelivered ? "Working" : "Waiting for the lead")} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${toEnd} />`}
         </div>

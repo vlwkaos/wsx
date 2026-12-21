@@ -8,6 +8,7 @@
 pub mod coordinator;
 pub mod evidence;
 pub mod knowledge;
+pub mod land;
 pub mod migrate;
 pub mod model;
 pub mod scheduler;

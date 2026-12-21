@@ -741,6 +741,7 @@ fn migrate_task(
             evidence_expires_ms: closed
                 .then_some(updated.saturating_add(state.settings.evidence_ttl_ms)),
             evidence_pruned: false,
+            landed_commit: None,
         };
         state.proposals.push(proposal);
         state

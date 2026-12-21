@@ -47,29 +47,49 @@ impl HostJob {
     }
 }
 
-/// What the project's next automatic host action should be. A pending Front message runs the
-/// lead; otherwise a running batch is resumed or the next non-migrated queued item is dispatched.
-/// Legacy migrated open tasks stay visible in the queue but do not start by themselves.
-fn next_job(state: &ProjectState) -> Option<HostJob> {
-    let front_pending = state.messages.iter().any(|message| {
+fn front_pending(state: &ProjectState) -> bool {
+    state.messages.iter().any(|message| {
         message.conversation == Conversation::Front
-            && message.author == Author::Owner
+            && matches!(message.author, Author::Owner | Author::Peer { .. })
             && matches!(
                 message.state,
                 MessageState::Queued | MessageState::Delivered
             )
-    });
-    if front_pending {
+    })
+}
+
+/// What the project's next automatic host action should be. A pending Front message runs the
+/// lead; otherwise a running batch is resumed or the next non-migrated queued item is dispatched.
+/// Legacy migrated open tasks stay visible in the queue but do not start by themselves. A
+/// persisted account wait (`ContextWait`) pauses the affected work until its reset time.
+fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
+    if wsx_core::project_ops::project_stopped(&state.project_id) {
+        return None;
+    }
+    let front_pending = front_pending(state);
+    let front_waiting = front_pending
+        && state
+            .front_context
+            .wait
+            .as_ref()
+            .is_some_and(|wait| wait.until_ms > now_ms);
+    if front_pending && !front_waiting {
         return Some(HostJob::Lead);
     }
     if let Some(active) = state.active.and_then(|id| state.workstream(id)) {
         if active.state == WorkstreamState::Active {
-            return active
-                .batches
-                .iter()
-                .rev()
-                .find(|batch| !batch.done)
-                .map(|batch| HostJob::Run(Some(batch.id)));
+            if let Some(batch) = active.batches.iter().rev().find(|batch| !batch.done) {
+                if active
+                    .context
+                    .wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.until_ms > now_ms)
+                {
+                    return None;
+                }
+                return Some(HostJob::Run(Some(batch.id)));
+            }
+            return None;
         }
     }
     let live_item = state.items.iter().any(|item| {
@@ -80,6 +100,29 @@ fn next_job(state: &ProjectState) -> Option<HostJob> {
             )
     });
     live_item.then_some(HostJob::Run(None))
+}
+
+/// The earliest persisted account wait that will need a rescan when it expires.
+fn earliest_wake(state: &ProjectState, now_ms: u64) -> Option<u64> {
+    let mut waits = Vec::new();
+    if front_pending(state) {
+        if let Some(wait) = &state.front_context.wait {
+            if wait.until_ms > now_ms {
+                waits.push(wait.until_ms);
+            }
+        }
+    }
+    if let Some(active) = state.active.and_then(|id| state.workstream(id)) {
+        if active.state == WorkstreamState::Active && active.batches.iter().any(|batch| !batch.done)
+        {
+            if let Some(wait) = &active.context.wait {
+                if wait.until_ms > now_ms {
+                    waits.push(wait.until_ms);
+                }
+            }
+        }
+    }
+    waits.into_iter().min()
 }
 
 fn state_stamp(path: &Path) -> std::io::Result<(SystemTime, u64)> {
@@ -104,6 +147,7 @@ fn observe(app: Arc<App>) {
     };
     let mut stamps: HashMap<String, (SystemTime, u64)> = HashMap::new();
     let mut running: HashMap<String, Child> = HashMap::new();
+    let mut wakes: HashMap<String, u64> = HashMap::new();
     let mut reported_store_error = false;
     let mut next_scan = Instant::now();
     loop {
@@ -126,6 +170,17 @@ fn observe(app: Arc<App>) {
                 stamps.remove(&id);
                 rescan = true;
             }
+        }
+        let now_ms = wsx_core::workstream::migrate::now_ms();
+        let due: Vec<String> = wakes
+            .iter()
+            .filter(|(_, until)| **until <= now_ms)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            wakes.remove(&id);
+            stamps.remove(&id);
+            rescan = true;
         }
         if rescan {
             next_scan = Instant::now();
@@ -170,7 +225,16 @@ fn observe(app: Arc<App>) {
                     let Ok(Some(state)) = store.load(&scope.store) else {
                         continue;
                     };
-                    let Some(job) = next_job(&state) else {
+                    let now_ms = wsx_core::workstream::migrate::now_ms();
+                    match earliest_wake(&state, now_ms) {
+                        Some(until) => {
+                            wakes.insert(scope.store.clone(), until);
+                        }
+                        None => {
+                            wakes.remove(&scope.store);
+                        }
+                    }
+                    let Some(job) = next_job(&state, now_ms) else {
                         continue;
                     };
                     let args = job.args(&scope.name);
@@ -213,7 +277,7 @@ mod tests {
     fn queued_front_message_runs_lead_before_work() {
         let (mut state, id) = state_with_workstream();
         state.owner_message_front("hello", None, None, 2);
-        assert_eq!(next_job(&state), Some(HostJob::Lead));
+        assert_eq!(next_job(&state, 0), Some(HostJob::Lead));
         assert_eq!(
             HostJob::Lead.args("demo"),
             vec!["workstream", "lead", "--project", "demo", "--json"]
@@ -227,7 +291,7 @@ mod tests {
         state
             .owner_message_workstream(id, "work", None, None, vec![], vec![], 2)
             .unwrap();
-        assert_eq!(next_job(&state), Some(HostJob::Run(None)));
+        assert_eq!(next_job(&state, 0), Some(HostJob::Run(None)));
         assert_eq!(
             HostJob::Run(None).args("demo"),
             vec![
@@ -244,7 +308,7 @@ mod tests {
             wsx_core::workstream::DispatchOutcome::Started { batch, .. } => batch,
             other => panic!("expected started, got {other:?}"),
         };
-        assert_eq!(next_job(&state), Some(HostJob::Run(Some(batch))));
+        assert_eq!(next_job(&state, 3), Some(HostJob::Run(Some(batch))));
         let args = HostJob::Run(Some(batch)).args("demo");
         assert_eq!(
             args,
@@ -269,6 +333,19 @@ mod tests {
             .unwrap();
         let item = state.items.last_mut().unwrap();
         item.source = ItemSource::Migrated;
-        assert_eq!(next_job(&state), None);
+        assert_eq!(next_job(&state, 0), None);
+    }
+    #[test]
+    fn account_wait_pauses_work_until_its_reset_time() {
+        let (mut state, _id) = state_with_workstream();
+        state.owner_message_front("hello", None, None, 2);
+        state.front_context.wait = Some(wsx_core::workstream::ContextWait {
+            until_ms: 10_000,
+            reason: "limit".into(),
+        });
+        assert_eq!(next_job(&state, 5_000), None);
+        assert_eq!(earliest_wake(&state, 5_000), Some(10_000));
+        assert_eq!(next_job(&state, 10_000), Some(HostJob::Lead));
+        assert_eq!(earliest_wake(&state, 10_000), None);
     }
 }

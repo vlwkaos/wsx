@@ -6,12 +6,19 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 
 ## Contract
 
-- **Front**: one owner conversation per project. The lead answers, routes, calls `recall`/`seek`
-  for bounded context, and records owner-level decisions. Every lead turn sends a bounded recent
-  Front transcript with the waiting messages, so the conversation continues across fresh lead
-  processes and model switches without relying on a provider session cache. It is one agent
-  entry; `LeadSettings` (`direct_write`, `trusted`) allows owner-requested direct edits in the
-  main checkout without a second agent hierarchy. Private projects force direct writes off.
+- **Front**: one owner conversation per project with its own persisted `ContextState` (provider
+  session, token count, generation, cumulative session cost and wait). A normal lead turn resumes
+  the same provider session and sends only the waiting messages plus the small live
+  workstream/queue summary, so the provider's cached conversation prefix stays valid and a fixed
+  transcript window is not resent every turn. A first turn, a renewed conversation (provider
+  context threshold), or a model switch starts a fresh provider session with the bounded recent
+  Front transcript (~24k chars, older messages named as omitted) and the project-wide memory rules;
+  after that the new session resumes incrementally. The lead answers, routes, accepts queued
+  peer messages from chats, calls `recall`/`seek` for bounded context, and records owner-level
+  decisions. It is one agent entry; `LeadSettings` (`direct_write`, `trusted`) allows
+  owner-requested direct edits in the main checkout without a second agent hierarchy, and the
+  adapter's own trust (Claude on Anthropic's endpoint only) stays authoritative. Private projects
+  force direct writes off.
 - **Workstream**: a durable topic with one adapter conversation, optional branch/worktree and
   proposal history. It exists without a process or worktree while parked. One workstream may be
   `Active` at a time.
@@ -34,8 +41,9 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   --model ...` (or `--lead`) changes a conversation's adapter/model without locking the chat to
   one provider. The exact same adapter/model keeps the cached session; any other switch returns a
   clear cache-bust warning and renews the conversation from its stored `Handoff` at the next batch
-  boundary. Private workstreams refuse remote models. The Front lead is stateless per turn, so a
-  model change keeps continuity through its bounded Front transcript.
+  boundary. Private workstreams refuse remote models. A Front lead model change clears only the
+  Front provider session and increments its generation; the next turn starts fresh from the
+  bounded Front transcript, while the following turns resume the new provider session.
 - **Routines**: a routine remains either a plain command argv or a wsx-native `agent` action.
   `wsx routine add ... --agent [--workstream <id>] [--agent-adapter A --agent-model M]` posts the
   prompt into the unified workstream store (target workstream, or the project Front lead) instead
@@ -44,7 +52,11 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Proposal**: what a batch produced: base/branch, commits/paths, checks, advisory evidence,
   summary, pending knowledge deltas and landing mode (`Choose` shows Main/PR, or `Main`/`Pr`).
   Evidence does not block landing; it is pruned after close/expiry (`evidence_ttl_ms`, default 7
-  days). A proposal produced by an agent below the workstream's starting level is
+  days). Main landing is a real git operation: it requires a clean workstream worktree, rebases
+  the workstream branch onto the current default branch when main moved, refuses with a named
+  conflict or dirty-file error while leaving the proposal `Ready`, then fast-forwards the default
+  branch through the main checkout's guards, records `landed_commit`, and advances the
+  workstream's `base`. A proposal produced by an agent below the workstream's starting level is
   `PendingReview`; only a reviewer at or above `required_level` can accept/reject it, and its
   knowledge becomes active only when landed.
 - **Private sharing**: private workstreams only reach local models. `share_private_to` requires
@@ -53,14 +65,32 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Peers**: one `Message` primitive between conversations. A peer message to a workstream
   becomes a queued item; there is no second chat store.
 - **Web host**: `wsx web serve` runs a background host per project. When a project's state file
-  changes it starts `wsx workstream lead` for waiting Front messages, or `wsx workstream run`
-  for queued work or an interrupted active batch; one CLI process per project runs at a time.
-  Before a long turn the host claims pending messages as `Delivered` and after it reloads the
-  state before applying the result, so messages, model switches and other edits made while the
-  agent works are kept. Adapter failures are recorded (a lead error reply or a failed proposal),
-  answer the messages and clear the lane instead of leaving the UI waiting forever. Migrated
-  legacy queue items stay visible for explicit handling and are not started automatically by the
-  web host.
+  changes it starts `wsx workstream lead` for waiting Front messages (owner or peer), or `wsx
+  workstream run` for queued work or an interrupted active batch; one CLI process per project
+  runs at a time. Before a long turn the host claims pending messages as `Delivered` and after it
+  reloads the state before applying the result, so messages, model switches and other edits made
+  while the agent works are kept. Adapter failures are recorded (a lead error reply or a failed
+  proposal), answer the messages and clear the lane instead of leaving the UI waiting forever.
+  `ContextWait` pauses the affected Front conversation or active batch until its reset time and
+  the host wakes itself to retry; the web UI shows the wait instead of a forever typing bubble.
+  `wsx project stop` pauses automatic work until the owner's next message (which clears the stop
+  marker). Migrated legacy queue items stay visible for explicit handling and are not started
+  automatically by the web host.
+- **Accounts, usage and waits**: lead and worker turns run through the existing adapter policy,
+  share `wsx_core::agent` account records for usage limits, failed sign-ins and daily budgets,
+  and check the account before launching. A limit, sign-in failure or budget overrun records the
+  account wait and persists a `ContextWait` rather than failing the work; a missing API key is
+  shown immediately as a configuration error instead of waiting. The provider conversation's
+  cumulative `session_cost_micro_usd` is passed as `cost_base` on resume and updated from each
+  turn's usage, and daily spend is recorded on the account.
+- **Knowledge and skills**: a fresh or renewed worker turn includes the project's memory start
+  set (area briefs and active rules for its files, bounded to 4 KiB), and a fresh Front turn
+  includes project-wide rules. The owner's skills (and the project's own served skills) are
+  copied into a host-owned runtime folder readable through the agent boundary; the instructions
+  name that folder and its skills without a skill listing or tools.
+- **Memory rules and missing keys**: memory start context is bounded and omitted facts remain
+  findable through `wsx memory recall`; a provider configuration error (for example no
+  `OPENCODE_API_KEY`) is never converted into a silent limit wait.
 - **Terminal**: ordinary wsxd shell sessions remain first-class outside triage/queue, including
   main-checkout terminals for fixing wsx itself.
 
@@ -127,14 +157,15 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 ## CLI
 
 `wsx workstream status|say|dispatch|complete|land|review` exposes the state machine headlessly
-(JSON with `--json`). `say` writes to Front or directly queues for `--workstream`; `dispatch`
-starts the next grouped batch and prints its prompt; `lead` processes pending Front messages
-with the project model and recent Front transcript; `run` dispatches (or resumes) one real
-worker batch; `complete` records the worker result, handoff context/session and proposal;
-`land` lands on main or records a PR URL; `review` accepts/rejects a pending-review proposal.
-The web server drives `lead` and `run` automatically; a missing provider key or adapter failure
-is shown in the conversation as a lead error reply or a failed proposal and never leaves the
-queue or active lane stuck.
+(JSON with `--json`). `say` writes to Front or directly queues for `--workstream` and clears a
+project stop marker; `dispatch` starts the next grouped batch and prints its prompt; `lead`
+processes pending Front messages with the project model, resuming its stored session and adding
+the Front transcript only for a fresh conversation; `run` dispatches (or resumes) one real
+worker batch (`--skip-migrated` ignores legacy items); `complete` records the worker result,
+handoff context/session and proposal; `land` performs the git landing on main (or records a PR
+URL); `review` accepts/rejects a pending-review proposal. The web server drives `lead` and
+`run` automatically; a missing provider key or adapter failure is shown in the conversation as
+a lead error reply or a failed proposal and never leaves the queue or active lane stuck.
 
 ## Providers
 
