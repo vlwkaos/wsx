@@ -264,6 +264,18 @@ pub(crate) fn adapter_turn(
     let mut launch = Launch::new(cwd, boundary, model, instructions.to_string());
     launch.effort = effort.to_string();
     launch.schema = schema;
+    if adapter == "pi"
+        && matches!(
+            wsx_core::provider::id_of("pi", model).as_str(),
+            "opencode" | "opencode-go"
+        )
+    {
+        if let Some(key) = super::turn_support::opencode_key() {
+            launch
+                .env
+                .push(("OPENCODE_API_KEY".to_string(), key.into()));
+        }
+    }
     launch.path_prefix = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));

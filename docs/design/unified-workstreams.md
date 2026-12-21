@@ -174,5 +174,10 @@ boundary. `opencode-go` and `opencode` are Pi providers with base
 `https://opencode.ai/inference/go` / `https://opencode.ai/inference`, key `OPENCODE_API_KEY`, and
 `opencode.ai` egress. Pi's own provider catalog and `x-opencode-session` header cover Go's models;
 wsx passes the key only to agents whose provider names it and keeps each launch's models/auth
-isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
-1214) as a Pi preset alongside Claude models, plus configured agents and custom pairs.
+isolation. When `OPENCODE_API_KEY` is not already in the environment, a Pi launch on either
+provider resolves the owner's OpenCode subscription login from the OpenCode CLI
+(`opencode --standalone auth export opencode`, the active `opencode` integration's OAuth access
+token) and passes it in memory as `OPENCODE_API_KEY` for that launch only; an explicit environment
+key still wins, and the token is never logged or persisted. The web model sheet offers
+`opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214) as a Pi preset alongside Claude
+models, plus configured agents and custom pairs.

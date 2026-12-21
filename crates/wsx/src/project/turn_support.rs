@@ -10,9 +10,89 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use wsx_core::agent::{LimitSource, TurnUsage};
 use wsx_core::memory::start::{self as memory_start, Start};
 use wsx_core::workstream::ContextWait;
+
+/// The OpenCode Zen/Go credential from the owner's `opencode` CLI login. The CLI stores an OAuth
+/// device credential in its own database; `opencode auth export opencode` is the official way to
+/// read it, and its access token is accepted by Pi's `opencode-go`/`opencode` provider as
+/// `OPENCODE_API_KEY`. The value stays in memory for one agent launch and is never logged.
+fn parse_opencode_export(bytes: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let rows: Vec<&serde_json::Value> = match value {
+        serde_json::Value::Array(ref items) => items.iter().collect(),
+        serde_json::Value::Object(_) => vec![&value],
+        _ => return None,
+    };
+    for row in rows {
+        let Some(id) = row.get("integrationID").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if id != "opencode" && id != "opencode-go" {
+            continue;
+        }
+        if row
+            .get("active")
+            .and_then(serde_json::Value::as_bool)
+            .is_some_and(|active| !active)
+        {
+            continue;
+        }
+        if let Some(access) = row
+            .pointer("/value/access")
+            .and_then(serde_json::Value::as_str)
+            .filter(|access| !access.trim().is_empty())
+        {
+            return Some(access.to_string());
+        }
+    }
+    None
+}
+
+fn opencode_key_from(bin: &Path) -> Option<String> {
+    let output = Command::new(bin)
+        // ^ A private server avoids colliding with an already-running OpenCode service when
+        // XDG state points at a scratch/test location; the export still reads the same login.
+        .args(["--standalone", "auth", "export", "opencode"])
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| parse_opencode_export(&output.stdout))
+        .flatten()
+}
+
+fn opencode_bin() -> Option<PathBuf> {
+    if let Some(configured) = std::env::var_os("WSX_OPENCODE_BIN").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(configured));
+    }
+    let home = dirs::home_dir().map(|home| home.join(".opencode/bin/opencode"));
+    if let Some(path) = home.filter(|path| path.is_file()) {
+        return Some(path);
+    }
+    let found = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("opencode"))
+            .find(|path| path.is_file())
+    });
+    found.or_else(|| Some(PathBuf::from("opencode")))
+}
+
+/// `OPENCODE_API_KEY` from the process environment when present, else from the owner's
+/// `opencode` CLI login (`opencode auth export opencode`). None lets Pi report its own clear
+/// missing-key error.
+pub(crate) fn opencode_key() -> Option<String> {
+    if let Ok(key) = std::env::var("OPENCODE_API_KEY") {
+        let key = key.trim().to_string();
+        if !key.is_empty() {
+            return Some(key);
+        }
+    }
+    opencode_key_from(&opencode_bin()?)
+}
 
 /// A wait that is already on record for the agent's account, checked before a turn starts.
 pub(crate) fn preflight_wait(adapter: &str, model: &str, now: u64) -> Option<ContextWait> {
@@ -215,4 +295,47 @@ pub(crate) fn prepare_skills(
         skills_dir.display(),
         names.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_owner_opencode_login_with_a_standalone_export() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!(
+            "wsx-opencode-export-{}-{}.sh",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let script = r#"#!/bin/sh
+[ "$1" = "--standalone" ] && [ "$2" = "auth" ] && [ "$3" = "export" ] && [ "$4" = "opencode" ] || exit 1
+printf '%s' '[{"integrationID":"opencode","active":true,"value":{"type":"oauth","access":"live-token"}}]'
+"#;
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(opencode_key_from(&path).as_deref(), Some("live-token"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn parses_the_active_opencode_oauth_subscription_token() {
+        let export = serde_json::json!([
+            {"integrationID": "claude-agent", "active": true, "value": {"type": "api-key"}},
+            {"integrationID": "opencode", "active": true,
+             "value": {"type": "oauth", "access": "subscription-access-token", "refresh": "r"}},
+        ]);
+        assert_eq!(
+            parse_opencode_export(export.to_string().as_bytes()).as_deref(),
+            Some("subscription-access-token")
+        );
+        let inactive = serde_json::json!([
+            {"integrationID": "opencode", "active": false, "value": {"access": "old"}},
+        ]);
+        assert_eq!(parse_opencode_export(inactive.to_string().as_bytes()), None);
+    }
 }
