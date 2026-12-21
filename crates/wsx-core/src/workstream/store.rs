@@ -75,7 +75,7 @@ impl Store {
         self.store_root().join(PROJECTS_DIR)
     }
 
-    fn project_path(&self, project_id: &str) -> Result<PathBuf> {
+    pub fn project_path(&self, project_id: &str) -> Result<PathBuf> {
         ensure_safe_project_id(project_id)?;
         Ok(self.projects_root().join(format!("{project_id}.json")))
     }

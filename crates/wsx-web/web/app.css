@@ -973,6 +973,7 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 [data-peer="4"] { --speaker: var(--color-peer-4); }
 [data-peer="5"] { --speaker: var(--color-peer-5); }
 [data-speaker] .bubble-author { color: var(--speaker); }
+.bar-projects .lead-name { color: var(--speaker, inherit); }
 /* A stand-in's reply (bubbles.js `Bubble`): its name line is muted and its box only outlined, so it never reads as the lead's. */
 .bubble[data-stand-in] .bubble-author { color: var(--color-muted); }
 .bubble[data-stand-in] .bubble-box { background: none; border: var(--border-width) solid var(--color-hairline); }

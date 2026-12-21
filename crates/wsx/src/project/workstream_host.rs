@@ -664,6 +664,28 @@ fn run_turn(
     })
 }
 
+fn complete_failed_batch(
+    store: &Store,
+    project_id: &str,
+    batch_id: u64,
+    message: &str,
+) -> Result<()> {
+    let now = now_ms();
+    let mut state = store
+        .load(project_id)?
+        .context("workstream state disappeared while the worker was running")?;
+    state.complete_batch(
+        batch_id,
+        BatchResult {
+            failed: Some(message.to_string()),
+            ..BatchResult::default()
+        },
+        now,
+    )?;
+    store.save(&mut state, now)?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_batch(
     store: &Store,
@@ -719,13 +741,30 @@ pub(crate) fn run_batch(
             }
         }
     };
-    let (worktree, branch, base) = ensure_worktree(project_path, &mut state, workstream_id, now)?;
-    store.save(&mut state, now)?;
+    let (worktree, branch, base) =
+        match ensure_worktree(project_path, &mut state, workstream_id, now) {
+            Ok(values) => {
+                store.save(&mut state, now)?;
+                values
+            }
+            Err(error) => {
+                let message = format!("worker could not prepare its worktree: {error:#}");
+                complete_failed_batch(store, project_id, batch_id, &message)?;
+                return Err(error);
+            }
+        };
     let ws = state
         .workstream(workstream_id)
         .cloned()
         .context("workstream disappeared")?;
-    let turn = run_turn(&ws, project_path, &worktree, &branch, &prompt, json)?;
+    let turn = match run_turn(&ws, project_path, &worktree, &branch, &prompt, json) {
+        Ok(turn) => turn,
+        Err(error) => {
+            let message = format!("worker turn failed: {error:#}");
+            complete_failed_batch(store, project_id, batch_id, &message)?;
+            return Err(error);
+        }
+    };
     let summary = turn.summary;
     let files = git_output(
         &worktree,
@@ -759,6 +798,11 @@ pub(crate) fn run_batch(
     if !files.is_empty() {
         handoff.files = files.clone();
     }
+    // Reload before recording the result: a user action or model switch during the long worker
+    // turn is newer than the snapshot this host loaded before dispatch.
+    let mut state = store.load(project_id)?.with_context(|| {
+        format!("no workstream state for {project_name}; run the cutover first")
+    })?;
     let completion = state.complete_batch(
         batch_id,
         BatchResult {

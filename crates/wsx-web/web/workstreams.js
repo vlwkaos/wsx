@@ -16,6 +16,16 @@ const RECENT_CHAT_MS = 14 * DAY_MS;
 const QUIET_PROJECT_MS = 14 * DAY_MS;
 const RECENT_CHATS = 8;
 
+// Every project's lead and chat speaker keeps one of the theme's five peer colors by its id, so
+// nearby projects/chats differ; the owner's accent stays the owner's (docs/web-themes.md).
+const PEER_COLORS = 5;
+const leadColor = (value) => {
+  if (typeof value === "number") return value % PEER_COLORS + 1;
+  let hash = 0;
+  for (const char of String(value ?? "")) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return hash % PEER_COLORS + 1;
+};
+
 const stateWord = (state) => String(state ?? "").replaceAll("_", " ");
 const workstreamStateWord = (state) => ({
   active: "Working",
@@ -53,14 +63,35 @@ const peerLabel = (label) => {
   const words = { chat: "Chat", "chat-reply": "Reply", manager: "Lead", "manager-reply": "Lead reply" };
   return name ? `${words[kind] ?? kind} · ${name}` : raw;
 };
-const authorName = (author, labels) => {
+const authorName = (author, labels, projectName = "Lead") => {
   switch (author?.kind) {
     case "owner": return "You";
-    case "lead": return "Lead";
+    case "lead": return projectName || "Lead";
     case "worker": return labels?.get(author.workstream) || `Chat #${author.workstream}`;
     case "peer": return peerLabel(author.label);
     case "shared_private": return `Shared from ${labels?.get(author.workstream) ?? `#${author.workstream}`}`;
     default: return "wsx";
+  }
+};
+/**
+ * @param {number} project
+ * @param {Map<number, string> | null | undefined} labels
+ * @param {any} author
+ * @returns {number | null}
+ */
+const authorColor = (project, labels, author) => {
+  if (!author || author.kind === "owner") return null;
+  switch (author.kind) {
+    case "lead": return leadColor(project);
+    case "worker": return leadColor(author.workstream);
+    case "peer": {
+      const raw = String(author.label ?? "");
+      if (raw === "Front" || raw === "manager" || raw.startsWith("manager:")) return leadColor(project);
+      const title = raw.startsWith("Chat · ") ? raw.slice(7) : raw;
+      for (const [id, label] of labels ?? []) if (label === title) return leadColor(id);
+      return leadColor(raw || "chat");
+    }
+    default: return null;
   }
 };
 const authorKey = (author) => {
@@ -73,8 +104,10 @@ const authorKey = (author) => {
     default: return "wsx";
   }
 };
+const modelName = (agent) => !agent?.model ? "" : String(agent.model).split("/").at(-1);
 const agentWords = (agent) => !agent?.model ? ""
-  : `${agent.adapter === "claude" ? "" : `${agent.adapter}/`}${agent.model}${agent.effort ? ` ${agent.effort}` : ""}`;
+  : `${modelName(agent)}${agent.effort ? ` ${agent.effort}` : ""}`;
+const modelShort = (agent) => modelName(agent);
 const firstLine = (text, limit = 160) => {
   const line = String(text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
@@ -243,10 +276,11 @@ function MessageBubble({ row, isNew, relative }) {
     "data-in": out ? null : "",
     "data-fresh": isNew ? "" : null,
     "data-quote": quoteLine || null,
+    "data-peer": !out ? row.color ?? null : null,
     "aria-label": `${out ? "You" : row.name}, ${clock(row.at)}${row.status ? `, ${row.status}` : ""}`,
   };
   const author = !out && row.first
-    ? html`<p class="bubble-author" aria-hidden="true">${row.name}</p>`
+    ? html`<p class="bubble-author" aria-hidden="true" data-role=${row.role ?? null}>${row.name}</p>`
     : null;
   return html`
     <${Frame} key=${row.key} side=${out ? "out" : "in"} speaker=${row.speaker}
@@ -281,10 +315,10 @@ function ActivityRow({ row }) {
 
 const Dots = () => html`<span class="typing-dots" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>`;
 
-function TypingBubble({ name, line }) {
+function TypingBubble({ name, line, role = null, peer = null }) {
   return html`
-    <div class="bubble" data-side="in" data-speaker="manager" data-first="" data-last="" role="status" aria-busy="true" data-key="typing">
-      <p class="bubble-author" aria-hidden="true">${name}</p>
+    <div class="bubble" data-side="in" data-speaker="manager" data-peer=${peer} data-first="" data-last="" role="status" aria-busy="true" data-key="typing">
+      <p class="bubble-author" aria-hidden="true" data-role=${role}>${name}</p>
       <div class="bubble-box typing">
         <span class="visually-hidden">${name} is working</span>
         ${line && html`<span class="typing-line">${line}</span>`}
@@ -1083,7 +1117,9 @@ export function WorkstreamScreen({ project, workstream = null }) {
         message,
         original: message,
         author: authorKey(message.author),
-        name: authorName(message.author, labels),
+        name: authorName(message.author, labels, projectName),
+        role: message.author?.kind === "lead" ? "lead" : null,
+        color: authorColor(project, labels, message.author),
         owner,
         activity: isNoise(message.author, message.kind),
         at: message.created_ms,
@@ -1118,7 +1154,7 @@ export function WorkstreamScreen({ project, workstream = null }) {
     }
     runs(rows, (row) => row.kind === "message");
     return { rows, byId };
-  }, [ready, data, activeTarget, labels, proposals]);
+  }, [ready, data, activeTarget, labels, proposals, projectName, project]);
 
   const firstNew = since == null ? null : timeline.rows.find((row) => row.kind === "message" && !row.owner && row.at > since);
   const [recent, earlier] = useRecent(place, timeline.rows, firstNew, { keyOf: (row) => row.key, away });
@@ -1180,8 +1216,9 @@ export function WorkstreamScreen({ project, workstream = null }) {
   const workingBatch = activeTarget != null ? (selected?.batches ?? []).find((batch) => !batch.done) ?? null : null;
   const workingHere = activeTarget != null && Boolean(workingBatch || selected?.state === "active");
   const queuedHere = activeTarget != null && !workingHere && (selected?.state === "queued" || items.some((item) => item.placement?.workstream === activeTarget));
-  const frontQueued = activeTarget == null && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && message.state === "queued");
-  const now = useNow(workingHere || Boolean(activeWs) || frontQueued, 1000);
+  const frontBusy = activeTarget == null && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && ["queued", "delivered"].includes(message.state));
+  const frontDelivered = activeTarget == null && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && message.state === "delivered");
+  const now = useNow(workingHere || Boolean(activeWs) || frontBusy, 1000);
   const selectedLabel = selected ? labels.get(selected.id) ?? chatTitle(selected) : "Front";
   const draw = (row, isNew) => row.kind === "proposal"
     ? html`<${ProposalCard} key=${row.key} proposal=${row.proposal} busy=${busy} labels=${labels} onOpen=${(id) => setOpenedProposal(id)}
@@ -1261,9 +1298,9 @@ export function WorkstreamScreen({ project, workstream = null }) {
         <div class="bar-title">
           <span class="bar-name"><span class="bar-label">${headerTitle(projectName, selected)}</span>${selected?.privacy === "private" && html`<${PrivateMark} />`}</span>
           <span class="bar-line">
-            <span class="bar-projects">${selected ? selectedLabel : "Front"}</span>
+            <span class="bar-projects" data-peer=${leadColor(selected ? selected.id : project)}><span class="lead-name">${selected ? selectedLabel : projectName}${selected ? "" : " (lead)"}</span></span>
             ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
-            <span class="bar-model" title="Model · change it from ⋯ → Model…">${agentWords(modelAgent) || "Model"}</span>
+            <span class="bar-model" title=${`Model · ${agentWords(modelAgent) || "Model"} · change from ⋯ → Model…`}>${modelShort(modelAgent) || "Model"}</span>
           </span>
         </div>
         <div class="bar-tools">
@@ -1287,19 +1324,20 @@ export function WorkstreamScreen({ project, workstream = null }) {
                 : "No messages yet. Send a message to the lead, or make a chat for a separate goal."}</p>`}
             ${earlier}
             ${rowNodes}
-            ${workingHere && html`<${TypingBubble} name=${selectedLabel}
+            ${workingHere && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
               line=${`Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
             ${queuedHere && html`<p class="status-line" role="status">Queued for the next worker turn.</p>`}
             ${activeTarget == null && activeWs && html`
               <div role="status" aria-busy="true">
                 <button class="replying" type="button" onClick=${() => openTarget(activeWs.id)}
-                  aria-label=${`Chat ${labels.get(activeWs.id) ?? activeWs.title} is working: open it`}>
+                  aria-label=${`Chat #${activeWs.id} ${labels.get(activeWs.id) ?? activeWs.title} is working: open it`}>
                   <span class="pulse" aria-hidden="true"></span>
-                  <span class="replying-words">${labels.get(activeWs.id) ?? chatTitle(activeWs)} · working</span>
+                  <span class="replying-words">#${activeWs.id} ${labels.get(activeWs.id) ?? chatTitle(activeWs)} · working</span>
                   <span aria-hidden="true">›</span>
                 </button>
               </div>`}
-            ${activeTarget == null && !activeWs && frontQueued && html`<${TypingBubble} name="Lead" line="Waiting for the lead" />`}
+            ${activeTarget == null && !activeWs && frontBusy && html`<${TypingBubble} name=${projectName} role="lead" peer=${leadColor(project)}
+              line=${frontDelivered ? "Working" : "Waiting for the lead"} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${toEnd} />`}
         </div>

@@ -422,3 +422,84 @@ fn workstream_batch_captures_checks_evidence_and_knowledge_then_land_applies_kno
     assert_eq!(episode["kind"], "episode");
     assert!(episode.get("verified_by").is_none());
 }
+
+#[test]
+fn failed_worker_turn_clears_the_lane_and_records_a_failed_proposal() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    let mut agent = state.settings.default_agent.clone();
+    agent.adapter = "missing-adapter".into();
+    agent.model = "model".into();
+    state.settings.default_agent = agent.clone();
+    let ws = state.create_workstream(
+        "Broken worker",
+        "Should fail without getting stuck",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "do the work", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let output = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
+    assert!(
+        !output.status.success(),
+        "the missing adapter must fail: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_eq!(status["active"], serde_json::Value::Null);
+    let ws = &status["workstreams"][0];
+    assert_eq!(ws["state"], "idle");
+    assert!(ws
+        .get("batches")
+        .is_some_and(|batches| batches[0]["done"] == true));
+    let proposal = &status["proposals"][0];
+    assert_eq!(proposal["state"], "failed");
+    assert!(proposal["summary"]
+        .as_str()
+        .unwrap()
+        .contains("worker turn failed"));
+    let item = &status["items"][0];
+    assert_eq!(item["placement"]["kind"], "done");
+}
+
+#[test]
+fn failed_lead_turn_answers_the_message_with_a_visible_error_instead_of_waiting() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "missing-adapter".into();
+    state.settings.default_agent.model = "model".into();
+    state.owner_message_front("hello", None, None, 2);
+    store.save(&mut state, 2).unwrap();
+
+    let output = env.wsx(&["workstream", "lead", "--project", "demo", "--json"]);
+    assert!(
+        !output.status.success(),
+        "the missing adapter must fail: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let messages = status["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["state"], "answered");
+    assert_eq!(messages[1]["author"]["kind"], "lead");
+    assert!(messages[1]["body"]
+        .as_str()
+        .unwrap()
+        .contains("I couldn't answer"));
+    let again = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(again["processed"], 0);
+}

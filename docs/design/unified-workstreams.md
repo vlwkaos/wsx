@@ -7,9 +7,11 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 ## Contract
 
 - **Front**: one owner conversation per project. The lead answers, routes, calls `recall`/`seek`
-  for bounded context, and records owner-level decisions. It is one agent entry; `LeadSettings`
-  (`direct_write`, `trusted`) allows owner-requested direct edits in the main checkout without a
-  second agent hierarchy. Private projects force direct writes off.
+  for bounded context, and records owner-level decisions. Every lead turn sends a bounded recent
+  Front transcript with the waiting messages, so the conversation continues across fresh lead
+  processes and model switches without relying on a provider session cache. It is one agent
+  entry; `LeadSettings` (`direct_write`, `trusted`) allows owner-requested direct edits in the
+  main checkout without a second agent hierarchy. Private projects force direct writes off.
 - **Workstream**: a durable topic with one adapter conversation, optional branch/worktree and
   proposal history. It exists without a process or worktree while parked. One workstream may be
   `Active` at a time.
@@ -32,7 +34,8 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   --model ...` (or `--lead`) changes a conversation's adapter/model without locking the chat to
   one provider. The exact same adapter/model keeps the cached session; any other switch returns a
   clear cache-bust warning and renews the conversation from its stored `Handoff` at the next batch
-  boundary. Private workstreams refuse remote models.
+  boundary. Private workstreams refuse remote models. The Front lead is stateless per turn, so a
+  model change keeps continuity through its bounded Front transcript.
 - **Routines**: a routine remains either a plain command argv or a wsx-native `agent` action.
   `wsx routine add ... --agent [--workstream <id>] [--agent-adapter A --agent-model M]` posts the
   prompt into the unified workstream store (target workstream, or the project Front lead) instead
@@ -49,6 +52,15 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   the receiver never reads the private transcript.
 - **Peers**: one `Message` primitive between conversations. A peer message to a workstream
   becomes a queued item; there is no second chat store.
+- **Web host**: `wsx web serve` runs a background host per project. When a project's state file
+  changes it starts `wsx workstream lead` for waiting Front messages, or `wsx workstream run`
+  for queued work or an interrupted active batch; one CLI process per project runs at a time.
+  Before a long turn the host claims pending messages as `Delivered` and after it reloads the
+  state before applying the result, so messages, model switches and other edits made while the
+  agent works are kept. Adapter failures are recorded (a lead error reply or a failed proposal),
+  answer the messages and clear the lane instead of leaving the UI waiting forever. Migrated
+  legacy queue items stay visible for explicit handling and are not started automatically by the
+  web host.
 - **Terminal**: ordinary wsxd shell sessions remain first-class outside triage/queue, including
   main-checkout terminals for fixing wsx itself.
 
@@ -74,6 +86,12 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 - **Mentions**: `@` in a composer picks Front or another chat. Sending posts one peer message
   between those conversations; a workstream target queues it and Front records it. Authors show
   chat names, not worker numbers.
+- **Lead identity and numbers**: like a project's lead in the legacy chat, Front's lead reads as
+  the project name with a muted `(lead)`, painted with one of the five `color-peer-N` colors from
+  the project id (`leadColor`); chat speakers use the same palette from their workstream id.
+  Workstreams keep their `#id` in the chats list and the Front "replying" line, and proposals
+  keep their preserved numbers. The header shows the short model name and keeps the full
+  adapter/model/effort in its title and the model sheet.
 - **Model**: the project Front model is the default for new chats and can be changed with the
   model sheet's presets — including `pi` `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
   1214 on OpenCode Go) and Claude models — configured agents, or a custom adapter/model/effort.
@@ -110,9 +128,13 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 
 `wsx workstream status|say|dispatch|complete|land|review` exposes the state machine headlessly
 (JSON with `--json`). `say` writes to Front or directly queues for `--workstream`; `dispatch`
-starts the next grouped batch and prints its prompt; `complete` records the worker result,
-handoff context/session and proposal; `land` lands on main or records a PR URL; `review`
-accepts/rejects a pending-review proposal.
+starts the next grouped batch and prints its prompt; `lead` processes pending Front messages
+with the project model and recent Front transcript; `run` dispatches (or resumes) one real
+worker batch; `complete` records the worker result, handoff context/session and proposal;
+`land` lands on main or records a PR URL; `review` accepts/rejects a pending-review proposal.
+The web server drives `lead` and `run` automatically; a missing provider key or adapter failure
+is shown in the conversation as a lead error reply or a failed proposal and never leaves the
+queue or active lane stuck.
 
 ## Providers
 

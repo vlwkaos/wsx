@@ -23,6 +23,7 @@ mod site;
 mod terminal;
 mod theme;
 mod views;
+mod workstream_runner;
 mod workstreams;
 
 #[doc(hidden)]
@@ -174,6 +175,7 @@ pub fn serve(named: Option<&str>) -> Result<()> {
                 }
             }
             events::spawn(app.clone());
+            workstream_runner::spawn(app.clone());
             let sweeper = app.clone();
             tokio::spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_secs(60));

@@ -1079,8 +1079,9 @@ impl ProjectState {
         })
     }
 
-    /// Change the project lead's default adapter/model. The lead starts each turn fresh today,
-    /// so this records the change and warns when the next turn will use a different cache namespace.
+    /// Change the project lead's default adapter/model. Every lead turn carries a bounded Front
+    /// transcript as prompt context, so a new model continues the conversation without reusing a
+    /// provider session cache; no cached prefix is assumed when the model changes.
     pub fn switch_lead_agent(&mut self, mut next: AgentSpec, now_ms: u64) -> Result<SwitchOutcome> {
         if next.level == 0 {
             next.level = default_level();
@@ -1102,7 +1103,7 @@ impl ProjectState {
             preserves_cache: impact.preserves_cache,
             warning: (!impact.preserves_cache).then(|| {
                 format!(
-                    "{}; the lead's next turn starts a fresh conversation",
+                    "{}; the next lead turn sends the recent Front conversation history to the new model",
                     impact.reason
                 )
             }),
