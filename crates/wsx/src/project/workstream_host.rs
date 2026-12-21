@@ -5,15 +5,17 @@
 use super::agent::{self, Agent, AgentLine, Launch};
 use super::boundary::Boundary;
 use anyhow::{bail, Context, Result};
-use serde_json::json;
-use std::path::{Path, PathBuf};
+use serde_json::{json, Value};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 use wsx_core::policy::Role;
 use wsx_core::workstream::coordinator::{BatchResult, DispatchOutcome};
 use wsx_core::workstream::migrate::now_ms;
-use wsx_core::workstream::{Handoff, ProjectState, Store, Workstream};
+use wsx_core::workstream::{
+    CheckResult, Evidence, EvidenceKind, Handoff, KnowledgeDelta, ProjectState, Store, Workstream,
+};
 
 fn git_output(worktree: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
@@ -79,14 +81,10 @@ fn ensure_worktree(
         .arg("-C")
         .arg(project_path)
         .args(["worktree", "add"]);
-    if !attach {
-        command.arg("-b");
-    }
-    command.arg(path.to_str().context("worktree path is not UTF-8")?);
     if attach {
-        command.arg(&branch);
+        command.arg(&path).arg(&branch);
     } else {
-        command.arg(&branch).arg(&base);
+        command.arg("-b").arg(&branch).arg(&path).arg(&base);
     }
     let output = command.output().context("cannot run git worktree add")?;
     if !output.status.success() {
@@ -129,22 +127,108 @@ fn workflow_guide(project_path: &Path) -> String {
             out.push_str(&format!("- {}: {prompt}\n", step.name));
         }
     }
-    out.push_str(
-        "Finish with a concise plain-text summary under the headings: What changed, Verification, Left open.\n",
-    );
     out
 }
 
+/// JSON Schema for the worker's structured result (Claude's `--json-schema`). Pi returns the
+/// same object in a `wsx-result` fenced block, parsed below.
+fn worker_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "Optional short proposal title, at most 120 characters."
+            },
+            "summary": {
+                "type": "string",
+                "description": "Concise human summary under the headings What changed, Verification and Left open."
+            },
+            "checks": {
+                "type": "array",
+                "description": "Focused checks actually run in this turn. Do not invent checks.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "description": "The exact command that ran."},
+                        "exit": {"type": "integer", "description": "Exit code; omit when there was no exit code (for example timed out)."},
+                        "timed_out": {"type": "boolean"},
+                        "output": {"type": "string", "description": "Short tail of the check's output, at most a few lines."},
+                        "ms": {"type": "integer", "description": "Duration in milliseconds."}
+                    },
+                    "required": ["command"]
+                }
+            },
+            "evidence": {
+                "type": "array",
+                "description": "Artifacts the owner should see: screenshots, diagrams, logs or URLs. File paths are relative to the repository root and must be committed so the host can store them.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"type": "string", "enum": ["image", "video", "log", "script", "command", "url"]},
+                        "path": {"type": "string", "description": "Committed repository-relative file path, or an http(s) URL for kind url."},
+                        "caption": {"type": "string"}
+                    },
+                    "required": ["kind", "path"]
+                }
+            },
+            "knowledge": {
+                "type": "array",
+                "description": "Durable project knowledge this change establishes. Keep each item one short sentence; it becomes active only when the proposal lands.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "kind": {"type": "string", "enum": ["fact", "rule", "episode"]},
+                        "text": {"type": "string"}
+                    },
+                    "required": ["kind", "text"]
+                }
+            },
+            "handoff": {
+                "type": "object",
+                "properties": {
+                    "goal": {"type": "string"},
+                    "decisions": {"type": "array", "items": {"type": "string"}},
+                    "files": {"type": "array", "items": {"type": "string"}},
+                    "left_open": {"type": "array", "items": {"type": "string"}},
+                    "next_steps": {"type": "array", "items": {"type": "string"}}
+                }
+            }
+        },
+        "required": ["summary"]
+    })
+}
+
+fn result_guide(adapter: &str) -> String {
+    let format = if adapter == "claude" {
+        "The host requests this object with the JSON schema; fill every field from work you actually did."
+    } else {
+        "End your final message with one fenced code block tagged `wsx-result` containing exactly one JSON object with the fields above (title, summary, checks, evidence, knowledge, handoff). Do not put anything after that block."
+    };
+    format!(
+        "Finish with a concise human summary under the headings: What changed, Verification, Left open.\n\
+         Return one structured worker result for the host:\n\
+         - summary: that same concise human summary;\n\
+         - checks: every focused check you actually ran, with command, exit code, short output and duration; omit checks you did not run;\n\
+         - evidence: screenshots, diagrams, logs or URLs worth showing the owner; commit file artifacts and use repository-relative paths (or kind url for http(s) links);\n\
+         - knowledge: durable facts, rules or episodes this change establishes, one short sentence each; the host activates them when the proposal lands;\n\
+         - handoff: goal, decisions, files, left_open and next_steps for a fresh conversation.\n\
+         {format}\n"
+    )
+}
+
 fn instructions(ws: &Workstream, branch: &str, project_path: &Path) -> String {
+    let adapter = ws.agent.adapter.as_str();
     format!(
         "You are a workstream worker on branch {branch} working in this repository worktree. \
          Nobody reads your terminal, so work without asking questions. Make the changes needed \
          for every requirement in this batch, build and test what you change, and commit every \
          change with git before you finish. If you cannot continue, stop and explain what blocked \
-         you in your final message. Project: {}. Workstream: {}.\n{}",
+         you in your final message. Project: {}. Workstream: {}.\n{}{}",
         ws.goal,
         ws.title,
-        workflow_guide(project_path)
+        workflow_guide(project_path),
+        result_guide(adapter)
     )
 }
 
@@ -235,6 +319,304 @@ pub(crate) fn adapter_turn(
     })
 }
 
+const MAX_CHECK_OUTPUT_CHARS: usize = 8000;
+const MAX_KNOWLEDGE_CHARS: usize = 2000;
+const MAX_EVIDENCE_ITEMS: usize = 32;
+
+fn clip_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn clean_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn string_field(value: Option<&Value>, key: &str) -> Option<String> {
+    value
+        .and_then(|value| value.get(key))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .take(32)
+        .map(|text| clip_chars(text, 500))
+        .collect()
+}
+
+fn normalize_evidence_path(raw: &str, worktree: &Path) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = Path::new(trimmed);
+    let root = std::fs::canonicalize(worktree).ok()?;
+    let relative = if path.is_absolute() {
+        let source = std::fs::canonicalize(path).ok()?;
+        source.strip_prefix(&root).ok()?.to_path_buf()
+    } else {
+        let mut clean = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(part) => clean.push(part),
+                Component::CurDir => {}
+                _ => return None,
+            }
+        }
+        clean
+    };
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+    let source = std::fs::canonicalize(worktree.join(&relative)).ok()?;
+    if !source.starts_with(&root) || !source.is_file() {
+        return None;
+    }
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
+#[derive(Default)]
+struct StructuredResult {
+    summary: Option<String>,
+    title: Option<String>,
+    checks: Vec<CheckResult>,
+    evidence: Vec<Evidence>,
+    knowledge: Vec<KnowledgeDelta>,
+    handoff: Option<Handoff>,
+}
+
+fn parse_structured(value: &Value, worktree: &Path) -> StructuredResult {
+    let summary = string_field(Some(value), "summary");
+    let title = string_field(Some(value), "title").map(|title| clip_chars(&title, 120));
+    let checks = value
+        .get("checks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(64)
+        .filter_map(|item| {
+            let command = string_field(Some(item), "command")?;
+            let exit = item
+                .get("exit")
+                .and_then(Value::as_i64)
+                .map(|code| code.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+            let timed_out = item
+                .get("timed_out")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let output = string_field(Some(item), "output")
+                .map(|output| clip_chars(&output, MAX_CHECK_OUTPUT_CHARS))
+                .unwrap_or_default();
+            let ms = item.get("ms").and_then(Value::as_u64).unwrap_or(0);
+            Some(CheckResult {
+                command,
+                exit,
+                timed_out,
+                output,
+                ms,
+            })
+        })
+        .collect();
+    let mut evidence = Vec::new();
+    for item in value
+        .get("evidence")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if evidence.len() >= MAX_EVIDENCE_ITEMS {
+            break;
+        }
+        let Some(raw_path) = string_field(Some(item), "path") else {
+            continue;
+        };
+        let kind = match string_field(Some(item), "kind")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "image" => EvidenceKind::Image,
+            "video" => EvidenceKind::Video,
+            "log" => EvidenceKind::Log,
+            "script" => EvidenceKind::Script,
+            "command" => EvidenceKind::Command,
+            "url" => EvidenceKind::Url,
+            _ => continue,
+        };
+        let path = match kind {
+            EvidenceKind::Url => {
+                if raw_path.starts_with("http://") || raw_path.starts_with("https://") {
+                    raw_path
+                } else {
+                    continue;
+                }
+            }
+            EvidenceKind::Command => raw_path,
+            _ => match normalize_evidence_path(&raw_path, worktree) {
+                Some(path) => path,
+                None => continue,
+            },
+        };
+        let caption = string_field(Some(item), "caption").unwrap_or_default();
+        if evidence
+            .iter()
+            .any(|existing: &Evidence| existing.kind == kind && existing.path == path)
+        {
+            continue;
+        }
+        evidence.push(Evidence {
+            kind,
+            path,
+            caption,
+        });
+    }
+    let mut knowledge: Vec<KnowledgeDelta> = Vec::new();
+    for item in value
+        .get("knowledge")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if knowledge.len() >= 32 {
+            break;
+        }
+        let Some(raw_text) = string_field(Some(item), "text") else {
+            continue;
+        };
+        let text = clean_text(&raw_text);
+        if text.is_empty() || knowledge.iter().any(|entry| entry.text == text) {
+            continue;
+        }
+        let kind = match string_field(Some(item), "kind")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "rule" => "rule",
+            "episode" => "episode",
+            _ => "fact",
+        };
+        knowledge.push(KnowledgeDelta {
+            kind: kind.to_string(),
+            text: clip_chars(&text, MAX_KNOWLEDGE_CHARS),
+            verified_by: string_field(Some(item), "verified_by").unwrap_or_default(),
+        });
+    }
+    if let Some(memo) = string_field(Some(value), "memo") {
+        let text = clip_chars(&clean_text(&memo), MAX_KNOWLEDGE_CHARS);
+        if !text.is_empty() && !knowledge.iter().any(|entry| entry.text == text) {
+            knowledge.push(KnowledgeDelta {
+                kind: "fact".into(),
+                text,
+                verified_by: String::new(),
+            });
+        }
+    }
+    let handoff_value = value.get("handoff");
+    let handoff = handoff_value
+        .and_then(Value::as_object)
+        .map(|_| Handoff {
+            goal: string_field(handoff_value, "goal").unwrap_or_default(),
+            decisions: string_list(handoff_value.and_then(|h| h.get("decisions"))),
+            files: string_list(handoff_value.and_then(|h| h.get("files"))),
+            left_open: string_list(handoff_value.and_then(|h| h.get("left_open"))),
+            next_steps: string_list(handoff_value.and_then(|h| h.get("next_steps"))),
+        })
+        .filter(|handoff| {
+            !handoff.goal.is_empty()
+                || !handoff.decisions.is_empty()
+                || !handoff.files.is_empty()
+                || !handoff.left_open.is_empty()
+                || !handoff.next_steps.is_empty()
+        });
+    StructuredResult {
+        summary,
+        title,
+        checks,
+        evidence,
+        knowledge,
+        handoff,
+    }
+}
+
+/// A Pi (and fallback) final-message result block: the JSON inside the last ```wsx-result fence,
+/// with the fence removed from the human text.
+fn extract_result_block(text: &str) -> Option<(String, Value)> {
+    const MARKER: &str = "```wsx-result";
+    let start = text.rfind(MARKER)?;
+    let after_marker = &text[start + MARKER.len()..];
+    let body = match after_marker.find('\n') {
+        Some(at) => &after_marker[at + 1..],
+        None => after_marker.trim_start(),
+    };
+    let end = body.find("```")?;
+    let value: Value = serde_json::from_str(body[..end].trim()).ok()?;
+    let rest = format!("{}{}", &text[..start], &body[end + 3..]);
+    Some((rest.trim().to_string(), value))
+}
+
+fn parse_worker_result(outcome: &TurnOutcome, worktree: &Path) -> StructuredResult {
+    let block = extract_result_block(&outcome.text);
+    let cleaned = block
+        .as_ref()
+        .map(|(text, _)| text.clone())
+        .unwrap_or_else(|| outcome.text.trim().to_string());
+    let mut parsed = if let Some(value) = &outcome.structured {
+        parse_structured(value, worktree)
+    } else if let Some((_, value)) = &block {
+        parse_structured(value, worktree)
+    } else {
+        let trimmed = outcome.text.trim();
+        if trimmed.starts_with('{') && trimmed.ends_with('}') {
+            serde_json::from_str::<Value>(trimmed)
+                .map(|value| parse_structured(&value, worktree))
+                .unwrap_or_default()
+        } else {
+            StructuredResult::default()
+        }
+    };
+    if parsed
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .is_none_or(str::is_empty)
+    {
+        if !cleaned.is_empty() {
+            parsed.summary = Some(cleaned);
+        } else if let Some(value) = &outcome.structured {
+            parsed.summary = Some(value.to_string());
+        }
+    }
+    parsed
+}
+
+struct WorkerTurn {
+    summary: String,
+    title: Option<String>,
+    checks: Vec<CheckResult>,
+    evidence: Vec<Evidence>,
+    knowledge: Vec<KnowledgeDelta>,
+    handoff: Option<Handoff>,
+    session_id: Option<String>,
+    context_tokens: u64,
+    is_error: bool,
+    ends_on_tool: bool,
+}
+
 fn run_turn(
     ws: &Workstream,
     project_path: &Path,
@@ -242,7 +624,7 @@ fn run_turn(
     branch: &str,
     prompt: &str,
     json: bool,
-) -> Result<(String, Option<String>, u64, bool, bool)> {
+) -> Result<WorkerTurn> {
     let env: Vec<(String, std::ffi::OsString)> = Vec::new();
     let policy = agent::policy(Role::Worker, &ws.agent.adapter, &ws.agent.model, &env);
     let base = ws.base.clone().unwrap_or_else(|| detect_base(project_path));
@@ -250,6 +632,7 @@ fn run_turn(
         .adapter(&ws.agent.adapter, None)
         .reach(&ws.agent.adapter, &ws.agent.model, &env)
         .skills(None);
+    let schema = (ws.agent.adapter == "claude").then(worker_schema);
     let outcome = adapter_turn(
         &ws.agent.adapter,
         &ws.agent.model,
@@ -258,30 +641,27 @@ fn run_turn(
         boundary,
         ws.context.session_id.as_deref(),
         prompt,
-        None,
+        schema,
         &instructions(ws, branch, project_path),
         json,
     )?;
-    let summary = if outcome.text.trim().is_empty() {
-        outcome
-            .structured
-            .as_ref()
-            .map(|value| value.to_string())
-            .unwrap_or_default()
-    } else {
-        outcome.text.trim().to_string()
-    };
+    let parsed = parse_worker_result(&outcome, worktree);
     let tokens = outcome.context_tokens.max(ws.context.tokens);
-    Ok((
-        summary,
-        outcome
+    Ok(WorkerTurn {
+        summary: parsed.summary.unwrap_or_default(),
+        title: parsed.title,
+        checks: parsed.checks,
+        evidence: parsed.evidence,
+        knowledge: parsed.knowledge,
+        handoff: parsed.handoff,
+        session_id: outcome
             .session_id
             .clone()
             .or_else(|| ws.context.session_id.clone()),
-        tokens,
-        outcome.is_error,
-        outcome.ends_on_tool,
-    ))
+        context_tokens: tokens,
+        is_error: outcome.is_error,
+        ends_on_tool: outcome.ends_on_tool,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -345,8 +725,8 @@ pub(crate) fn run_batch(
         .workstream(workstream_id)
         .cloned()
         .context("workstream disappeared")?;
-    let (summary, session_id, context_tokens, is_error, ends_on_tool) =
-        run_turn(&ws, project_path, &worktree, &branch, &prompt, json)?;
+    let turn = run_turn(&ws, project_path, &worktree, &branch, &prompt, json)?;
+    let summary = turn.summary;
     let files = git_output(
         &worktree,
         &["diff", "--name-only", &format!("{base}..HEAD")],
@@ -365,34 +745,53 @@ pub(crate) fn run_batch(
     )
     .and_then(|text| text.parse::<u32>().ok())
     .unwrap_or(0);
-    let failed = if is_error {
+    let failed = if turn.is_error {
         Some(format!("worker ended with an error: {summary}"))
-    } else if ends_on_tool {
+    } else if turn.ends_on_tool {
         Some("worker ended on a tool call without a final summary".into())
     } else {
         None
     };
+    let mut handoff = turn.handoff.clone().unwrap_or_default();
+    if handoff.goal.is_empty() {
+        handoff.goal = ws.goal.clone();
+    }
+    if !files.is_empty() {
+        handoff.files = files.clone();
+    }
     let completion = state.complete_batch(
         batch_id,
         BatchResult {
-            title: None,
+            title: turn.title.clone(),
             summary: summary.clone(),
-            checks: vec![],
-            evidence: vec![],
+            checks: turn.checks.clone(),
+            evidence: turn.evidence.clone(),
             files: files.clone(),
             commits,
-            handoff: Some(Handoff {
-                goal: ws.goal.clone(),
-                files: files.clone(),
-                ..Handoff::default()
-            }),
-            knowledge: vec![],
-            context_tokens,
-            session_id,
+            handoff: Some(handoff),
+            knowledge: turn.knowledge.clone(),
+            context_tokens: turn.context_tokens,
+            session_id: turn.session_id.clone(),
             failed,
         },
         now_ms(),
     )?;
+    if !turn.evidence.is_empty() {
+        match wsx_core::workstream::evidence::store_all(
+            project_id,
+            completion.proposal,
+            &turn.evidence,
+            &worktree,
+        ) {
+            Ok(stored) => {
+                let kept = stored.iter().filter(|path| path.is_some()).count();
+                if kept > 0 && !json {
+                    println!("stored {kept} evidence artifact(s)");
+                }
+            }
+            Err(error) => eprintln!("wsx: workstream evidence: {error:#}"),
+        }
+    }
     store.save(&mut state, now_ms())?;
     if json {
         crate::runtime_util::print_json(&json!({
@@ -400,10 +799,14 @@ pub(crate) fn run_batch(
             "batch": batch_id,
             "proposal": completion.proposal,
             "state": completion.state,
+            "title": turn.title,
             "summary": summary,
             "worktree": worktree,
             "branch": branch,
             "commits": commits,
+            "checks": turn.checks.len(),
+            "evidence": turn.evidence.len(),
+            "knowledge": turn.knowledge.len(),
         }))?;
     } else {
         println!(
@@ -415,4 +818,18 @@ pub(crate) fn run_batch(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pi_result_block_is_extracted_and_stripped_from_the_human_summary() {
+        let text = "What changed\n- nothing\n\n```wsx-result\n{\"summary\":\"What changed\",\"checks\":[]}\n```\n";
+        let (human, value) = extract_result_block(text).expect("result block");
+        assert_eq!(human, "What changed\n- nothing");
+        assert_eq!(value["summary"], "What changed");
+        assert!(value["checks"].as_array().is_some_and(Vec::is_empty));
+    }
 }

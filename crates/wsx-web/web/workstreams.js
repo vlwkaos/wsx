@@ -333,20 +333,30 @@ function ProposalCard({ proposal, busy, labels, onOpen, onAction }) {
     </${Frame}>`;
 }
 
-const evidenceHref = (item) => {
-  const raw = item?.url || (/^(https?:|\/|media\/|api\/)/.test(item?.path ?? "") ? item.path : null);
-  if (!raw) return null;
-  return /^https?:/.test(raw) ? raw : resolve(raw);
+const evidenceHref = (item, project = null, proposal = null, index = null) => {
+  if (item?.url) return resolve(item.url);
+  const raw = String(item?.path ?? "");
+  if (/^https?:/.test(raw)) return raw;
+  if (/^(\/|media\/|api\/)/.test(raw)) return resolve(raw);
+  if (item?.kind === "command") return null;
+  if (project != null && proposal != null && index != null && raw) {
+    return resolve(`api/workstreams/${project}/proposals/${proposal}/evidence/${index}`);
+  }
+  return null;
 };
 
-function Evidence({ items }) {
+function Evidence({ items, project = null, proposal = null }) {
   if (!items?.length) return null;
-  const shots = items.filter((item) => item.kind === "image" || item.kind === "video").map((item) => ({ item, href: evidenceHref(item) })).filter((entry) => entry.href);
-  const others = items.filter((item) => !shots.some((entry) => entry.item === item));
+  const entries = items.map((item, index) => ({ item, index }));
+  const shots = entries
+    .filter(({ item }) => item.kind === "image" || item.kind === "video")
+    .map((entry) => ({ ...entry, href: evidenceHref(entry.item, project, proposal, entry.index) }))
+    .filter((entry) => entry.href);
+  const others = entries.filter((entry) => !shots.some((shot) => shot.index === entry.index));
   return html`
     ${shots.length > 0 && html`
       <div class="check-strip" data-gallery>
-        ${shots.map(({ item, href }, index) => html`
+        ${shots.map(({ item, href, index }) => html`
           <span class="check-capture" key=${index}>
             ${item.kind === "video"
               ? html`<video class="check-frame" controls src=${href} aria-label=${item.caption || "Evidence video"}></video>`
@@ -356,8 +366,8 @@ function Evidence({ items }) {
       </div>`}
     ${others.length > 0 && html`
       <ul class="report-list">
-        ${others.map((item, index) => {
-          const href = item.kind === "url" ? evidenceHref(item) : null;
+        ${others.map(({ item, index }) => {
+          const href = evidenceHref(item, project, proposal, index);
           return html`<li key=${index}><span>${item.caption || item.path}</span>${href && html` <a class="link-action" href=${href} target="_blank" rel="noreferrer">Open</a>`}</li>`;
         })}
       </ul>`}`;
@@ -365,7 +375,7 @@ function Evidence({ items }) {
 
 // The detail sheet over a conversation: full proposal summary, checks, files, evidence and the
 // pending knowledge, using the existing task-sheet geometry and type scale.
-function ProposalSheet({ proposal, busy, labels, onClose, onAction }) {
+function ProposalSheet({ proposal, busy, labels, project, onClose, onAction }) {
   const dialog = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
   const checks = proposal.checks ?? [];
@@ -422,7 +432,7 @@ function ProposalSheet({ proposal, busy, labels, onClose, onAction }) {
           ${proposal.evidence?.length > 0 && html`
             <section class="task-section" aria-label="Evidence">
               <h2 class="task-heading">Evidence</h2>
-              <${Evidence} items=${proposal.evidence} />
+              <${Evidence} items=${proposal.evidence} project=${project} proposal=${proposal.id} />
             </section>`}
           ${proposal.paths?.length > 0 && html`
             <section class="task-section" aria-label="Files">
@@ -1306,7 +1316,7 @@ export function WorkstreamScreen({ project, workstream = null }) {
         onClose=${() => setNewChatOpen(false)} onCreated=${onChatCreated} />`}
       ${modelOpen && html`<${ModelDialog} project=${project} target=${activeTarget} current=${modelAgent}
         onClose=${() => setModelOpen(false)} onApplied=${onModelApplied} />`}
-      ${opened && html`<${ProposalSheet} key=${opened.id} proposal=${opened} busy=${busy} labels=${labels}
+      ${opened && html`<${ProposalSheet} key=${opened.id} proposal=${opened} busy=${busy} labels=${labels} project=${project}
         onClose=${() => setOpenedProposal(null)} onAction=${(id, action, body) => onProposalAction(id, action, body)} />`}
     </div>`;
 }

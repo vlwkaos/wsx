@@ -6,6 +6,7 @@ Each user message is a small script of words:
   NEEDS <rule> deny <rule> and report blocked
   DENIED <rule> deny <rule> but carry on and report done
   WORK <file>  write <file> and commit it
+  WSTRUCT <png>  with WORK: commit a 1x1 PNG at <png> and return checks, evidence, knowledge and handoff fields
   WAITS_ON     end the turn on its check-run: report waits_on
   NOOP         change nothing
   LOOK <path>  write a 1x1 PNG at <path> (not committed) and show it as the result's look
@@ -746,6 +747,15 @@ def main():
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(1)
         look = {'say': '', 'pictures': []}
+        if not blocked and 'WSTRUCT' in words:
+            shown = words[words.index('WSTRUCT') + 1]
+            os.makedirs(os.path.dirname(shown) or '.', exist_ok=True)
+            with open(shown, 'wb') as out:
+                out.write(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAHbd6WQAAAABJRU5ErkJggg=='))
+            own_repo()
+            subprocess.run(['git', 'add', shown], check=True)
+            subprocess.run(['git', '-c', 'user.name=fake', '-c', 'user.email=fake@example.invalid',
+                            'commit', '-q', '-m', 'add evidence ' + shown], check=True)
         if not blocked and 'LOOK' in words:
             shown = words[words.index('LOOK') + 1]
             os.makedirs(os.path.dirname(shown) or '.', exist_ok=True)
@@ -809,17 +819,42 @@ def main():
         if 'BGRESULT' in words:
             emit({'type': 'system', 'subtype': 'background_tasks_changed', 'session_id': session,
                   'tasks': [{'task_id': 'bg1', 'task_type': 'local_bash', 'description': 'check-run wait'}]})
+        structured = {'status': status, 'summary': summary,
+                      'decisions': [{'choice': 'fake choice', 'reason': 'fixture'}],
+                      'evidence': [{'check': 'the fixture ran', 'proof': 'fake-claude-stream.py'}] if status == 'done' else [],
+                      'look': look,
+                      'left_open': ['nothing real'], 'artifacts': artifacts, 'notes': '',
+                      'question': question, 'pull_request': pull_request,
+                      'memo': rest_of_line(text, 'MEMO') if 'MEMO' in words else ''}
+        if 'WSTRUCT' in words:
+            evidence_path = words[words.index('WSTRUCT') + 1]
+            structured.update({
+                'title': 'Workstream fixture change',
+                'checks': [
+                    {'command': 'cargo test fixture', 'exit': 0, 'timed_out': False, 'output': 'fixture check passed', 'ms': 12},
+                    {'command': 'fixture lint', 'exit': 1, 'timed_out': False, 'output': 'fixture failure line', 'ms': 5},
+                ],
+                'evidence': [
+                    {'kind': 'image', 'path': evidence_path, 'caption': 'Fixture diagram'},
+                    {'kind': 'url', 'path': 'https://example.invalid/plan', 'caption': 'Plan note'},
+                ],
+                'knowledge': [
+                    {'kind': 'fact', 'text': 'The fixture keeps one evidence image in the repository.', 'verified_by': ''},
+                    {'kind': 'episode', 'text': 'The fixture workflow records short checks.', 'verified_by': ''},
+                ],
+                'handoff': {
+                    'goal': 'Fixture goal',
+                    'decisions': ['Keep the fixture small'],
+                    'files': [evidence_path],
+                    'left_open': ['nothing'],
+                    'next_steps': ['review the fixture'],
+                },
+            })
         for repeat in range(2 if 'REPEAT' in words else 1):
             time.sleep(repeat)
             emit({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': summary,
                   'session_id': session, 'permission_denials': denials,
-                  'structured_output': {'status': status, 'summary': summary,
-                                        'decisions': [{'choice': 'fake choice', 'reason': 'fixture'}],
-                                        'evidence': [{'check': 'the fixture ran', 'proof': 'fake-claude-stream.py'}] if status == 'done' else [],
-                                        'look': look,
-                                        'left_open': ['nothing real'], 'artifacts': artifacts, 'notes': '',
-                                        'question': question, 'pull_request': pull_request,
-                                        'memo': rest_of_line(text, 'MEMO') if 'MEMO' in words else ''}})
+                  'structured_output': structured})
         if 'BGRESULT' in words:
             # ^ The job ends after the result; this fixture starts no turn for its notice.
             emit({'type': 'system', 'subtype': 'background_tasks_changed', 'session_id': session, 'tasks': []})

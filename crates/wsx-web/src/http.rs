@@ -116,6 +116,10 @@ pub(crate) fn routes() -> Table {
             "/api/workstreams/{project}/proposals/{proposal}/review",
             ws_review,
         )
+        .other(
+            "/api/workstreams/{project}/proposals/{proposal}/evidence/{index}",
+            get(ws_evidence),
+        )
         .put("/api/media", media_put)
         .get("/api/media/{hash}", media_state)
         .get("/api/files", files_list)
@@ -2491,6 +2495,60 @@ async fn ws_overview(
         crate::workstreams::overview(&app, scope, query.workstream)
     })
     .map(Json)
+}
+
+/// A stored evidence artifact of a proposal: a screenshot, diagram, log or script the worker
+/// returned, copied out of its worktree by the workstream host. Images are served inline; text
+/// artifacts are served as plain text.
+async fn ws_evidence(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    UrlPath((project, proposal, index)): UrlPath<(u64, u64, u64)>,
+) -> Outcome<Response> {
+    tasks_allowed(&app, false)?;
+    let path = with_scope(&app, project, |scope| {
+        Ok(wsx_core::workstream::evidence::find_artifact(
+            &scope.store,
+            proposal,
+            index as usize,
+        ))
+    })?;
+    let path = path.ok_or_else(Fault::not_found)?;
+    let bytes = blocking(|| {
+        let metadata = std::fs::metadata(&path).map_err(|_| Fault::not_found())?;
+        if metadata.len() > 25 * 1024 * 1024 {
+            return Err(Fault::new(
+                413,
+                "too_large",
+                "the evidence artifact is too large",
+            ));
+        }
+        std::fs::read(&path).map_err(|_| Fault::not_found())
+    })?;
+    let mime = wsx_core::media_store::sniff(&bytes)
+        .map(|(_, mime)| mime)
+        .unwrap_or_else(|| {
+            if std::str::from_utf8(&bytes).is_ok() {
+                "text/plain; charset=utf-8"
+            } else {
+                "application/octet-stream"
+            }
+        });
+    Ok((
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(mime)),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            ),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn ws_models(

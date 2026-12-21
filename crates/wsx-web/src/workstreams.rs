@@ -926,10 +926,25 @@ pub fn land(
             ))
         }
     };
-    state
+    let outcome = state
         .land_proposal(proposal, target, pr_url, now)
         .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
+    if outcome.proposal.state == ProposalState::Landed {
+        match wsx_core::workstream::knowledge::apply_landed(
+            &scope.store,
+            &scope.name,
+            &scope.path,
+            &outcome.proposal,
+        ) {
+            Ok(report) => {
+                for failure in &report.failed {
+                    eprintln!("wsx web: workstream knowledge: {failure}");
+                }
+            }
+            Err(error) => eprintln!("wsx web: workstream knowledge: {error:#}"),
+        }
+    }
     action(app, scope, state, view, None, None, Some(proposal))
 }
 

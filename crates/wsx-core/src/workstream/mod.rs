@@ -6,6 +6,8 @@
 //! topic containers. See `docs/design/unified-workstreams.md`.
 
 pub mod coordinator;
+pub mod evidence;
+pub mod knowledge;
 pub mod migrate;
 pub mod model;
 pub mod scheduler;

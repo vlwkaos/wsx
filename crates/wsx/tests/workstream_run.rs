@@ -288,3 +288,137 @@ fn coordinator_lead_turn_answers_front_messages_through_a_real_fake_adapter() {
     assert_eq!(again["processed"], 0);
     assert!(again["actions"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn workstream_batch_captures_checks_evidence_and_knowledge_then_land_applies_knowledge() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    let agent = state.settings.default_agent.clone();
+    let ws = state.create_workstream(
+        "Capture structured result",
+        "Persist checks, evidence and knowledge",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(
+            ws,
+            "WORK hello.txt WSTRUCT docs/diagram.png",
+            None,
+            None,
+            vec![],
+            vec![],
+            2,
+        )
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let run = env.wsx_json(&["workstream", "run", "--json"]);
+    assert_eq!(run["workstream"], ws);
+    assert_eq!(run["state"], "ready");
+    assert_eq!(run["title"], "Workstream fixture change");
+    assert_eq!(run["checks"], 2, "{run}");
+    assert_eq!(run["evidence"], 2, "{run}");
+    assert_eq!(run["knowledge"], 2, "{run}");
+
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let proposals = status["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 1);
+    let proposal = &proposals[0];
+    let proposal_id = proposal["id"].as_u64().unwrap();
+    assert_eq!(proposal["title"], "Workstream fixture change");
+    let checks = proposal["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0]["command"], "cargo test fixture");
+    assert_eq!(checks[0]["exit"], 0);
+    assert_eq!(checks[0]["output"], "fixture check passed");
+    assert_eq!(checks[1]["command"], "fixture lint");
+    assert_eq!(checks[1]["exit"], 1);
+    assert_eq!(checks[1]["output"], "fixture failure line");
+
+    let evidence = proposal["evidence"].as_array().unwrap();
+    assert_eq!(evidence.len(), 2);
+    assert_eq!(evidence[0]["kind"], "image");
+    assert_eq!(evidence[0]["path"], "docs/diagram.png");
+    assert_eq!(evidence[0]["caption"], "Fixture diagram");
+    assert_eq!(evidence[1]["kind"], "url");
+    assert_eq!(evidence[1]["path"], "https://example.invalid/plan");
+
+    let knowledge = proposal["knowledge"].as_array().unwrap();
+    assert_eq!(knowledge.len(), 2);
+    assert_eq!(
+        knowledge[0]["text"],
+        "The fixture keeps one evidence image in the repository."
+    );
+    assert_eq!(knowledge[1]["kind"], "episode");
+
+    let worktree = PathBuf::from(run["worktree"].as_str().unwrap());
+    assert!(worktree.join("hello.txt").is_file());
+    let evidence_dir = env
+        .root
+        .join("state/workstreams/data")
+        .join(&project_id)
+        .join("evidence")
+        .join(proposal_id.to_string());
+    let stored: Vec<PathBuf> = fs::read_dir(&evidence_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    assert_eq!(
+        fs::read(&stored[0]).unwrap(),
+        fs::read(worktree.join("docs/diagram.png")).unwrap()
+    );
+
+    let memory_log = env
+        .root
+        .join("state/workstreams/data")
+        .join(&project_id)
+        .join("memory/records.jsonl");
+    assert!(
+        !memory_log.exists(),
+        "pending proposal knowledge must not be active before landing"
+    );
+
+    let land = env.wsx_json(&[
+        "workstream",
+        "land",
+        &proposal_id.to_string(),
+        "--main",
+        "--json",
+    ]);
+    assert_eq!(land["proposal"]["state"], "landed");
+    assert_eq!(land["knowledge_applied"].as_array().unwrap().len(), 2);
+
+    let records: Vec<Value> = fs::read_to_string(&memory_log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let fact = records
+        .iter()
+        .find(|record| record["text"] == "The fixture keeps one evidence image in the repository.")
+        .expect("landed fact is applied to project memory");
+    assert_eq!(fact["kind"], "fact");
+    assert_eq!(fact["source"], format!("task:{proposal_id}"));
+    assert_eq!(fact["verified_by"], format!("task:{proposal_id}"));
+    assert!(fact["paths"]
+        .as_array()
+        .unwrap()
+        .contains(&Value::String("docs/diagram.png".into())));
+    let episode = records
+        .iter()
+        .find(|record| record["text"] == "The fixture workflow records short checks.")
+        .expect("landed episode is applied to project memory");
+    assert_eq!(episode["kind"], "episode");
+    assert!(episode.get("verified_by").is_none());
+}

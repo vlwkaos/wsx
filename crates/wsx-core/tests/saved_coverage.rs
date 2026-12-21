@@ -49,6 +49,12 @@ const OTHER: &[(&str, usize, &str)] = &[
         1,
         "a daemon lifecycle reason",
     ),
+    // Copied artifacts, not a wsx schema: the file keeps the worker's exact bytes.
+    (
+        "wsx-core/src/workstream/evidence.rs",
+        1,
+        "proposal evidence artifacts copied as-is into the unified data folder",
+    ),
     // Typed files with no row yet: each needs a sample, a fixture and a read test.
     (
         "wsx-core/src/media_store.rs",

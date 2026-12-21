@@ -6,7 +6,7 @@
   "daemon": [13750, 5500],
   "other": [500, 250],
   "terminal": [4500, 1500],
-  "tests (integration)": [0, 9000],
-  "web server": [11750, 750],
-  "wsx (rest)": [9250, 2250]
+  "tests (integration)": [0, 9250],
+  "web server": [12000, 750],
+  "wsx (rest)": [9500, 2250]
 }

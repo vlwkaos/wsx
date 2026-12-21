@@ -383,10 +383,32 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             };
             let outcome = state.land_proposal(proposal, target, pr, now)?;
             store.save(&mut state, now)?;
+            let applied = if outcome.proposal.state == wsx_core::workstream::ProposalState::Landed {
+                match wsx_core::workstream::knowledge::apply_landed(
+                    &project_id,
+                    &_name,
+                    &path,
+                    &outcome.proposal,
+                ) {
+                    Ok(report) => {
+                        for failure in &report.failed {
+                            eprintln!("wsx: workstream knowledge: {failure}");
+                        }
+                        report.applied
+                    }
+                    Err(error) => {
+                        eprintln!("wsx: workstream knowledge: {error:#}");
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
             if json {
                 print_json(&json!({
                     "proposal": outcome.proposal,
                     "knowledge": outcome.knowledge,
+                    "knowledge_applied": applied,
                 }))?;
             } else {
                 println!(

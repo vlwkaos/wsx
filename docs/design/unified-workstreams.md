@@ -90,6 +90,21 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 - **Worker workflow**: batch instructions follow context → plan → build → focused checks →
   review → knowledge, include the owner's configured workflow steps, and ask for a short
   `What changed` / `Verification` / `Left open` summary.
+- **Structured worker result**: the worker turn returns `title`, `summary`, `checks`
+  (`command`, `exit`, `timed_out`, `output`, `ms`), `evidence` (`kind`, committed relative `path`
+  or `url`, `caption`), `knowledge` (`fact`/`rule`/`episode`, one-sentence `text`) and `handoff`.
+  Claude returns it through `--json-schema`; Pi returns the same object in a `wsx-result` fenced
+  block, which is stripped from the human summary. The host persists these fields on the
+  proposal. File-backed evidence is copied from the worktree into
+  `workstreams/data/<project>/evidence/<proposal>/` and served to the web client at
+  `api/workstreams/<project>/proposals/<proposal>/evidence/<index>`; an image or diagram is shown
+  in the proposal sheet. Unknown or missing evidence paths, unrun checks and malformed result
+  fields never fail the batch.
+- **Knowledge activation**: a landed proposal's `knowledge` deltas are written to the project's
+  memory store (`fact`/`rule` verified by `task:<proposal>` with the proposal's changed paths,
+  `episode` unverified) automatically by both CLI and web land; pending, failed and open PR
+  proposals activate nothing. Attachment/evidence bytes and the proposal record remain together
+  under the unified store.
 
 ## CLI
 
