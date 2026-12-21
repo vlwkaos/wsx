@@ -36,6 +36,9 @@ impl HostJob {
             project.to_string(),
             "--json".to_string(),
         ];
+        if let Self::Run(_) = self {
+            args.push("--skip-migrated".to_string());
+        }
         if let Self::Run(Some(batch)) = self {
             args.push("--batch".to_string());
             args.push(batch.to_string());
@@ -227,7 +230,14 @@ mod tests {
         assert_eq!(next_job(&state), Some(HostJob::Run(None)));
         assert_eq!(
             HostJob::Run(None).args("demo"),
-            vec!["workstream", "run", "--project", "demo", "--json"]
+            vec![
+                "workstream",
+                "run",
+                "--project",
+                "demo",
+                "--json",
+                "--skip-migrated"
+            ]
         );
         let (outcome, _) = state.dispatch_batch(3);
         let batch = match outcome {
@@ -244,6 +254,7 @@ mod tests {
                 "--project",
                 "demo",
                 "--json",
+                "--skip-migrated",
                 "--batch",
                 &batch.to_string()
             ]

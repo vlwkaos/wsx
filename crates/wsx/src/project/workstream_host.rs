@@ -693,6 +693,7 @@ pub(crate) fn run_batch(
     project_name: &str,
     project_path: &Path,
     batch: Option<u64>,
+    skip_migrated: bool,
     json: bool,
 ) -> Result<()> {
     let now = now_ms();
@@ -716,7 +717,12 @@ pub(crate) fn run_batch(
             .context("batch disappeared")?;
         (ws.id, batch_id, found.prompt.clone())
     } else {
-        match state.dispatch_batch(now) {
+        let dispatched = if skip_migrated {
+            state.dispatch_batch_excluding_migrated(now)
+        } else {
+            state.dispatch_batch(now)
+        };
+        match dispatched {
             (
                 DispatchOutcome::Started {
                     workstream,

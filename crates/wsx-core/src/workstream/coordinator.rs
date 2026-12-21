@@ -368,6 +368,15 @@ impl ProjectState {
     /// One dispatch tick. Only one workstream may be Active; the selected workstream either
     /// continues the focused context or starts a parked one from grouped backlog items.
     pub fn dispatch(&mut self, now_ms: u64) -> DispatchOutcome {
+        self.dispatch_filtered(now_ms, false)
+    }
+
+    /// Dispatch without selecting legacy migrated queue items.
+    pub fn dispatch_excluding_migrated(&mut self, now_ms: u64) -> DispatchOutcome {
+        self.dispatch_filtered(now_ms, true)
+    }
+
+    fn dispatch_filtered(&mut self, now_ms: u64, skip_migrated: bool) -> DispatchOutcome {
         if let Some(active) = self.active {
             if self
                 .workstream(active)
@@ -378,7 +387,12 @@ impl ProjectState {
             self.active = None;
         }
         let focus = self.focus.and_then(|id| self.workstream(id).cloned());
-        let Some(chosen) = scheduler::next_item(self, focus.as_ref(), now_ms).cloned() else {
+        let chosen = if skip_migrated {
+            scheduler::next_item_without_migrated(self, focus.as_ref(), now_ms)
+        } else {
+            scheduler::next_item(self, focus.as_ref(), now_ms)
+        };
+        let Some(chosen) = chosen.cloned() else {
             return DispatchOutcome::Idle;
         };
 
@@ -1183,7 +1197,27 @@ fn build_batch_prompt(
 impl ProjectState {
     /// Convenience for hosts/tests: dispatch and return the rendered prompt when a batch started.
     pub fn dispatch_batch(&mut self, now_ms: u64) -> (DispatchOutcome, Option<String>) {
-        let outcome = self.dispatch(now_ms);
+        self.dispatch_batch_filtered(now_ms, false)
+    }
+
+    /// Dispatch without selecting legacy migrated queue items.
+    pub fn dispatch_batch_excluding_migrated(
+        &mut self,
+        now_ms: u64,
+    ) -> (DispatchOutcome, Option<String>) {
+        self.dispatch_batch_filtered(now_ms, true)
+    }
+
+    fn dispatch_batch_filtered(
+        &mut self,
+        now_ms: u64,
+        skip_migrated: bool,
+    ) -> (DispatchOutcome, Option<String>) {
+        let outcome = if skip_migrated {
+            self.dispatch_excluding_migrated(now_ms)
+        } else {
+            self.dispatch(now_ms)
+        };
         let prompt = match &outcome {
             DispatchOutcome::Started { prompt, .. } => Some(prompt.clone()),
             _ => None,

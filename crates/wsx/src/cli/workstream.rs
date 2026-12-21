@@ -141,13 +141,17 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
     let store = Store::open_existing(wsx_core::folders::state_dir())?;
     match command {
         super::WorkstreamCmd::Plan | super::WorkstreamCmd::Cutover { .. } => unreachable!(),
-        super::WorkstreamCmd::Run { batch } => {
+        super::WorkstreamCmd::Run {
+            batch,
+            skip_migrated,
+        } => {
             return crate::project::workstream_host::run_batch(
                 &store,
                 &project_id,
                 &_name,
                 &path,
                 batch,
+                skip_migrated,
                 json,
             )
         }

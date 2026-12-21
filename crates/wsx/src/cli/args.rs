@@ -183,6 +183,9 @@ pub enum WorkstreamCmd {
     Run {
         #[arg(long)]
         batch: Option<u64>,
+        /// Do not start legacy migrated queue items
+        #[arg(long)]
+        skip_migrated: bool,
     },
     /// Process pending Front owner messages with one Lead agent turn
     Lead,

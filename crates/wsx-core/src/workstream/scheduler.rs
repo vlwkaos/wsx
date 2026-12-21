@@ -4,7 +4,7 @@
 //! blindly FIFO: an owner's pin/priority and matching the focused workstream's topic/files/context
 //! come first; age supplies a bounded starvation boost.
 
-use super::model::{ItemPlacement, ProjectState, QueueItem, Workstream};
+use super::model::{ItemPlacement, ItemSource, ProjectState, QueueItem, Workstream};
 use crate::provider::{self, Compaction, ContextAction, ContextDecision, ContextLimits};
 use std::collections::HashSet;
 
@@ -81,6 +81,25 @@ pub fn next_item<'a>(
     focus: Option<&Workstream>,
     now_ms: u64,
 ) -> Option<&'a QueueItem> {
+    next_item_with(state, focus, now_ms, false)
+}
+
+/// Like `next_item`, ignoring legacy migrated queue items so automatic hosts do not replay old
+/// tasks while handling fresh work.
+pub fn next_item_without_migrated<'a>(
+    state: &'a ProjectState,
+    focus: Option<&Workstream>,
+    now_ms: u64,
+) -> Option<&'a QueueItem> {
+    next_item_with(state, focus, now_ms, true)
+}
+
+fn next_item_with<'a>(
+    state: &'a ProjectState,
+    focus: Option<&Workstream>,
+    now_ms: u64,
+    skip_migrated: bool,
+) -> Option<&'a QueueItem> {
     state
         .items
         .iter()
@@ -88,7 +107,7 @@ pub fn next_item<'a>(
             matches!(
                 item.placement,
                 ItemPlacement::Backlog { .. } | ItemPlacement::Queued { .. }
-            )
+            ) && !(skip_migrated && matches!(item.source, ItemSource::Migrated))
         })
         .max_by(|a, b| {
             score(a, focus, now_ms)
