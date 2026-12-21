@@ -90,6 +90,12 @@ pub(crate) fn routes() -> Table {
         .get("/api/workstreams", ws_projects)
         .get("/api/workstreams/{project}", ws_overview)
         .get("/api/workstreams/{project}/models", ws_models)
+        .post("/api/harness/login/opencode", ws_opencode_login_start)
+        .get("/api/harness/login/opencode", ws_opencode_login_status)
+        .post(
+            "/api/harness/login/opencode/cancel",
+            ws_opencode_login_cancel,
+        )
         .get("/api/workstreams/{project}/routines", ws_routines)
         .post(
             "/api/workstreams/{project}/routines/{name}/{action}",
@@ -112,6 +118,14 @@ pub(crate) fn routes() -> Table {
         .post(
             "/api/workstreams/{project}/proposals/{proposal}/land",
             ws_land,
+        )
+        .post(
+            "/api/workstreams/{project}/proposals/{proposal}/retry",
+            ws_proposal_retry,
+        )
+        .post(
+            "/api/workstreams/{project}/messages/{message}/retry",
+            ws_message_retry,
         )
         .post(
             "/api/workstreams/{project}/proposals/{proposal}/review",
@@ -2554,6 +2568,32 @@ async fn ws_evidence(
         .into_response())
 }
 
+async fn ws_opencode_login_start(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+) -> Outcome<Json<crate::workstreams::HarnessLoginReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    crate::workstreams::opencode_login_start().map(Json)
+}
+
+async fn ws_opencode_login_status(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+) -> Outcome<Json<crate::workstreams::HarnessLoginReply>> {
+    tasks_allowed(&app, false)?;
+    Ok(Json(crate::workstreams::opencode_login_status()))
+}
+
+async fn ws_opencode_login_cancel(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+) -> Outcome<Json<crate::workstreams::HarnessLoginReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    Ok(Json(crate::workstreams::opencode_login_cancel()))
+}
+
 async fn ws_models(
     State(app): State<Shared>,
     Paired(_): Paired,
@@ -2836,6 +2876,40 @@ async fn ws_land(
             proposal,
             &target,
             input.pr_url,
+            input.view,
+            input.companion_view,
+        )
+    })
+    .map(Json)
+}
+
+async fn ws_proposal_retry(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath((project, proposal)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::retry_proposal(&app, scope, proposal, input.view, input.companion_view)
+    })
+    .map(Json)
+}
+
+async fn ws_message_retry(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath((project, message)): UrlPath<(u64, u64)>,
+    Json(input): Json<WsActionInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        crate::workstreams::retry_lead_message(
+            &app,
+            scope,
+            message,
             input.view,
             input.companion_view,
         )

@@ -744,6 +744,7 @@ fn migrate_task(
             evidence_pruned: false,
             landed_commit: None,
             skills_read: vec![],
+            skills_picked: vec![],
         };
         state.proposals.push(proposal);
         state

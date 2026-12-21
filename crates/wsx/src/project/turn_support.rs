@@ -66,19 +66,7 @@ fn opencode_key_from(bin: &Path) -> Option<String> {
 }
 
 pub(crate) fn opencode_bin() -> Option<PathBuf> {
-    if let Some(configured) = std::env::var_os("WSX_OPENCODE_BIN").filter(|path| !path.is_empty()) {
-        return Some(PathBuf::from(configured));
-    }
-    let home = dirs::home_dir().map(|home| home.join(".opencode/bin/opencode"));
-    if let Some(path) = home.filter(|path| path.is_file()) {
-        return Some(path);
-    }
-    let found = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join("opencode"))
-            .find(|path| path.is_file())
-    });
-    found.or_else(|| Some(PathBuf::from("opencode")))
+    wsx_core::provider::opencode_bin()
 }
 
 /// `OPENCODE_API_KEY` from the process environment when present, else from the owner's

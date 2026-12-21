@@ -29,8 +29,9 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   it. Closing the loop stays explicit: mentions are peer messages, outcomes are written
   knowledge. Companions appear in lists only where one was opened.
 - **Workstream**: a durable topic with one adapter conversation, optional branch/worktree and
-  proposal history. It exists without a process or worktree while parked. One workstream may be
-  `Active` at a time.
+  proposal history. It exists without a process or worktree while parked. At most
+  `MAX_ACTIVE_LANES` (2) workstreams may be `Active` at a time in a project; host checks
+  additionally serialize machine-wide through a flock check slot.
 - **Queue item**: owner/peer/lead/migrated request in `Backlog { group }`, `Queued { workstream }`,
   `InBatch` or `Done`, namespaced by `owner_companion` (Front's daily queue is the unowned
   namespace). Scheduling stays project-global. The scheduler (`workstream::scheduler`) picks a context-affinity priority
@@ -43,8 +44,10 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Context policy** (`provider.rs`): provider descriptors own endpoint, key variable, account
   bucket, context window, compaction mode and cache TTL. Thresholds are
   `soft = min(500k, 60% window - reserve)`, `hard = min(800k, 80% window - reserve)`.
-  `Keep` continues the cached conversation; `Compact` asks a provider with native compaction to
-  compact at a batch boundary; `Renew` starts a fresh conversation from the workstream's
+  `Keep` continues the cached conversation; at `Compact` (soft) a lead/companion turn first
+  checkpoints a structured digest from the warm session into `ContextState.digest` and renews
+  from digest + recent tail, while a worker's every-batch structured `Handoff` is its
+  checkpoint; `Renew` starts a fresh conversation from the workstream's
   structured `Handoff` (returned with every batch result, no extra summarization call). Idle
   expiry never forces `Renew`: a resumed cold cache rewrites the same prefix a renewal would,
   but keeps the whole context — renewal is reserved for the hard limit. Front/transcript
@@ -94,6 +97,19 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   `wsx project stop` pauses automatic work until the owner's next message (which clears the stop
   marker). Migrated legacy queue items stay visible for explicit handling and are not started
   automatically by the web host.
+- **Verification loop and blocked work**: a worker result that fails host checks or misses a
+  configured review-skill read is sent back once in the same session with the defect named
+  (check-retry / review-proof), then fails the batch. A worker may instead end `blocked` with
+  one owner `question`: the workstream waits on the owner (`WaitingOwner`, items `Held`), the
+  question is posted in its chat, and the owner's next message there answers it. Failed
+  proposals and failed lead replies carry Retry actions that re-queue the same work/message.
+- **Progress**: adapter progress lines during a turn are persisted throttled (10s) as quiet
+  notice messages in the turn's conversation, so the open page shows work moving; they fold
+  into the activity row and never become bubbles.
+- **Harness sign-in**: the model picker shows per-harness sign-in state. OpenCode sign-in runs
+  in-page via the device flow (`POST /api/harness/login/opencode`, code + URL, polled status);
+  Pi sign-in (`/login` in a terminal) reaches launches through the linked `auth.json` in the
+  isolated Pi home; Claude sign-in stays in its config dir.
 - **Accounts, usage and waits**: lead and worker turns run through the existing adapter policy,
   share `wsx_core::agent` account records for usage limits, failed sign-ins and daily budgets,
   and check the account before launching. A limit, sign-in failure or budget overrun records the
@@ -223,6 +239,7 @@ isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSee
 1214) as an `opencode` adapter preset alongside Claude models, plus configured agents and custom
 pairs. Preset and configured hints carry the harness sign-in state found on this machine
 (environment key, credential file, or OpenCode database), so a missing login is visible in
-the picker before a turn fails on it; signing in itself still happens in the harness
-(`opencode auth login`, Pi `/login` in a terminal with the key exported to the wsx-web
-environment, Claude sign-in under its config dir).
+the picker before a turn fails on it. OpenCode sign-in itself happens in the page (device
+flow above); Pi signs in with `/login` in a terminal and launches read that `auth.json`
+(linked into the isolated Pi home, so refreshes write back); Claude signs in under its
+config dir in a terminal.

@@ -77,6 +77,22 @@ fn transcript_budget(agent: &wsx_core::workstream::AgentSpec) -> usize {
     (window / 8).clamp(24_000, 128_000) as usize
 }
 
+/// The digest object inside a checkpoint turn's reply, when it parses.
+fn parse_digest(text: &str) -> Option<String> {
+    let start = text.find('{')?;
+    let end = text.rfind('}')?;
+    if end < start {
+        return None;
+    }
+    let value: Value = serde_json::from_str(&text[start..=end]).ok()?;
+    value
+        .get("digest")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+}
+
 fn schema() -> Value {
     json!({
         "type": "object",
@@ -221,6 +237,11 @@ fn prompt(
     }
     let pending_ids: Vec<u64> = pending.iter().map(|message| message.id).collect();
     if fresh {
+        let digest = ctx_of(state, target).digest.trim();
+        if !digest.is_empty() {
+            out.push_str("Checkpoint digest of the earlier conversation:\n");
+            out.push_str(&format!("{digest}\n"));
+        }
         let history = front_transcript(
             state,
             &pending_ids,
@@ -502,10 +523,10 @@ pub(crate) fn lead_turn(
         ctx.generation = ctx.generation.saturating_add(1);
     }
     ctx_mut(&mut state, target).wait = None;
-    let fresh = ctx_of(&state, target).session_id.is_none();
-    let old_session = ctx_of(&state, target).session_id.clone();
-    let generation_at_start = ctx_of(&state, target).generation;
-    let mut prompt = prompt(&state, &pending, fresh, target, &agent);
+    let mut fresh = ctx_of(&state, target).session_id.is_none();
+    let mut old_session = ctx_of(&state, target).session_id.clone();
+    let mut generation_at_start = ctx_of(&state, target).generation;
+    let mut prompt_text = prompt(&state, &pending, fresh, target, &agent);
     if fresh {
         if let Some(context) = super::turn_support::memory_context(
             project_id,
@@ -514,8 +535,8 @@ pub(crate) fn lead_turn(
             &["**".to_string()],
             false,
         ) {
-            prompt.push_str("\n\n");
-            prompt.push_str(&context);
+            prompt_text.push_str("\n\n");
+            prompt_text.push_str(&context);
         }
     }
     let lead_folder = match target {
@@ -542,10 +563,66 @@ pub(crate) fn lead_turn(
         adapter_policy.role,
         None,
     );
-    let boundary = Boundary::manager(project_path, &lead_folder, policy)?
-        .adapter(&agent.adapter, None)
-        .reach(&agent.adapter, &agent.model, &[])
-        .skills(Some(&lead_folder));
+    let make_boundary = || {
+        Boundary::manager(project_path, &lead_folder, policy).map(|b| {
+            b.adapter(&agent.adapter, None)
+                .reach(&agent.adapter, &agent.model, &[])
+                .skills(Some(&lead_folder))
+        })
+    };
+    // ^ Soft-threshold checkpoint: while this session's prefix is still cache-warm, ask it
+    // for a structured digest (cheap cache reads), store it, and renew from digest + recent
+    // tail instead of a raw transcript slice. Any failure falls through to a normal turn.
+    if decision.action == ContextAction::Compact && old_session.is_some() {
+        let checkpoint = adapter_turn(
+            &agent.adapter,
+            &agent.model,
+            &agent.effort,
+            project_path,
+            make_boundary()?,
+            old_session.as_deref(),
+            ctx_of(&state, target).session_cost_micro_usd,
+            "Checkpoint this conversation now. Return JSON only: {\"digest\":\"...\"} with at most 1500 characters covering decisions made, open loops, the owner's preferences and any file paths that matter. No other text.",
+            None,
+            &format!("{}{}", instructions(), skills_note),
+            json,
+            None,
+        );
+        if let Ok(outcome) = checkpoint {
+            let _ = super::turn_support::spend_wait(
+                &agent.adapter,
+                &agent.model,
+                &outcome.usage,
+                now_ms(),
+            );
+            if !outcome.is_error {
+                if let Some(digest) = parse_digest(&outcome.text) {
+                    let ctx = ctx_mut(&mut state, target);
+                    ctx.digest = digest.chars().take(4_000).collect();
+                    ctx.session_id = None;
+                    ctx.tokens = 0;
+                    ctx.session_cost_micro_usd = 0;
+                    ctx.generation = ctx.generation.saturating_add(1);
+                    ctx.last_active_ms = now;
+                    fresh = true;
+                    old_session = None;
+                    generation_at_start = ctx.generation;
+                    prompt_text = prompt(&state, &pending, fresh, target, &agent);
+                    if let Some(context) = super::turn_support::memory_context(
+                        project_id,
+                        project_name,
+                        project_path,
+                        &["**".to_string()],
+                        false,
+                    ) {
+                        prompt_text.push_str("\n\n");
+                        prompt_text.push_str(&context);
+                    }
+                }
+            }
+        }
+    }
+    let boundary = make_boundary()?;
     let schema = (agent.adapter == "claude").then(schema);
     // Mark the pending messages as being handled before starting the long agent turn, so the
     // page shows working and a concurrent poll cannot queue them again. Reload after the turn
@@ -556,6 +633,11 @@ pub(crate) fn lead_turn(
         }
     }
     store.save(&mut state, now)?;
+    let recorder = super::workstream_host::progress_recorder(
+        store.clone(),
+        project_id.to_string(),
+        target.conversation(),
+    );
     let outcome = match adapter_turn(
         &agent.adapter,
         &agent.model,
@@ -564,10 +646,11 @@ pub(crate) fn lead_turn(
         boundary,
         old_session.as_deref(),
         ctx_of(&state, target).session_cost_micro_usd,
-        &prompt,
+        &prompt_text,
         schema,
         &format!("{}{}", instructions(), skills_note),
         json,
+        Some(&recorder),
     ) {
         Ok(outcome) => outcome,
         Err(error) => {
@@ -826,6 +909,16 @@ pub(crate) fn lead_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_digest_parses_from_a_noisy_reply() {
+        assert_eq!(
+            parse_digest("Here: {\"digest\":\"decided X; open Y\"} done").as_deref(),
+            Some("decided X; open Y")
+        );
+        assert_eq!(parse_digest("no json"), None);
+        assert_eq!(parse_digest("{\"other\":1}"), None);
+    }
 
     #[test]
     fn lead_prompt_includes_recent_front_history_and_only_waits_on_new_messages() {

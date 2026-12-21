@@ -254,6 +254,11 @@ pub struct ContextState {
     pub turns: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<ContextWait>,
+    /// Rolling checkpoint digest of the conversation so far, written while the session was
+    /// warm at the soft context threshold and fed (with a recent tail) to the next fresh
+    /// conversation instead of a raw transcript slice. Empty until the first checkpoint.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,6 +437,9 @@ pub struct Proposal {
     /// counting and review proof.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills_read: Vec<String>,
+    /// Skills the host picked for this batch (name/description scored against its words).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_picked: Vec<String>,
 }
 
 impl Proposal {
@@ -557,9 +565,12 @@ pub struct ProjectState {
     pub items: Vec<QueueItem>,
     #[serde(default)]
     pub proposals: Vec<Proposal>,
-    /// The one workstream with a running batch; at most one lane.
+    /// The first workstream with a running batch; `active_extra` holds any further lanes
+    /// (bounded concurrency, see coordinator MAX_ACTIVE_LANES).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active: Option<ObjectId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_extra: Vec<ObjectId>,
     /// Context-affinity focus: the workstream that last ran, used to prefer continuation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<ObjectId>,
@@ -582,6 +593,7 @@ impl ProjectState {
             items: Vec::new(),
             proposals: Vec::new(),
             active: None,
+            active_extra: Vec::new(),
             focus: None,
             next_id: 1,
             next_proposal_id: 1,
@@ -600,6 +612,17 @@ impl ProjectState {
         let id = self.next_proposal_id;
         self.next_proposal_id += 1;
         id
+    }
+
+    /// Every workstream currently holding a lane, primary first.
+    pub fn active_ids(&self) -> Vec<ObjectId> {
+        let mut ids: Vec<ObjectId> = self.active.into_iter().collect();
+        for id in &self.active_extra {
+            if !ids.contains(id) {
+                ids.push(*id);
+            }
+        }
+        ids
     }
 
     pub fn companion(&self, id: ObjectId) -> Option<&Companion> {

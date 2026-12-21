@@ -57,9 +57,10 @@ pub struct PiAgent {
     _home: LaunchHome,
 }
 
-/// Pi's own folder for one launch (`PI_CODING_AGENT_DIR`): only the owner's `models.json`, so
-/// their Pi settings, packages, keys and extensions are not loaded. Pi adds its own caches
-/// to it. ref: docs/local-model.md
+/// Pi's own folder for one launch (`PI_CODING_AGENT_DIR`): the owner's `models.json` (copied,
+/// so the local floor can extend it) and `auth.json` (linked, so `/login` works), but not
+/// their settings, packages or extensions. Pi adds its own caches to it.
+/// ref: docs/local-model.md
 struct LaunchHome(PathBuf);
 
 static HOMES: AtomicU64 = AtomicU64::new(0);
@@ -80,6 +81,14 @@ impl LaunchHome {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("cannot copy Pi's models.json"),
+        }
+        // ^ The owner's Pi login (`/login` OAuth in auth.json) must reach the isolated launch,
+        // or a terminal sign-in authenticates nothing Front can use. Linked, not copied, so a
+        // token refresh Pi writes lands back in the owner's file; the launch folder stays
+        // 0700 and the link dies with the agent.
+        let auth = source.join("auth.json");
+        if auth.is_file() {
+            let _ = std::os::unix::fs::symlink(&auth, home.0.join("auth.json"));
         }
         // ^ The local floor needs no entry in the owner's file.
         floor::add_provider(&home.0.join("models.json"), model)?;
@@ -553,6 +562,26 @@ fn progress_text(item: &Value) -> Option<(String, bool)> {
 #[cfg(test)]
 mod tests {
     use super::KEPT_ENV;
+
+    #[test]
+    fn launch_home_links_the_owner_pi_login() {
+        let root = std::env::temp_dir().join(format!("wsx-pi-home-{}", std::process::id()));
+        let source = root.join("source");
+        let parent = root.join("parent");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::write(source.join("auth.json"), "{\"opencode-go\":true}").unwrap();
+        let home =
+            super::LaunchHome::create(&source, "opencode-go/deepseek-v4.1-flash", &parent).unwrap();
+        let linked = home.0.join("auth.json");
+        assert!(linked.is_symlink(), "auth.json is linked, not copied");
+        assert_eq!(
+            std::fs::read_to_string(&linked).unwrap(),
+            "{\"opencode-go\":true}"
+        );
+        drop(home);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn every_named_provider_key_is_kept_for_its_model() {

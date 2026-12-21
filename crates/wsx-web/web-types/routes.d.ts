@@ -1,11 +1,14 @@
 // Written by crates/wsx-web/tests/types.rs from the server's Rust types; run it with UPDATE_TYPES=1 to rewrite.
 // Do not edit.
 
-import type { AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeId, AgentExchangeState, AgentState, Attachment, AuditAction, AuditLine, BuildInfo, Capability, Card, Choices, Command, CommandSource, Commands, Counts, DaemonState, DeviceInfo, Done, Empty, Entry, ExchangeView, FileList, FileRead, FileSaved, Folder, HistoryChanged, Item, Kind, Level, Link, ListView, NameView, Num, PageToken, PairCode, PairState, PaneId, Panel, PanelDoc, PanelInfo, PanelList, PanelRun, PanelScope, PanelStatus, PanelView, ProjectAdded, ProjectId, ProjectRef, ProjectRemoved, ProjectView, PushView, Question, QuestionOption, QuestionRequest, Queue, QueuedView, Reminder, Saved, SecretChallenge, SecretProject, SecretSaved, SecretValue, SecretsList, Section, Sent, ServerEvent, SessionAgent, SessionId, SessionInfo, SessionRemoved, SessionView, SiteInfo, Started, Submitted, Suggestion, Suggestions, Switch, TerminalInfo, Timeline, TimelineItem, TimelineKind, ToolCall, ToolStatus, Working, Workspace, WorkspaceSession, WorkstreamActionReply, WorkstreamLastMessage, WorkstreamModelOption, WorkstreamModelsReply, WorkstreamProjectSummary, WorkstreamProjectsReply, WorkstreamRoutineRow, WorkstreamRoutinesReply, WorkstreamStateReply, WorktreeId, WorktreeLoss, WorktreeRemoved, WorktreeView } from "./replies";
+import type { AgentExchangeAccess, AgentExchangeEvidence, AgentExchangeId, AgentExchangeState, AgentState, Attachment, AuditAction, AuditLine, BuildInfo, Capability, Card, Choices, Command, CommandSource, Commands, Counts, DaemonState, DeviceInfo, Done, Empty, Entry, ExchangeView, FileList, FileRead, FileSaved, Folder, HarnessLoginReply, HistoryChanged, Item, Kind, Level, Link, ListView, NameView, Num, PageToken, PairCode, PairState, PaneId, Panel, PanelDoc, PanelInfo, PanelList, PanelRun, PanelScope, PanelStatus, PanelView, ProjectAdded, ProjectId, ProjectRef, ProjectRemoved, ProjectView, PushView, Question, QuestionOption, QuestionRequest, Queue, QueuedView, Reminder, Saved, SecretChallenge, SecretProject, SecretSaved, SecretValue, SecretsList, Section, Sent, ServerEvent, SessionAgent, SessionId, SessionInfo, SessionRemoved, SessionView, SiteInfo, Started, Submitted, Suggestion, Suggestions, Switch, TerminalInfo, Timeline, TimelineItem, TimelineKind, ToolCall, ToolStatus, Working, Workspace, WorkspaceSession, WorkstreamActionReply, WorkstreamLastMessage, WorkstreamModelOption, WorkstreamModelsReply, WorkstreamProjectSummary, WorkstreamProjectsReply, WorkstreamRoutineRow, WorkstreamRoutinesReply, WorkstreamStateReply, WorktreeId, WorktreeLoss, WorktreeRemoved, WorktreeView } from "./replies";
 
 /** Method, path pattern and reply of each JSON route, most specific path first. */
 export type Routes = [
   ["POST", `api/workstreams/${string}/proposals/${string}/review`, WorkstreamActionReply],
+  ["POST", `api/harness/login/opencode/cancel`, HarnessLoginReply],
+  ["POST", `api/workstreams/${string}/proposals/${string}/retry`, WorkstreamActionReply],
+  ["POST", `api/workstreams/${string}/messages/${string}/retry`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/proposals/${string}/land`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/backlog`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/route`, WorkstreamActionReply],
@@ -13,6 +16,8 @@ export type Routes = [
   ["POST", `api/workstreams/${string}/companions`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/pin`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/routines/${string}/${string}`, WorkstreamRoutinesReply],
+  ["GET", `api/harness/login/opencode`, HarnessLoginReply],
+  ["POST", `api/harness/login/opencode`, HarnessLoginReply],
   ["GET", `api/workstreams/${string}/routines`, WorkstreamRoutinesReply],
   ["GET", `api/workstreams/${string}/models`, WorkstreamModelsReply],
   ["POST", `api/chat/${string}/queue/${string}/retry`, Queue],

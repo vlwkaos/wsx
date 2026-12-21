@@ -64,6 +64,7 @@ export type Folder = { path: string, name: string, git: boolean, branch: string 
  * The name of the project that already has this folder.
  */
 added: string | null, };
+export type HarnessLoginReply = { state: string, code?: string, url?: string, error?: string, };
 export type HistoryChanged = { session_id: number, };
 export type Item = { "kind": "gauge", label: string, used: Num, total: Num, unit: string | null, level: Level | null, } | { "kind": "stat", label: string, value: string, note: string | null, level: Level | null, } | { "kind": "table", columns: Array<string>, rows: Array<Array<string>>, links?: Array<Link>, } | { "kind": "list", items: Array<string>, level: Level | null, links?: Array<Link>, } | { "kind": "cards", title: string | null, items: Array<Card>, };
 export type Kind = "image" | "video" | "audio";

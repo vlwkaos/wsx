@@ -1065,6 +1065,16 @@ fn landing_removes_the_worktree_and_merged_branch() {
     let worktree = PathBuf::from(run["worktree"].as_str().unwrap());
     let branch = run["branch"].as_str().unwrap().to_string();
     assert!(worktree.is_dir());
+    let mid = env.wsx_json(&["workstream", "status", "--json"]);
+    assert!(
+        mid["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["kind"] == "notice"),
+        "live progress is persisted as a notice during the turn: {}",
+        mid["messages"]
+    );
 
     let land = env.wsx_json(&[
         "workstream",
@@ -1085,4 +1095,45 @@ fn landing_removes_the_worktree_and_merged_branch() {
     let status = env.wsx_json(&["workstream", "status", "--json"]);
     let saved = &status["workstreams"][0];
     assert!(saved["worktree"].is_null(), "{saved}");
+}
+
+#[test]
+fn blocked_worker_waits_on_the_owner_with_its_question() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    let agent = state.settings.default_agent.clone();
+    let ws = state.create_workstream(
+        "Needs an answer",
+        "Blocked worker",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "OWNERQ", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let run = env.wsx_json(&["workstream", "run", "--json"]);
+    assert_eq!(run["state"], "closed", "{run}");
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let saved = &status["workstreams"][0];
+    assert_eq!(saved["state"], "waiting_owner", "{saved}");
+    let item = &status["items"][0];
+    assert_eq!(item["placement"]["kind"], "held", "{item}");
+    assert!(
+        item["placement"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("layouts"),
+        "{item}"
+    );
 }

@@ -15,8 +15,8 @@ use wsx_core::routine::{self, Action, Counts, Response as RoutineResponse};
 use wsx_core::workstream::coordinator::{LandTarget, SwitchOutcome};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{
-    AgentSpec, Author, Conversation, ItemPlacement, Privacy, ProjectState, ProposalState, Store,
-    ThreadKey,
+    AgentSpec, Author, Conversation, ItemPlacement, MessageState, Privacy, ProjectState,
+    ProposalState, Store, ThreadKey, WorkstreamState,
 };
 
 const MAX_TEXT: usize = 60 * 1024;
@@ -921,6 +921,213 @@ fn hint_with_signin(adapter: &str, model: &str, hint: &str) -> String {
     }
 }
 
+#[derive(Clone, Serialize, TS)]
+pub struct HarnessLoginReply {
+    pub state: String,
+    #[ts(optional)]
+    pub code: Option<String>,
+    #[ts(optional)]
+    pub url: Option<String>,
+    #[ts(optional)]
+    pub error: Option<String>,
+}
+
+struct LoginState {
+    child: Option<std::process::Child>,
+    code: Option<String>,
+    url: Option<String>,
+    failed: Option<String>,
+    done: bool,
+}
+
+fn login_slot() -> &'static std::sync::Mutex<LoginState> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<LoginState>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| {
+        std::sync::Mutex::new(LoginState {
+            child: None,
+            code: None,
+            url: None,
+            failed: None,
+            done: false,
+        })
+    })
+}
+
+fn login_reply() -> HarnessLoginReply {
+    let slot = login_slot();
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(child) = guard.child.as_mut() {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let done = status.success();
+                let error = (!done).then(|| format!("sign-in process exited with {status}"));
+                guard.child = None;
+                guard.failed = error;
+                guard.done = done;
+                if done {
+                    guard.code = None;
+                    guard.url = None;
+                }
+            }
+            Ok(None) => {
+                return HarnessLoginReply {
+                    state: "waiting".into(),
+                    code: guard.code.clone(),
+                    url: guard.url.clone(),
+                    error: None,
+                };
+            }
+            Err(error) => {
+                guard.failed = Some(format!("{error}"));
+                guard.child = None;
+            }
+        }
+    }
+    let failed = guard.failed.clone();
+    HarnessLoginReply {
+        state: if failed.is_some() {
+            "failed".into()
+        } else if guard.done {
+            "done".into()
+        } else if guard.code.is_some() {
+            "waiting".into()
+        } else {
+            "idle".into()
+        },
+        code: guard.code.clone(),
+        url: guard.url.clone(),
+        error: failed,
+    }
+}
+
+/// Strip ANSI escapes from one login output line (the CLI draws a spinner).
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out.trim().to_string()
+}
+
+/// Start OpenCode's device sign-in (`opencode auth login opencode --method device`): it
+/// prints a code and URL, then waits. The reply carries them once its output lands.
+pub fn opencode_login_start() -> Outcome<HarnessLoginReply> {
+    {
+        let mut guard = login_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(child) = guard.child.as_mut() {
+            if child.try_wait().ok().flatten().is_none() {
+                return Ok(HarnessLoginReply {
+                    state: "waiting".into(),
+                    code: guard.code.clone(),
+                    url: guard.url.clone(),
+                    error: None,
+                });
+            }
+        }
+        guard.failed = None;
+        guard.done = false;
+        guard.code = None;
+        guard.url = None;
+        let bin = provider::opencode_bin()
+            .ok_or_else(|| Fault::new(409, "no_opencode", "the opencode CLI is not installed"))?;
+        let mut child = std::process::Command::new(&bin)
+            .args(["auth", "login", "opencode", "--method", "device"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|error| {
+                Fault::new(409, "login_spawn", format!("cannot start sign-in: {error}"))
+            })?;
+        let stdout = child.stdout.take();
+        guard.child = Some(child);
+        drop(guard);
+        if let Some(stdout) = stdout {
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                let reader = std::io::BufReader::new(stdout);
+                for line in reader.lines().take(200) {
+                    let Ok(line) = line else { break };
+                    let clean = strip_ansi(&line);
+                    let mut found_code = None;
+                    let mut found_url = None;
+                    if let Some(at) = clean.find("user_code=") {
+                        let rest = &clean[at + "user_code=".len()..];
+                        found_code = Some(
+                            rest.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+                                .next()
+                                .unwrap_or("")
+                                .to_string(),
+                        );
+                        if let Some(start) = clean.find("https://") {
+                            found_url = Some(
+                                clean[start..]
+                                    .split_whitespace()
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim_end_matches(['.', ',', ')'])
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    if clean.contains("Enter code:") {
+                        found_code = clean
+                            .split("Enter code:")
+                            .nth(1)
+                            .map(|t| t.trim().to_string());
+                    }
+                    if found_code.is_some() || found_url.is_some() {
+                        let mut guard = login_slot().lock().unwrap_or_else(|e| e.into_inner());
+                        if found_code.is_some() {
+                            guard.code = found_code;
+                        }
+                        if found_url.is_some() {
+                            guard.url = found_url;
+                        }
+                    }
+                }
+            });
+        }
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    Ok(login_reply())
+}
+
+pub fn opencode_login_status() -> HarnessLoginReply {
+    login_reply()
+}
+
+pub fn opencode_login_cancel() -> HarnessLoginReply {
+    let slot = login_slot();
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut child) = guard.child.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    guard.code = None;
+    guard.url = None;
+    guard.failed = None;
+    guard.done = false;
+    HarnessLoginReply {
+        state: "idle".into(),
+        code: None,
+        url: None,
+        error: None,
+    }
+}
+
 pub fn models() -> WorkstreamModelsReply {
     let mut presets: Vec<WorkstreamModelOption> = MODEL_PRESETS
         .iter()
@@ -1035,6 +1242,135 @@ pub fn routine_act(
     };
     sent.map_err(|error| Fault::new(409, "routine_refused", error.to_string()))?;
     routines(app, scope)
+}
+
+/// Re-queue a failed proposal's batch items so the lane runs them again on the
+/// workstream's current agent. The failed proposal stays as the record of the attempt.
+pub fn retry_proposal(
+    app: &App,
+    scope: &Scope,
+    proposal: u64,
+    view: Option<u64>,
+    view_companion: Option<u64>,
+) -> Outcome<WorkstreamActionReply> {
+    let store = store()?;
+    let now = now_ms();
+    let mut state = load(scope)?.ok_or_else(|| {
+        Fault::new(
+            409,
+            "workstream_store",
+            "no workstream state for the project",
+        )
+    })?;
+    let failed = state.proposal(proposal).ok_or_else(Fault::not_found)?;
+    if failed.state != ProposalState::Failed {
+        return Err(Fault::new(
+            409,
+            "not_failed",
+            "only a failed proposal can be retried",
+        ));
+    }
+    let (workstream_id, item_ids) = {
+        let p = state.proposal(proposal).expect("checked");
+        let batch = state
+            .workstream(p.workstream)
+            .and_then(|ws| ws.batches.iter().find(|b| b.id == p.batch));
+        (
+            p.workstream,
+            batch.map(|b| b.item_ids.clone()).unwrap_or_default(),
+        )
+    };
+    if item_ids.is_empty() {
+        return Err(Fault::new(
+            409,
+            "nothing_to_retry",
+            "the failed batch held no items",
+        ));
+    }
+    for id in &item_ids {
+        if let Some(item) = state.item_mut(*id) {
+            item.placement = ItemPlacement::Queued {
+                workstream: workstream_id,
+            };
+            item.updated_ms = now;
+        }
+    }
+    if let Some(ws) = state.workstream_mut(workstream_id) {
+        if ws.state != WorkstreamState::Active {
+            ws.state = WorkstreamState::Queued;
+        }
+        ws.context.wait = None;
+        ws.updated_ms = now;
+    }
+    save(&store, &mut state, now)?;
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        None,
+        None,
+        Some(proposal),
+    )
+}
+
+/// Re-queue the owner message a failed lead turn consumed, so the next lead turn answers it
+/// again on the current model. The error reply stays in the transcript as history.
+pub fn retry_lead_message(
+    app: &App,
+    scope: &Scope,
+    message: u64,
+    view: Option<u64>,
+    view_companion: Option<u64>,
+) -> Outcome<WorkstreamActionReply> {
+    let store = store()?;
+    let now = now_ms();
+    let mut state = load(scope)?.ok_or_else(|| {
+        Fault::new(
+            409,
+            "workstream_store",
+            "no workstream state for the project",
+        )
+    })?;
+    let failed = state.message(message).ok_or_else(Fault::not_found)?;
+    if failed.author != Author::Lead || !failed.body.starts_with("I couldn't answer:") {
+        return Err(Fault::new(
+            409,
+            "not_failed",
+            "only a failed lead reply can be retried",
+        ));
+    }
+    let owner_id = failed.reply_to.ok_or_else(|| {
+        Fault::new(
+            409,
+            "nothing_to_retry",
+            "the failed reply answers no single message",
+        )
+    })?;
+    match state.messages.iter_mut().find(|m| m.id == owner_id) {
+        Some(m) if m.author == Author::Owner => {
+            m.state = MessageState::Queued;
+        }
+        _ => {
+            return Err(Fault::new(
+                409,
+                "nothing_to_retry",
+                "the answered message is gone",
+            ))
+        }
+    }
+    save(&store, &mut state, now)?;
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        Some(message),
+        None,
+        None,
+    )
 }
 
 pub fn route_item(

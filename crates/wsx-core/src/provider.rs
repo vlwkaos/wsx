@@ -150,6 +150,24 @@ pub fn for_model(adapter: &str, model: &str) -> Option<&'static Provider> {
         .find(|provider| provider.id == id && (provider.adapter == adapter || adapter == "claude"))
 }
 
+/// The OpenCode CLI binary: `WSX_OPENCODE_BIN`, else `~/.opencode/bin/opencode`, else the
+/// first `opencode` on `PATH`, else the bare name (the spawn reports it missing).
+pub fn opencode_bin() -> Option<std::path::PathBuf> {
+    if let Some(configured) = std::env::var_os("WSX_OPENCODE_BIN").filter(|path| !path.is_empty()) {
+        return Some(std::path::PathBuf::from(configured));
+    }
+    let home = dirs::home_dir().map(|home| home.join(".opencode/bin/opencode"));
+    if let Some(path) = home.filter(|path| path.is_file()) {
+        return Some(path);
+    }
+    let found = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("opencode"))
+            .find(|path| path.is_file())
+    });
+    found.or_else(|| Some(std::path::PathBuf::from("opencode")))
+}
+
 /// Descriptor by provider id (used by boundaries that already know the provider).
 pub fn by_id(id: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|provider| provider.id == id)

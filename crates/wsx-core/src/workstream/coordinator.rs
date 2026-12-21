@@ -87,6 +87,11 @@ pub struct BatchResult {
     /// Skills the host observed the worker read during the batch.
     #[allow(dead_code)]
     pub skills_read: Vec<String>,
+    /// Skills the host picked for this batch before the turn.
+    pub skills_picked: Vec<String>,
+    /// The worker stopped on a question only the owner can answer (its `question`): the
+    /// workstream waits on the owner and the batch items are held, not done or failed.
+    pub blocked: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +100,10 @@ pub struct LandOutcome {
     /// Knowledge records that may now become active because the proposal landed.
     pub knowledge: Vec<KnowledgeDelta>,
 }
+
+/// Bounded worker lanes: at most this many batches run at once in a project. Checks have
+/// their own machine-wide slot in the host; turns are the scarce resource this bounds.
+pub const MAX_ACTIVE_LANES: usize = 2;
 
 fn first_line_title(body: &str) -> String {
     let line = body.lines().next().unwrap_or("").trim();
@@ -147,6 +156,15 @@ impl ProjectState {
             self.workstream(workstream).is_some(),
             "unknown workstream {workstream}"
         );
+        // ^ An owner message in this chat answers its held (blocked) items: they are done.
+        for item in self.items.iter_mut() {
+            if item.target == Some(workstream)
+                && matches!(item.placement, ItemPlacement::Held { .. })
+            {
+                item.placement = ItemPlacement::Done;
+                item.updated_ms = now_ms;
+            }
+        }
         let message_id = self.next_message_id();
         self.messages.push(Message {
             id: message_id,
@@ -469,14 +487,19 @@ impl ProjectState {
     }
 
     fn dispatch_filtered(&mut self, now_ms: u64, skip_migrated: bool) -> DispatchOutcome {
-        if let Some(active) = self.active {
-            if self
-                .workstream(active)
-                .is_some_and(|ws| ws.state == WorkstreamState::Active)
-            {
-                return DispatchOutcome::LaneBusy { active };
-            }
-            self.active = None;
+        // ^ Prune lanes whose workstream is no longer Active, then apply the bound.
+        let alive: Vec<ObjectId> = self
+            .active_ids()
+            .into_iter()
+            .filter(|id| {
+                self.workstream(*id)
+                    .is_some_and(|ws| ws.state == WorkstreamState::Active)
+            })
+            .collect();
+        self.active = alive.first().copied();
+        self.active_extra = alive.iter().skip(1).copied().collect();
+        if alive.len() >= MAX_ACTIVE_LANES {
+            return DispatchOutcome::LaneBusy { active: alive[0] };
         }
         let focus = self.focus.and_then(|id| self.workstream(id).cloned());
         let chosen = if skip_migrated {
@@ -625,7 +648,11 @@ impl ProjectState {
                 item.updated_ms = now_ms;
             }
         }
-        self.active = Some(target);
+        if self.active.is_none() {
+            self.active = Some(target);
+        } else if !self.active_extra.contains(&target) {
+            self.active_extra.push(target);
+        }
         self.focus = Some(target);
         DispatchOutcome::Started {
             workstream: target,
@@ -737,12 +764,18 @@ impl ProjectState {
             .unwrap_or(batch_prompt_title);
         let state = if result.failed.is_some() {
             ProposalState::Failed
+        } else if result.blocked.is_some() {
+            ProposalState::Closed
         } else if ws_agent_level < required_level {
             ProposalState::PendingReview
         } else {
             ProposalState::Ready
         };
-        let summary = result.failed.clone().unwrap_or(result.summary.clone());
+        let summary = result
+            .blocked
+            .clone()
+            .or_else(|| result.failed.clone())
+            .unwrap_or_else(|| result.summary.clone());
         let proposal = Proposal {
             id: proposal_id,
             workstream: ws_id,
@@ -768,6 +801,7 @@ impl ProjectState {
             evidence_pruned: false,
             landed_commit: None,
             skills_read: result.skills_read.clone(),
+            skills_picked: result.skills_picked.clone(),
         };
         self.proposals.push(proposal);
         let has_more = self
@@ -776,7 +810,9 @@ impl ProjectState {
             .any(|item| matches!(item.placement, ItemPlacement::Queued { workstream } if workstream == ws_id));
         if let Some(ws) = self.workstream_mut(ws_id) {
             ws.proposals.push(proposal_id);
-            ws.state = if has_more {
+            ws.state = if result.blocked.is_some() {
+                WorkstreamState::WaitingOwner
+            } else if has_more {
                 WorkstreamState::Queued
             } else {
                 WorkstreamState::Idle
@@ -810,12 +846,23 @@ impl ProjectState {
             .collect::<Vec<_>>()
         {
             if let Some(item) = self.item_mut(id) {
-                item.placement = ItemPlacement::Done;
+                item.placement = match &result.blocked {
+                    Some(question) => ItemPlacement::Held {
+                        reason: question.lines().next().unwrap_or("").trim().to_string(),
+                    },
+                    None => ItemPlacement::Done,
+                };
                 item.updated_ms = now_ms;
             }
         }
         if self.active == Some(ws_id) {
-            self.active = None;
+            self.active = if self.active_extra.is_empty() {
+                None
+            } else {
+                Some(self.active_extra.remove(0))
+            };
+        } else {
+            self.active_extra.retain(|id| *id != ws_id);
         }
         self.focus = Some(ws_id);
         Ok(Completion {
@@ -1448,7 +1495,17 @@ mod tests {
         assert!(prompt.contains("add login"));
         assert!(prompt.contains("and add refresh"));
         assert!(!prompt.contains("fix invoice"));
-        assert_eq!(state.dispatch(11), DispatchOutcome::LaneBusy { active: ws });
+        // ^ A second lane starts the unrelated workstream; a third dispatch finds both busy.
+        assert!(matches!(
+            state.dispatch(11),
+            DispatchOutcome::Started { workstream, .. } if workstream == ws2
+        ));
+        let ws3 =
+            state.create_workstream("Third", "Third work", default_agent(), Privacy::Public, 0);
+        state
+            .owner_message_workstream(ws3, "third thing", None, None, vec![], vec![], 12)
+            .unwrap();
+        assert_eq!(state.dispatch(12), DispatchOutcome::LaneBusy { active: ws });
         let batch = state
             .workstream(ws)
             .unwrap()

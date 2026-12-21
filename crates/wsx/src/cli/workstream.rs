@@ -382,6 +382,8 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                     wait: None,
                     failed,
                     skills_read: vec![],
+                    skills_picked: vec![],
+                    blocked: None,
                 },
                 now,
             )?;

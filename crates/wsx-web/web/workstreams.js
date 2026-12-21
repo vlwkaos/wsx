@@ -252,7 +252,7 @@ function FoldMarkdown({ text, files, relative, limit = 1200, prose = true }) {
 // A message of the unified conversation as the chat design system draws it: owner on the right,
 // the lead and chats on the left, grouped runs with one author line and one time, markdown for
 // replies, long updates folded behind Details, attachments and a quote when it replies.
-function MessageBubble({ row, isNew, relative }) {
+function MessageBubble({ row, isNew, relative, onRetry }) {
   const out = row.owner;
   const quote = row.reply_to && row.quoteLine
     ? html`<${Quote} quote=${row.quoteLine} id=${row.message.id === row.reply_to.id ? null : row.reply_to.id} />`
@@ -287,6 +287,7 @@ function MessageBubble({ row, isNew, relative }) {
       first=${row.first} last=${row.last} time=${clock(row.at)} attrs=${attrs}
       author=${author} head=${row.status ? html`<p class="bubble-tag">${row.status}</p>` : null}>
       ${body}
+      ${row.lead_error && onRetry && can("task_act") && html`<div class="bubble-actions"><button class="button button-sm" type="button" onClick=${() => onRetry(row.message.id)}>Retry</button></div>`}
       <${Attachments} files=${row.attachments} />
     <//>`;
 }
@@ -358,6 +359,7 @@ function ProposalCard({ proposal, busy, labels, onOpen, onAction }) {
       </div>
       <div class="bubble-actions">
         <button class="button button-sm" type="button" onClick=${() => onOpen(proposal.id)}>Details</button>
+        ${state === "failed" && html`<button class="button button-sm" type="button" disabled=${busy || !can("task_act")} onClick=${() => onAction(proposal.id, "retry", {})}>Retry</button>`}
         ${state === "ready" && html`<button class="button button-sm" type="button" disabled=${busy || !can("task_act")} onClick=${() => onAction(proposal.id, "land", { target: "main" })}>Land</button>`}
         ${state === "pending_review" && html`
           <button class="button button-sm" type="button" disabled=${busy || !can("task_act")} onClick=${() => onAction(proposal.id, "review", { level: proposal.required_level ?? 1, accepted: true })}>Accept</button>
@@ -439,6 +441,10 @@ function ProposalSheet({ proposal, busy, labels, project, onClose, onAction }) {
         </header>
         <div class="scroll task-body">
           ${facts && html`<p class="note">${facts}</p>`}
+          ${proposal.state === "failed" && can("task_act") && html`
+            <div class="actions" role="group" aria-label="Proposal actions">
+              <button class="button button-sm" type="button" disabled=${busy} onClick=${() => onAction(proposal.id, "retry", {})}>Retry batch</button>
+            </div>`}
           ${proposal.summary && html`
             <section class="task-section" aria-label="Summary">
               <h2 class="task-heading">Summary</h2>
@@ -694,6 +700,26 @@ function ModelDialog({ project, target, companion = null, current, onClose, onAp
   useEffect(() => {
     api(`api/workstreams/${project}/models`).then((answer) => setModels(answer), () => setModels({ presets: [], configured: [] }));
   }, [project]);
+  const [login, setLogin] = useState(/** @type {any} */ (null));
+  useEffect(() => {
+    if (login?.state !== "waiting") return undefined;
+    const timer = setInterval(() => {
+      api("api/harness/login/opencode").then((answer) => {
+        setLogin(answer);
+        if (answer?.state === "done") {
+          api(`api/workstreams/${project}/models`).then((m) => setModels(m), () => {});
+        }
+      }, () => {});
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [login?.state, project]);
+  const startLogin = async () => {
+    try {
+      setLogin(await api("api/harness/login/opencode", { method: "POST" }));
+    } catch (failure) {
+      setError(messageOf(failure));
+    }
+  };
   const apply = async (next) => {
     if (!next?.adapter || !next?.model) {
       setError("A model needs both adapter and model.");
@@ -739,6 +765,12 @@ function ModelDialog({ project, target, companion = null, current, onClose, onAp
             </button>`;
         })}
       </div>
+      <div class="note">Sign-in: OpenCode can sign in here; Pi signs in with /login in a terminal (wsx picks it up); Claude signs in under its config dir in a terminal.</div>
+      ${login?.state === "waiting" && html`<p class="note">Open ${login.url ? html`<a href=${login.url} target="_blank" rel="noreferrer">${login.url}</a>` : "the OpenCode link"}${login.code ? html` and enter <b>${login.code}</b>` : ""}, then wait here…</p>`}
+      ${login?.state === "done" && html`<p class="note">Signed in to OpenCode.</p>`}
+      ${login?.state === "failed" && html`<p class="error" role="alert">${login.error ?? "Sign-in failed."}</p>`}
+      ${login?.state !== "waiting" && html`<div class="actions"><button class="button button-sm" type="button" onClick=${startLogin}>Sign in to OpenCode</button></div>`}
+      ${login?.state === "waiting" && html`<div class="actions"><button class="button button-sm" type="button" onClick=${async () => { try { setLogin(await api("api/harness/login/opencode/cancel", { method: "POST" })); } catch {} }}>Cancel sign-in</button></div>`}
       <label class="check-row">
         <input type="checkbox" checked=${custom} onChange=${(event) => setCustom(event.target.checked)} />
         <span>Use a custom adapter and model</span>
@@ -1215,6 +1247,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
         if (item) {
           const placement = item.placement?.kind;
           if (placement === "in_batch") status = "Working";
+          else if (placement === "held") status = "Waiting for you";
           else if (placement === "backlog") status = "In backlog";
           else if (placement !== "done") status = "Queued";
         } else if (message.state === "queued") {
@@ -1244,6 +1277,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
         reply_to: replyToMessage ?? null,
         quoteLine: firstLine(replyToMessage?.body ?? ""),
         speaker: owner ? "owner" : (message.author?.kind === "lead" || message.author?.kind === "worker" ? "manager" : "peer"),
+        lead_error: message.author?.kind === "lead" && String(message.body ?? "").startsWith("I couldn't answer:"),
         status,
       };
     });
@@ -1367,7 +1401,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
         onAction=${(id, action, body) => onProposalAction(id, action, body)} />`
     : row.kind === "activity"
       ? html`<${ActivityRow} key=${row.key} row=${row} />`
-      : html`<${MessageBubble} key=${row.key} row=${row} isNew=${isNew} relative=${relative} />`;
+      : html`<${MessageBubble} key=${row.key} row=${row} isNew=${isNew} relative=${relative} onRetry=${(id) => run(`messages/${id}/retry`, {})} />`;
   const show = useRowNodes(timeline.rows, { ready, place, context: `${place}|${busy}|${can("task_act")}|${relative}`, draw });
 
   if (!data) {
@@ -1399,6 +1433,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null 
       ${tray === "proposals" && html`
         ${openProposals.slice().sort((a, b) => Number(needsProposal(b)) - Number(needsProposal(a)) || (b.id ?? 0) - (a.id ?? 0)).map((proposal) => {
           const actions = can("task_act") && html`
+            ${proposal.state === "failed" && html`<button class="button button-sm" type="button" disabled=${busy} onClick=${() => onProposalAction(proposal.id, "retry", {})}>Retry</button>`}
             ${proposal.state === "ready" && html`<button class="button button-sm" type="button" disabled=${busy} onClick=${() => onProposalAction(proposal.id, "land", { target: "main" })}>Land</button>`}
             ${proposal.state === "pending_review" && html`
               <button class="button button-sm" type="button" disabled=${busy} onClick=${() => onProposalAction(proposal.id, "review", { level: proposal.required_level ?? 1, accepted: true })}>Accept</button>

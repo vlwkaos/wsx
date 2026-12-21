@@ -152,6 +152,15 @@ fn worker_schema() -> Value {
                 "type": "string",
                 "description": "Optional short proposal title, at most 120 characters."
             },
+            "status": {
+                "type": "string",
+                "enum": ["done", "blocked"],
+                "description": "blocked only when one question only the owner can answer stops the work."
+            },
+            "question": {
+                "type": "string",
+                "description": "The one owner question when status is blocked; empty otherwise."
+            },
             "summary": {
                 "type": "string",
                 "description": "Concise human summary under the headings What changed, Verification and Left open."
@@ -224,7 +233,8 @@ fn result_guide(adapter: &str) -> String {
          - checks: every focused check you actually ran, with command, exit code, short output and duration; omit checks you did not run;\n\
          - evidence: screenshots, diagrams, logs or URLs worth showing the owner; commit file artifacts and use repository-relative paths (or kind url for http(s) links);\n\
          - knowledge: durable facts, rules or episodes this change establishes, one short sentence each; the host activates them when the proposal lands;\n\
-         - handoff: goal, decisions, files, left_open and next_steps for a fresh conversation.\n\
+         - handoff: goal, decisions, files, left_open and next_steps for a fresh conversation;\n\
+         - status/question: set status blocked and question to the single question only the owner can answer when the work cannot continue without it; the host then waits on the owner instead of failing.\n\
          {format}\n"
     )
 }
@@ -239,10 +249,9 @@ fn instructions(
     let adapter = ws.agent.adapter.as_str();
     format!(
         "You are a workstream worker on branch {branch} working in this repository worktree. \
-         Nobody reads your terminal, so work without asking questions. Make the changes needed \
+         Nobody reads your terminal, so work without asking questions in chat. Make the changes needed \
          for every requirement in this batch, build and test what you change, and commit every \
-         change with git before you finish. If you cannot continue, stop and explain what blocked \
-         you in your final message. Project: {}. Workstream: {}.\n{}{}{}{}",
+         change with git before you finish. If you cannot continue without the owner's answer to\n         one question, set status blocked with that question instead of guessing. Project: {}. Workstream: {}.\n{}{}{}{}",
         ws.goal,
         ws.title,
         profile_note,
@@ -265,6 +274,50 @@ pub(crate) struct TurnOutcome {
     pub skills_read: Vec<String>,
 }
 
+/// A throttled progress recorder: every few seconds the host persists the agent's latest
+/// progress line as a quiet notice in its conversation, so the open page shows work moving
+/// instead of a static typing bubble for the whole turn. Failures are silent; the turn's own
+/// result is the record that matters.
+pub(crate) fn progress_recorder(
+    store: Store,
+    project_id: String,
+    conversation: wsx_core::workstream::Conversation,
+) -> impl Fn(&str) + Sync + Send {
+    let last = std::sync::Arc::new(std::sync::Mutex::new(
+        std::time::Instant::now() - std::time::Duration::from_secs(60),
+    ));
+    move |text: &str| {
+        let mut slot = last.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.elapsed() < std::time::Duration::from_secs(10) {
+            return;
+        }
+        *slot = std::time::Instant::now();
+        drop(slot);
+        let now = now_ms();
+        let Ok(Some(mut state)) = store.load(&project_id) else {
+            return;
+        };
+        let body: String = text.chars().take(200).collect();
+        if body.trim().is_empty() {
+            return;
+        }
+        let id = state.alloc_id();
+        state.messages.push(wsx_core::workstream::Message {
+            id,
+            conversation,
+            author: wsx_core::workstream::Author::System,
+            body,
+            created_ms: now,
+            thread: None,
+            reply_to: None,
+            kind: wsx_core::workstream::MessageKind::Notice,
+            state: wsx_core::workstream::MessageState::Answered,
+            attachments: vec![],
+        });
+        let _ = store.save(&mut state, now);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adapter_turn(
     adapter: &str,
@@ -278,6 +331,7 @@ pub(crate) fn adapter_turn(
     schema: Option<serde_json::Value>,
     instructions: &str,
     json: bool,
+    on_progress: Option<&(dyn Fn(&str) + Sync + Send)>,
 ) -> Result<TurnOutcome> {
     let mut launch = Launch::new(cwd, boundary, model, instructions.to_string());
     launch.effort = effort.to_string();
@@ -346,6 +400,9 @@ pub(crate) fn adapter_turn(
             Some(AgentLine::Progress { text, .. }) => {
                 if !json {
                     eprintln!("{text}");
+                }
+                if let Some(progress) = on_progress {
+                    progress(&text);
                 }
             }
             Some(AgentLine::Result(turn)) => result = Some(*turn),
@@ -449,6 +506,7 @@ fn normalize_evidence_path(raw: &str, worktree: &Path) -> Option<String> {
 
 #[derive(Default)]
 struct StructuredResult {
+    blocked: Option<String>,
     summary: Option<String>,
     title: Option<String>,
     checks: Vec<CheckResult>,
@@ -601,7 +659,18 @@ fn parse_structured(value: &Value, worktree: &Path) -> StructuredResult {
                 || !handoff.left_open.is_empty()
                 || !handoff.next_steps.is_empty()
         });
+    let blocked = {
+        let question = string_field(Some(value), "question");
+        let status_blocked = string_field(Some(value), "status")
+            .is_some_and(|status| status.eq_ignore_ascii_case("blocked"));
+        match (status_blocked, question) {
+            (_, Some(q)) if !q.trim().is_empty() => Some(q),
+            (true, _) => Some(summary.clone().unwrap_or_else(|| "blocked".into())),
+            _ => None,
+        }
+    };
     StructuredResult {
+        blocked,
         summary,
         title,
         checks,
@@ -666,6 +735,102 @@ fn parse_worker_result(outcome: &TurnOutcome, worktree: &Path) -> StructuredResu
 /// the results (empty when none are configured) and, when any failed or timed out, the words
 /// for the failed proposal. A check the host cannot run at all (shell missing) counts failed.
 /// ref: docs/tasks.md "Checks, revisions and report"
+/// Score the served skills' names and openings against the batch prompt's words and pick
+/// the few that fit; the host records the pick so a use is counted from the pick and the
+/// read alike. Deterministic word overlap, no model call.
+fn pick_skills(runtime: &Path, prompt: &str) -> Vec<String> {
+    fn words(text: &str) -> std::collections::HashSet<String> {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .filter(|w| w.len() > 2)
+            .map(|w| w.to_ascii_lowercase())
+            .collect()
+    }
+    let prompt_words = words(prompt);
+    let mut scored: Vec<(usize, String)> = Vec::new();
+    for base in ["skills", "project-skills"] {
+        let dir = runtime.join("skills-plugin").join(base);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let Ok(mut text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else {
+                continue;
+            };
+            text.truncate(600);
+            let score = words(&format!("{name} {text}"))
+                .intersection(&prompt_words)
+                .count();
+            if score > 0 {
+                scored.push((score, name));
+            }
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().take(3).map(|(_, name)| name).collect()
+}
+
+/// The skills the configured `review` workflow step names (`owner:<name>`), whose read is
+/// the review proof. Empty when no review step names one.
+fn review_skill_names(project_path: &Path) -> Vec<String> {
+    let Ok((_, steps)) = wsx_core::config::workflow::workflow_steps(Some(project_path)) else {
+        return Vec::new();
+    };
+    let Some(step) = steps.iter().find(|s| s.name == "review") else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    let mut rest = step.prompt.as_str();
+    while let Some(at) = rest.find("owner:") {
+        let tail = &rest[at + "owner:".len()..];
+        let name: String = tail
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        let len = name.len();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        rest = &tail[len..];
+    }
+    names
+}
+
+/// The machine-wide check slot (`$state/check-slot.lock`, flock): held for one host's whole
+/// check run, released on drop.
+struct CheckSlot(std::fs::File);
+
+impl CheckSlot {
+    fn acquire() -> Self {
+        let path = wsx_core::folders::state_dir().join("check-slot.lock");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap_or_else(|_| std::fs::File::open("/dev/null").expect("dev null"));
+        // SAFETY: flock on our own fd; LOCK_EX blocks until the lane is free.
+        unsafe {
+            libc::flock(std::os::unix::io::AsRawFd::as_raw_fd(&file), libc::LOCK_EX);
+        }
+        Self(file)
+    }
+}
+
+impl Drop for CheckSlot {
+    fn drop(&mut self) {
+        // SAFETY: releasing our own lock at drop.
+        unsafe {
+            libc::flock(
+                std::os::unix::io::AsRawFd::as_raw_fd(&self.0),
+                libc::LOCK_UN,
+            );
+        }
+    }
+}
+
 fn host_run_checks(
     project_id: &str,
     project_path: &Path,
@@ -676,6 +841,9 @@ fn host_run_checks(
     if config.tasks.checks.is_empty() {
         return (Vec::new(), None);
     }
+    // ^ Machine-wide check slot: one host's checks at a time across projects (flock, so a
+    // dead host never blocks), the old system's check lane in miniature.
+    let _slot = CheckSlot::acquire();
     let env = wsx_core::profile::task_env(
         project_path,
         &config.tasks.profiles,
@@ -721,11 +889,14 @@ struct WorkerTurn {
     is_error: bool,
     ends_on_tool: bool,
     skills_read: Vec<String>,
+    skills_picked: Vec<String>,
     host_check_failed: Option<String>,
+    blocked: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run_turn(
+    store: &Store,
     ws: &Workstream,
     project_id: &str,
     project_name: &str,
@@ -734,6 +905,8 @@ fn run_turn(
     branch: &str,
     prompt: &str,
     json: bool,
+    session: Option<&str>,
+    cost_base: u64,
 ) -> Result<WorkerTurn> {
     let runtime = super::turn_support::runtime_home(project_id, "agent");
     let _ = std::fs::create_dir_all(&runtime);
@@ -750,18 +923,32 @@ fn run_turn(
         .reach(&ws.agent.adapter, &ws.agent.model, &env)
         .skills(Some(&runtime));
     let schema = (ws.agent.adapter == "claude").then(worker_schema);
+    let skills_picked = pick_skills(&runtime, prompt);
+    let mut full_instructions = instructions(ws, branch, project_path, &skills_note, &profile_note);
+    if !skills_picked.is_empty() {
+        full_instructions.push_str(&format!(
+            "Picked for this batch: {}. Read its SKILL.md first.\n",
+            skills_picked.join(", ")
+        ));
+    }
+    let recorder = progress_recorder(
+        store.clone(),
+        project_id.to_string(),
+        wsx_core::workstream::Conversation::Workstream(ws.id),
+    );
     let outcome = adapter_turn(
         &ws.agent.adapter,
         &ws.agent.model,
         &ws.agent.effort,
         worktree,
         boundary,
-        ws.context.session_id.as_deref(),
-        ws.context.session_cost_micro_usd,
+        session,
+        cost_base,
         prompt,
         schema,
-        &instructions(ws, branch, project_path, &skills_note, &profile_note),
+        &full_instructions,
         json,
+        Some(&recorder),
     )?;
     let parsed = parse_worker_result(&outcome, worktree);
     // ^ Host-run checks gate the proposal (docs/tasks.md "Checks"): when the project configures
@@ -789,8 +976,12 @@ fn run_turn(
                     now_ms(),
                 )
             });
+    let blocked = parsed.blocked.clone();
     Ok(WorkerTurn {
-        summary: parsed.summary.unwrap_or_default(),
+        summary: blocked
+            .clone()
+            .or_else(|| parsed.summary.clone())
+            .unwrap_or_default(),
         title: parsed.title,
         checks: if host_checks.is_empty() {
             parsed.checks
@@ -810,7 +1001,9 @@ fn run_turn(
         is_error: outcome.is_error,
         ends_on_tool: outcome.ends_on_tool,
         skills_read: outcome.skills_read.clone(),
+        skills_picked,
         host_check_failed,
+        blocked,
     })
 }
 
@@ -990,22 +1183,61 @@ pub(crate) fn run_batch(
             prompt.push_str(&context);
         }
     }
-    let turn = match run_turn(
-        &ws,
-        project_id,
-        project_name,
-        project_path,
-        &worktree,
-        &branch,
-        &prompt,
-        json,
-    ) {
-        Ok(turn) => turn,
-        Err(error) => {
-            let message = format!("worker turn failed: {error:#}");
-            complete_failed_batch(store, project_id, batch_id, &message)?;
-            return Err(error);
+    // ^ One verification retry: a failed host check or a missing review-skill read sends the
+    // worker back once in the same session with the defect named, instead of failing the batch.
+    let review_skills = review_skill_names(project_path);
+    let mut turn_prompt = prompt.clone();
+    let mut turn_session = ws.context.session_id.clone();
+    let mut turn_cost = ws.context.session_cost_micro_usd;
+    let mut attempt = 0u32;
+    let turn = loop {
+        let current = match run_turn(
+            store,
+            &ws,
+            project_id,
+            project_name,
+            project_path,
+            &worktree,
+            &branch,
+            &turn_prompt,
+            json,
+            turn_session.as_deref(),
+            turn_cost,
+        ) {
+            Ok(turn) => turn,
+            Err(error) => {
+                let message = format!("worker turn failed: {error:#}");
+                complete_failed_batch(store, project_id, batch_id, &message)?;
+                return Err(error);
+            }
+        };
+        turn_session = current.session_id.clone();
+        turn_cost = current.session_cost_micro_usd;
+        if current.is_error || current.blocked.is_some() || attempt >= 1 {
+            break current;
         }
+        let mut defects: Vec<String> = Vec::new();
+        if let Some(failure) = &current.host_check_failed {
+            defects.push(failure.clone());
+        }
+        if !review_skills.is_empty()
+            && !review_skills
+                .iter()
+                .any(|name| current.skills_read.contains(name))
+        {
+            defects.push(format!(
+                "review skill not read: read one of {} (its SKILL.md in the skills folder your instructions name), review the diff against it, and finish again",
+                review_skills.join(", ")
+            ));
+        }
+        if defects.is_empty() {
+            break current;
+        }
+        attempt += 1;
+        turn_prompt = format!(
+            "{}\nContinue in this same conversation: fix the above, commit, and finish again with the same structured result.",
+            defects.join("\n")
+        );
     };
     if turn.is_error {
         if let Some(wait) = &turn.wait {
@@ -1047,6 +1279,8 @@ pub(crate) fn run_batch(
     .unwrap_or(0);
     let failed = if turn.is_error {
         Some(format!("worker ended with an error: {summary}"))
+    } else if turn.blocked.is_some() {
+        None
     } else if let Some(failure) = &turn.host_check_failed {
         Some(failure.clone())
     } else if turn.ends_on_tool {
@@ -1083,6 +1317,8 @@ pub(crate) fn run_batch(
             wait: turn.wait.clone(),
             failed,
             skills_read: turn.skills_read.clone(),
+            skills_picked: turn.skills_picked.clone(),
+            blocked: turn.blocked.clone(),
         },
         now_ms(),
     )?;

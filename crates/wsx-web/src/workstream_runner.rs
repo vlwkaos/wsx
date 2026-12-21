@@ -106,20 +106,23 @@ fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
     if let Some(id) = companion_pending(state) {
         return Some(HostJob::LeadCompanion(id));
     }
-    if let Some(active) = state.active.and_then(|id| state.workstream(id)) {
-        if active.state == WorkstreamState::Active {
-            if let Some(batch) = active.batches.iter().rev().find(|batch| !batch.done) {
-                if active
-                    .context
-                    .wait
-                    .as_ref()
-                    .is_some_and(|wait| wait.until_ms > now_ms)
-                {
-                    return None;
-                }
-                return Some(HostJob::Run(Some(batch.id)));
+    for id in state.active_ids() {
+        let Some(active) = state.workstream(id) else {
+            continue;
+        };
+        if active.state != WorkstreamState::Active {
+            continue;
+        }
+        if let Some(batch) = active.batches.iter().rev().find(|batch| !batch.done) {
+            if active
+                .context
+                .wait
+                .as_ref()
+                .is_some_and(|wait| wait.until_ms > now_ms)
+            {
+                continue;
             }
-            return None;
+            return Some(HostJob::Run(Some(batch.id)));
         }
     }
     let live_item = state.items.iter().any(|item| {
@@ -153,7 +156,10 @@ fn earliest_wake(state: &ProjectState, now_ms: u64) -> Option<u64> {
             }
         }
     }
-    if let Some(active) = state.active.and_then(|id| state.workstream(id)) {
+    for id in state.active_ids() {
+        let Some(active) = state.workstream(id) else {
+            continue;
+        };
         if active.state == WorkstreamState::Active && active.batches.iter().any(|batch| !batch.done)
         {
             if let Some(wait) = &active.context.wait {
