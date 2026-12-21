@@ -179,7 +179,12 @@ fn truncate_chars(text: &str, max: usize) -> String {
 /// The project state the page needs for one conversation view. `target` is the open workstream,
 /// or `None` for Front. Archived chat bodies stay in the store but are not sent on every poll:
 /// only the open conversation, Front, open proposals and compact metadata for the archive.
-fn state_json(app: &App, state: &ProjectState, target: Option<u64>) -> Outcome<Value> {
+fn state_json(
+    app: &App,
+    state: &ProjectState,
+    target: Option<u64>,
+    companion: Option<u64>,
+) -> Outcome<Value> {
     let mut value = serde_json::to_value(state)
         .map_err(|error| Fault::new(500, "workstream_store", error.to_string()))?;
     // Messages store attachment hashes; the web contract wants the media entries to draw them.
@@ -204,15 +209,22 @@ fn state_json(app: &App, state: &ProjectState, target: Option<u64>) -> Outcome<V
             let kind = conversation
                 .and_then(|c| c.get("kind"))
                 .and_then(Value::as_str);
-            match target {
-                Some(id) => {
+            match (target, companion) {
+                (_, Some(id)) => {
+                    kind == Some("companion")
+                        && conversation
+                            .and_then(|c| c.get("id"))
+                            .and_then(Value::as_u64)
+                            == Some(id)
+                }
+                (Some(id), None) => {
                     kind == Some("workstream")
                         && conversation
                             .and_then(|c| c.get("id"))
                             .and_then(Value::as_u64)
                             == Some(id)
                 }
-                None => kind == Some("front"),
+                (None, None) => kind == Some("front"),
             }
         });
     }
@@ -248,8 +260,22 @@ fn state_json(app: &App, state: &ProjectState, target: Option<u64>) -> Outcome<V
             }
             let state_word = proposal.get("state").and_then(Value::as_str);
             let open = matches!(state_word, Some("ready" | "pending_review" | "pr_open"));
-            let belongs =
-                target.is_some() && proposal.get("workstream").and_then(Value::as_u64) == target;
+            let belongs = match (target, companion) {
+                (_, Some(id)) => {
+                    let ws = proposal.get("workstream").and_then(Value::as_u64);
+                    ws.is_some_and(|wid| {
+                        state
+                            .workstreams
+                            .iter()
+                            .find(|w| w.id == wid)
+                            .is_some_and(|w| w.owner_companion == Some(id))
+                    })
+                }
+                (Some(_), None) => {
+                    target.is_some() && proposal.get("workstream").and_then(Value::as_u64) == target
+                }
+                (None, None) => false,
+            };
             if !(open || belongs) {
                 if let Some(object) = proposal.as_object_mut() {
                     const KEEP: &[&str] = &[
@@ -417,6 +443,7 @@ pub fn overview(
     app: &App,
     scope: &Scope,
     workstream: Option<u64>,
+    companion: Option<u64>,
 ) -> Outcome<WorkstreamStateReply> {
     let state = load(scope)?;
     let state = match state {
@@ -427,15 +454,17 @@ pub fn overview(
         project: scope.project,
         name: scope.name.clone(),
         project_id: scope.store.clone(),
-        state: state_json(app, &state, workstream)?,
+        state: state_json(app, &state, workstream, companion)?,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn action(
     app: &App,
     scope: &Scope,
     state: ProjectState,
     view: Option<u64>,
+    companion_view: Option<u64>,
     message: Option<u64>,
     item: Option<u64>,
     proposal: Option<u64>,
@@ -443,7 +472,7 @@ fn action(
     Ok(WorkstreamActionReply {
         project: scope.project,
         project_id: scope.store.clone(),
-        state: state_json(app, &state, view)?,
+        state: state_json(app, &state, view, companion_view)?,
         message,
         item,
         proposal,
@@ -458,6 +487,7 @@ pub fn say(
     scope: &Scope,
     text: &str,
     workstream: Option<u64>,
+    companion: Option<u64>,
     reply_to: Option<u64>,
     thread: Option<ThreadKey>,
     tags: Vec<String>,
@@ -471,7 +501,12 @@ pub fn say(
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
-    let (message_id, item) = if let Some(workstream) = workstream {
+    let (message_id, item) = if let Some(companion) = companion {
+        let message = state
+            .owner_message_companion(companion, text, reply_to, now)
+            .map_err(|error| Fault::new(409, "companion_refused", format!("{error:#}")))?;
+        (message, None)
+    } else if let Some(workstream) = workstream {
         let (message, item) = state
             .owner_message_workstream(workstream, text, reply_to, thread, tags, files, now)
             .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
@@ -489,20 +524,34 @@ pub fn say(
         }
     }
     save(&store, &mut state, now)?;
-    action(app, scope, state, workstream, Some(message_id), item, None)
+    action(
+        app,
+        scope,
+        state,
+        workstream,
+        companion,
+        Some(message_id),
+        item,
+        None,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn peer_message(
     app: &App,
     scope: &Scope,
     from: Option<u64>,
+    from_companion: Option<u64>,
     to: Option<u64>,
+    to_companion: Option<u64>,
     text: &str,
     attachments: Vec<String>,
 ) -> Outcome<WorkstreamActionReply> {
     let text = check_text(text)?;
     let attachments = check_attachments(app, attachments)?;
-    if from == to {
+    if (from.is_some() && from == to)
+        || (from_companion.is_some() && from_companion == to_companion && to_companion.is_some())
+    {
         return Err(Fault::new(400, "same_chat", "a chat cannot mention itself"));
     }
     let store = store()?;
@@ -510,27 +559,51 @@ pub fn peer_message(
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
-    let from_conversation = match from {
-        Some(id) => {
+    let from_conversation = match (from, from_companion) {
+        (_, Some(id)) => {
+            if state.companion(id).is_none() {
+                return Err(Fault::new(
+                    404,
+                    "companion_not_found",
+                    "companion not found",
+                ));
+            }
+            Conversation::Companion(id)
+        }
+        (Some(id), None) => {
             if state.workstream(id).is_none() {
                 return Err(Fault::new(404, "workstream_not_found", "chat not found"));
             }
             Conversation::Workstream(id)
         }
-        None => Conversation::Front,
+        (None, None) => Conversation::Front,
     };
-    let to_conversation = match to {
-        Some(id) => {
+    let to_conversation = match (to, to_companion) {
+        (_, Some(id)) => {
+            if state.companion(id).is_none() {
+                return Err(Fault::new(
+                    404,
+                    "companion_not_found",
+                    "companion not found",
+                ));
+            }
+            Conversation::Companion(id)
+        }
+        (Some(id), None) => {
             if state.workstream(id).is_none() {
                 return Err(Fault::new(404, "workstream_not_found", "chat not found"));
             }
             Conversation::Workstream(id)
         }
-        None => Conversation::Front,
+        (None, None) => Conversation::Front,
     };
-    let label = match from {
-        None => "Front".to_string(),
-        Some(id) => {
+    let label = match (from, from_companion) {
+        (_, Some(id)) => state
+            .companion(id)
+            .map(|c| format!("Chat · {}", truncate_chars(&c.title, 60)))
+            .unwrap_or_else(|| "Chat".into()),
+        (None, None) => "Front".to_string(),
+        (Some(id), None) => {
             let title = state
                 .workstream(id)
                 .map(|ws| ws.title.as_str())
@@ -560,8 +633,17 @@ pub fn peer_message(
         }
     }
     save(&store, &mut state, now)?;
-    let mut reply = action(app, scope, state, from, Some(message_id), None, None)?;
-    reply.workstream = to;
+    let mut reply = action(
+        app,
+        scope,
+        state,
+        from,
+        from_companion,
+        Some(message_id),
+        None,
+        None,
+    )?;
+    reply.workstream = if to_companion.is_some() { None } else { to };
     Ok(reply)
 }
 
@@ -630,7 +712,72 @@ pub fn create_workstream(
     };
     let id = state.create_workstream(title, goal, agent, privacy, now);
     save(&store, &mut state, now)?;
-    let mut reply = action(app, scope, state, None, None, None, None)?;
+    let mut reply = action(app, scope, state, None, None, None, None, None)?;
+    reply.workstream = Some(id);
+    Ok(reply)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_companion(
+    app: &App,
+    scope: &Scope,
+    title: &str,
+    goal: &str,
+    adapter: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Outcome<WorkstreamActionReply> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Fault::new(400, "empty_title", "companion title is empty"));
+    }
+    if title.chars().count() > MAX_TITLE {
+        return Err(Fault::new(
+            400,
+            "title_too_long",
+            "companion title is too long",
+        ));
+    }
+    let goal = if goal.trim().is_empty() {
+        title
+    } else {
+        goal.trim()
+    };
+    if goal.len() > MAX_GOAL {
+        return Err(Fault::new(
+            400,
+            "goal_too_long",
+            "companion goal is too long",
+        ));
+    }
+    let store = store()?;
+    let now = now_ms();
+    let mut state =
+        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+    let mut agent = state.settings.default_agent.clone();
+    match (
+        adapter.map(str::trim).filter(|value| !value.is_empty()),
+        model.map(str::trim).filter(|value| !value.is_empty()),
+    ) {
+        (Some(adapter), Some(model)) => {
+            agent.adapter = adapter.to_string();
+            agent.model = model.to_string();
+            if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
+                agent.effort = effort.to_string();
+            }
+        }
+        (None, None) => {}
+        _ => {
+            return Err(Fault::new(
+                400,
+                "model_incomplete",
+                "adapter and model are both required",
+            ))
+        }
+    }
+    let id = state.create_companion(title, goal, agent, now);
+    save(&store, &mut state, now)?;
+    let mut reply = action(app, scope, state, None, Some(id), None, None, None)?;
     reply.workstream = Some(id);
     Ok(reply)
 }
@@ -663,18 +810,37 @@ pub fn switch_model(
     app: &App,
     scope: &Scope,
     workstream: Option<u64>,
+    companion: Option<u64>,
     adapter: &str,
     model: &str,
     effort: Option<&str>,
     level: Option<u8>,
     view: Option<u64>,
+    view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let requested = empty_agent(adapter, model, effort, level)?;
     let store = store()?;
     let now = now_ms();
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
-    let outcome: SwitchOutcome = if let Some(id) = workstream {
+    let outcome: SwitchOutcome = if let Some(id) = companion {
+        let mut next = state
+            .companion(id)
+            .ok_or_else(Fault::not_found)?
+            .agent
+            .clone();
+        next.adapter = requested.adapter;
+        next.model = requested.model;
+        if !requested.effort.is_empty() {
+            next.effort = requested.effort;
+        }
+        if requested.level != 0 {
+            next.level = requested.level;
+        }
+        state
+            .switch_companion_agent(id, next, now)
+            .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
+    } else if let Some(id) = workstream {
         let mut next = state
             .workstream(id)
             .ok_or_else(Fault::not_found)?
@@ -706,10 +872,53 @@ pub fn switch_model(
             .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
     };
     save(&store, &mut state, now)?;
-    let mut reply = action(app, scope, state, view, None, None, None)?;
+    let mut reply = action(app, scope, state, view, view_companion, None, None, None)?;
     reply.workstream = outcome.workstream;
     reply.warning = outcome.warning;
     Ok(reply)
+}
+
+/// Whether this adapter/model's harness is signed in on this machine, cheaply: its key in
+/// the environment, or its credential file/database present. The model picker shows it so a
+/// missing login is fixed before a turn fails, not discovered from an error bubble.
+/// ref: docs/design/unified-workstreams.md "Providers"
+fn signed_in(adapter: &str, model: &str) -> Option<bool> {
+    let provider = provider::for_model(adapter, model)?;
+    if !provider.key_env.is_empty()
+        && std::env::var_os(provider.key_env).is_some_and(|v| !v.is_empty())
+    {
+        return Some(true);
+    }
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let present = match adapter {
+        "opencode" => std::env::var_os("OPENCODE_DB")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                home.as_ref()
+                    .map(|h| h.join(".local/share/opencode/opencode.db"))
+            })
+            .is_some_and(|p| p.exists()),
+        "claude" => std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| h.join(".claude")))
+            .is_some_and(|d| d.join(".credentials.json").exists()),
+        "pi" => home
+            .as_ref()
+            .map(|h| h.join(".pi/agent/auth.json"))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|v| v.get(provider.id).is_some()),
+        _ => false,
+    };
+    Some(present)
+}
+
+fn hint_with_signin(adapter: &str, model: &str, hint: &str) -> String {
+    match signed_in(adapter, model) {
+        Some(true) => format!("{hint} · signed in"),
+        Some(false) => format!("{hint} · no sign-in found"),
+        None => hint.to_string(),
+    }
 }
 
 pub fn models() -> WorkstreamModelsReply {
@@ -719,7 +928,7 @@ pub fn models() -> WorkstreamModelsReply {
             label: (*label).to_string(),
             adapter: (*adapter).to_string(),
             model: (*model).to_string(),
-            hint: (*hint).to_string(),
+            hint: hint_with_signin(adapter, model, hint),
         })
         .collect();
     let mut configured = Vec::new();
@@ -736,11 +945,12 @@ pub fn models() -> WorkstreamModelsReply {
                 .chain(configured.iter())
                 .any(|option| option.adapter == adapter && option.model == model);
             if !exists {
+                let hint = hint_with_signin(&adapter, &model, "Config");
                 configured.push(WorkstreamModelOption {
                     label: agent.name,
                     adapter,
                     model,
-                    hint: "Config".to_string(),
+                    hint,
                 });
             }
         }
@@ -833,6 +1043,7 @@ pub fn route_item(
     item: u64,
     workstream: u64,
     view: Option<u64>,
+    view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -847,7 +1058,16 @@ pub fn route_item(
         .route_item_to_workstream(item, workstream, now)
         .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
-    action(app, scope, state, view, None, Some(item), None)
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        None,
+        Some(item),
+        None,
+    )
 }
 
 pub fn backlog_item(
@@ -856,6 +1076,7 @@ pub fn backlog_item(
     item: u64,
     group: Option<String>,
     view: Option<u64>,
+    view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -870,7 +1091,16 @@ pub fn backlog_item(
         .move_item_to_backlog(item, group, now)
         .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
-    action(app, scope, state, view, None, Some(item), None)
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        None,
+        Some(item),
+        None,
+    )
 }
 
 pub fn pin_item(
@@ -880,6 +1110,7 @@ pub fn pin_item(
     pinned: bool,
     priority: Option<i32>,
     view: Option<u64>,
+    view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -897,7 +1128,16 @@ pub fn pin_item(
     }
     target.updated_ms = now;
     save(&store, &mut state, now)?;
-    action(app, scope, state, view, None, Some(item), None)
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        None,
+        Some(item),
+        None,
+    )
 }
 
 pub fn land(
@@ -907,6 +1147,7 @@ pub fn land(
     target: &str,
     pr_url: Option<String>,
     view: Option<u64>,
+    view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -932,6 +1173,15 @@ pub fn land(
     )
     .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
     if outcome.proposal.state == ProposalState::Landed {
+        if let Err(error) = wsx_core::workstream::land::cleanup_worktree(
+            &store,
+            &scope.store,
+            &scope.path,
+            outcome.proposal.workstream,
+            now,
+        ) {
+            eprintln!("wsx web: worktree cleanup: {error:#}");
+        }
         match wsx_core::workstream::knowledge::apply_landed(
             &scope.store,
             &scope.name,
@@ -948,7 +1198,16 @@ pub fn land(
     }
     let state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
-    action(app, scope, state, view, None, None, Some(proposal))
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        None,
+        None,
+        Some(proposal),
+    )
 }
 
 pub fn review(
@@ -958,6 +1217,7 @@ pub fn review(
     level: u8,
     accepted: bool,
     view: Option<u64>,
+    view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
@@ -968,11 +1228,28 @@ pub fn review(
             "no workstream state for the project",
         )
     })?;
-    state
+    let reviewed = state
         .review_proposal(proposal, level, accepted, now)
         .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
+    let closed_ws = (reviewed.state == ProposalState::Closed).then_some(reviewed.workstream);
     save(&store, &mut state, now)?;
-    action(app, scope, state, view, None, None, Some(proposal))
+    if let Some(ws) = closed_ws {
+        if let Err(error) =
+            wsx_core::workstream::land::cleanup_worktree(&store, &scope.store, &scope.path, ws, now)
+        {
+            eprintln!("wsx web: worktree cleanup: {error:#}");
+        }
+    }
+    action(
+        app,
+        scope,
+        state,
+        view,
+        view_companion,
+        None,
+        None,
+        Some(proposal),
+    )
 }
 
 #[cfg(test)]

@@ -155,25 +155,30 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 json,
             )
         }
-        super::WorkstreamCmd::Lead => {
+        super::WorkstreamCmd::Lead { companion } => {
             return crate::project::coordinator_host::lead_turn(
                 &store,
                 &project_id,
                 &_name,
                 &path,
                 json,
+                companion,
             )
         }
         super::WorkstreamCmd::SwitchModel {
             workstream,
+            companion,
             lead,
             adapter,
             model,
             effort,
             level,
         } => {
-            if lead == workstream.is_some() {
-                bail!("pass exactly one of --workstream <id> or --lead");
+            let targets = usize::from(lead)
+                + usize::from(workstream.is_some())
+                + usize::from(companion.is_some());
+            if targets != 1 {
+                bail!("pass exactly one of --workstream <id>, --companion <id> or --lead");
             }
             let now = now_ms();
             let mut state = load_existing(&store, &project_id, &_name)?;
@@ -188,6 +193,21 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                     next.level = level;
                 }
                 state.switch_lead_agent(next, now)?
+            } else if let Some(id) = companion {
+                let mut next = state
+                    .companion(id)
+                    .context("unknown companion")?
+                    .agent
+                    .clone();
+                next.adapter = adapter;
+                next.model = model;
+                if let Some(effort) = effort {
+                    next.effort = effort;
+                }
+                if let Some(level) = level {
+                    next.level = level;
+                }
+                state.switch_companion_agent(id, next, now)?
             } else {
                 let id = workstream.context("missing workstream id")?;
                 let mut next = state
@@ -269,6 +289,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
         super::WorkstreamCmd::Say {
             text,
             workstream,
+            companion,
             files,
             tags,
         } => {
@@ -278,7 +299,10 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 None => ProjectState::new(project_id.clone(), _name.clone()),
             };
             let _ = wsx_core::project_ops::set_project_stopped(&project_id, false);
-            let (message, item, target) = if let Some(workstream) = workstream {
+            let (message, item, target) = if let Some(companion) = companion {
+                let message = state.owner_message_companion(companion, &text, None, now)?;
+                (message, None, None)
+            } else if let Some(workstream) = workstream {
                 let (message, item) = state
                     .owner_message_workstream(workstream, &text, None, None, tags, files, now)?;
                 (message, Some(item), Some(workstream))
@@ -357,6 +381,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                     session_cost_micro_usd: 0,
                     wait: None,
                     failed,
+                    skills_read: vec![],
                 },
                 now,
             )?;
@@ -396,6 +421,19 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 pr,
                 now,
             )?;
+            if outcome.proposal.state == wsx_core::workstream::ProposalState::Landed {
+                match wsx_core::workstream::land::cleanup_worktree(
+                    &store,
+                    &project_id,
+                    &path,
+                    outcome.proposal.workstream,
+                    now,
+                ) {
+                    Ok(Some(note)) => eprintln!("wsx: {note}"),
+                    Ok(None) => {}
+                    Err(error) => eprintln!("wsx: worktree cleanup: {error:#}"),
+                }
+            }
             let applied = if outcome.proposal.state == wsx_core::workstream::ProposalState::Landed {
                 match wsx_core::workstream::knowledge::apply_landed(
                     &project_id,
@@ -430,6 +468,63 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 );
             }
         }
+        super::WorkstreamCmd::Epic {
+            title,
+            goal,
+            adapter,
+            model,
+            effort,
+        } => {
+            if adapter.is_some() != model.is_some() {
+                bail!("pass both --adapter and --model, or neither");
+            }
+            let now = now_ms();
+            let mut state = match store.load(&project_id)? {
+                Some(state) => state,
+                None => ProjectState::new(project_id.clone(), _name.clone()),
+            };
+            let mut agent = state.settings.default_agent.clone();
+            if let (Some(adapter), Some(model)) = (adapter, model) {
+                agent.adapter = adapter;
+                agent.model = model;
+                if let Some(effort) = effort {
+                    agent.effort = effort;
+                }
+            }
+            let goal = if goal.trim().is_empty() {
+                title.clone()
+            } else {
+                goal
+            };
+            let id = state.create_companion(title, goal, agent, now);
+            store.save(&mut state, now)?;
+            if json {
+                print_json(&json!({"companion": id}))?;
+            } else {
+                println!("companion #{id}");
+            }
+        }
+        super::WorkstreamCmd::Maintain => {
+            let now = now_ms();
+            let config = wsx_core::config::project::load_project_config(&path);
+            let notes = wsx_core::workstream::land::cleanup_all(
+                &store,
+                &project_id,
+                &path,
+                &config.tasks.profiles,
+                now,
+            )?;
+            if json {
+                print_json(&json!({"cleaned": notes}))?;
+            } else {
+                for note in &notes {
+                    println!("{note}");
+                }
+                if notes.is_empty() {
+                    println!("nothing to clean");
+                }
+            }
+        }
         super::WorkstreamCmd::Review {
             proposal,
             level,
@@ -442,7 +537,20 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             let now = now_ms();
             let mut state = load_existing(&store, &project_id, &_name)?;
             let proposal = state.review_proposal(proposal, level, accept, now)?;
+            let closed_ws = (proposal.state == wsx_core::workstream::ProposalState::Closed)
+                .then_some(proposal.workstream);
             store.save(&mut state, now)?;
+            if let Some(ws) = closed_ws {
+                if let Ok(Some(note)) = wsx_core::workstream::land::cleanup_worktree(
+                    &store,
+                    &project_id,
+                    &path,
+                    ws,
+                    now,
+                ) {
+                    eprintln!("wsx: {note}");
+                }
+            }
             if json {
                 print_json(&serde_json::to_value(&proposal)?)?;
             } else {

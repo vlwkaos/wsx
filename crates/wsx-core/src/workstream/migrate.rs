@@ -704,6 +704,7 @@ fn migrate_task(
             ..Handoff::default()
         },
         parent: None,
+        owner_companion: None,
         created_ms: created,
         updated_ms: updated,
     });
@@ -742,6 +743,7 @@ fn migrate_task(
                 .then_some(updated.saturating_add(state.settings.evidence_ttl_ms)),
             evidence_pruned: false,
             landed_commit: None,
+            skills_read: vec![],
         };
         state.proposals.push(proposal);
         state
@@ -788,6 +790,7 @@ fn migrate_task(
                     priority: 0,
                     source: ItemSource::Migrated,
                     target: Some(ws_id),
+                    owner_companion: None,
                     placement: ItemPlacement::Queued { workstream: ws_id },
                     created_ms: created,
                     updated_ms: created,

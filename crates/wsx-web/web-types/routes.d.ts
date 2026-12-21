@@ -10,6 +10,7 @@ export type Routes = [
   ["POST", `api/workstreams/${string}/items/${string}/backlog`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/route`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/workstreams`, WorkstreamActionReply],
+  ["POST", `api/workstreams/${string}/companions`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/items/${string}/pin`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/routines/${string}/${string}`, WorkstreamRoutinesReply],
   ["GET", `api/workstreams/${string}/routines`, WorkstreamRoutinesReply],

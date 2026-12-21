@@ -130,3 +130,154 @@ pub fn land(
     store.save(&mut state, now_ms)?;
     Ok(outcome)
 }
+
+/// Whether a worktree has nothing left to protect: no undone batch, no open item and no open
+/// proposal depends on it. A failed proposal keeps its worktree for inspection and retry by
+/// re-queue; only landed/closed (or never-started parked) workstreams are candidates.
+pub fn worktree_cleanup_candidate(
+    state: &super::ProjectState,
+    workstream: &super::Workstream,
+) -> bool {
+    if workstream.worktree.is_none() || workstream.batches.iter().any(|b| !b.done) {
+        return false;
+    }
+    let proposals: Vec<&super::Proposal> = state
+        .proposals
+        .iter()
+        .filter(|p| p.workstream == workstream.id)
+        .collect();
+    if proposals.iter().any(|p| {
+        matches!(
+            p.state,
+            ProposalState::Ready | ProposalState::PendingReview | ProposalState::PrOpen
+        )
+    }) {
+        return false;
+    }
+    if proposals.is_empty()
+        && !(workstream.batches.is_empty() && workstream.state == super::WorkstreamState::Parked)
+    {
+        return false;
+    }
+    if proposals.iter().any(|p| p.state == ProposalState::Failed) {
+        return false;
+    }
+    !state.items.iter().any(|item| {
+        !matches!(item.placement, super::ItemPlacement::Done)
+            && (item.target == Some(workstream.id)
+                || matches!(item.placement, super::ItemPlacement::Queued { workstream: w } if w == workstream.id)
+                || matches!(item.placement, super::ItemPlacement::InBatch { workstream: w, .. } if w == workstream.id))
+    })
+}
+
+/// Remove a candidate workstream's worktree when it is clean (never forced), delete its branch
+/// when merged into its base, and clear both fields so the next dispatch recreates them.
+/// Returns a note for the log. A dirty or missing-presence worktree is left untouched.
+/// ref: docs/design/unified-workstreams.md "Lifecycle"
+pub fn cleanup_worktree(
+    store: &Store,
+    project_id: &str,
+    project_path: &Path,
+    workstream_id: u64,
+    now_ms: u64,
+) -> Result<Option<String>> {
+    let mut state = match store.load(project_id)? {
+        Some(state) => state,
+        None => return Ok(None),
+    };
+    let Some(ws) = state.workstream(workstream_id).cloned() else {
+        return Ok(None);
+    };
+    if !worktree_cleanup_candidate(&state, &ws) {
+        return Ok(None);
+    }
+    let path = ws.worktree.clone().expect("candidate has a worktree");
+    let _ = git(project_path, &["worktree", "prune"]);
+    if path.is_dir() {
+        let status = git(&path, &["status", "--porcelain"])?;
+        if !status.status.success() || !String::from_utf8_lossy(&status.stdout).trim().is_empty() {
+            return Ok(None);
+        }
+        let removed = git(
+            project_path,
+            &["worktree", "remove", &path.to_string_lossy()],
+        )?;
+        if !removed.status.success() {
+            return Ok(None);
+        }
+    }
+    let mut note = format!("removed worktree {}", path.display());
+    let mut branch_note = String::new();
+    if let (Some(branch), Some(base)) = (&ws.branch, &ws.base) {
+        let merged = git(project_path, &["merge-base", "--is-ancestor", branch, base])
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if merged {
+            let _ = git(project_path, &["branch", "-d", branch]);
+            branch_note = format!(" and deleted merged branch {branch}");
+        }
+    }
+    if let Some(ws) = state.workstream_mut(workstream_id) {
+        ws.worktree = None;
+        if !branch_note.is_empty() {
+            ws.branch = None;
+        }
+        ws.updated_ms = now_ms;
+    }
+    store.save(&mut state, now_ms)?;
+    note.push_str(&branch_note);
+    Ok(Some(note))
+}
+
+/// Remove the build-output folders (`tasks.profiles[].output`) a parked workstream's worktree
+/// holds, keeping its sources and commits. Bounded disk for copies that may run again.
+pub fn trim_build_outputs(
+    worktree: &Path,
+    profiles: &std::collections::BTreeMap<String, crate::profile::Profile>,
+) {
+    for out in crate::profile::outputs(worktree, profiles) {
+        let dir = worktree.join(&out);
+        if dir.is_dir() && !dir.is_symlink() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// Sweep every candidate worktree in the project, and trim build outputs of parked ones that
+/// stay. Returns one note per removal.
+pub fn cleanup_all(
+    store: &Store,
+    project_id: &str,
+    project_path: &Path,
+    profiles: &std::collections::BTreeMap<String, crate::profile::Profile>,
+    now_ms: u64,
+) -> Result<Vec<String>> {
+    let mut notes = Vec::new();
+    let ids: Vec<u64> = store
+        .load(project_id)?
+        .map(|state| {
+            state
+                .workstreams
+                .iter()
+                .filter(|ws| ws.worktree.is_some())
+                .map(|ws| ws.id)
+                .collect()
+        })
+        .unwrap_or_default();
+    for id in ids {
+        if let Some(note) = cleanup_worktree(store, project_id, project_path, id, now_ms)? {
+            notes.push(note);
+            continue;
+        }
+        if let Some(state) = store.load(project_id)? {
+            if let Some(ws) = state.workstream(id) {
+                if ws.state == super::WorkstreamState::Parked {
+                    if let Some(path) = &ws.worktree {
+                        trim_build_outputs(path, profiles);
+                    }
+                }
+            }
+        }
+    }
+    Ok(notes)
+}

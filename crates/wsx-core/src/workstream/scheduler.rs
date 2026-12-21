@@ -156,6 +156,7 @@ mod tests {
             priority: 0,
             source: ItemSource::Owner,
             target: None,
+            owner_companion: None,
             placement,
             created_ms: 0,
             updated_ms: 0,
@@ -181,6 +182,7 @@ mod tests {
             context: ContextState::default(),
             handoff: Handoff::default(),
             parent: None,
+            owner_companion: None,
             created_ms: 0,
             updated_ms: 0,
         }

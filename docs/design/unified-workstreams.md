@@ -19,11 +19,21 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   owner-requested direct edits in the main checkout without a second agent hierarchy, and the
   adapter's own trust (Claude on Anthropic's endpoint only) stays authoritative. Private projects
   force direct writes off.
+- **Companion (epic)**: a synchronous conversation beside Front, created only when the owner
+  opens one — never pre-created per project. It has its own persisted `ContextState`, goal,
+  notes and agent, answers like Front, and spawns/routes only workstreams it owns
+  (`Workstream.owner_companion`); prompts list only its own queue namespace. It shares the
+  project's files, skills and written memory (landed knowledge, area briefs, notes read via
+  recall), never a live transcript or backlog with Front or another companion. A lead
+  `spawn` action creates an owned workstream and optionally routes the pending message into
+  it. Closing the loop stays explicit: mentions are peer messages, outcomes are written
+  knowledge. Companions appear in lists only where one was opened.
 - **Workstream**: a durable topic with one adapter conversation, optional branch/worktree and
   proposal history. It exists without a process or worktree while parked. One workstream may be
   `Active` at a time.
 - **Queue item**: owner/peer/lead/migrated request in `Backlog { group }`, `Queued { workstream }`,
-  `InBatch` or `Done`. The scheduler (`workstream::scheduler`) picks a context-affinity priority
+  `InBatch` or `Done`, namespaced by `owner_companion` (Front's daily queue is the unowned
+  namespace). Scheduling stays project-global. The scheduler (`workstream::scheduler`) picks a context-affinity priority
   item: owner pin/priority first, then target/focus affinity by tags, files and words, then a
   bounded age boost. Related queued/backlog items for the chosen workstream are grouped into one
   batch.
@@ -35,8 +45,11 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   `soft = min(500k, 60% window - reserve)`, `hard = min(800k, 80% window - reserve)`.
   `Keep` continues the cached conversation; `Compact` asks a provider with native compaction to
   compact at a batch boundary; `Renew` starts a fresh conversation from the workstream's
-  structured `Handoff` (returned with every batch result, no extra summarization call). A parked
-  conversation after its cache TTL with substantial context renews instead of rebuilding cache.
+  structured `Handoff` (returned with every batch result, no extra summarization call). Idle
+  expiry never forces `Renew`: a resumed cold cache rewrites the same prefix a renewal would,
+  but keeps the whole context — renewal is reserved for the hard limit. Front/transcript
+  rebuilds on fresh/renew/switch use a window-derived character budget
+  (`(window/8).clamp(24k, 128k)`, message clip a sixth of it), not one fixed cap.
 - **Model switching**: `wsx workstream switch-model --workstream <id> --adapter ...
   --model ...` (or `--lead`) changes a conversation's adapter/model without locking the chat to
   one provider. The exact same adapter/model keeps the cached session; any other switch returns a
@@ -52,7 +65,12 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Proposal**: what a batch produced: base/branch, commits/paths, checks, advisory evidence,
   summary, pending knowledge deltas and landing mode (`Choose` shows Main/PR, or `Main`/`Pr`).
   Evidence does not block landing; it is pruned after close/expiry (`evidence_ttl_ms`, default 7
-  days). Main landing is a real git operation: it requires a clean workstream worktree, rebases
+  days). When the project configures `tasks.checks`, the host runs them after the worker turn
+  (profile env merged, `checkTimeoutSeconds` bound, full logs kept host-side) and they replace
+  the worker's self-reported checks as the proposal's record; any failure fails the proposal
+  naming the commands. Skills the host observed the worker read are recorded on the proposal.
+  Detected language `tasks.profiles` also contribute their edit-loop note (quick/scoped) to
+  worker instructions; the full gate stays the configured checks. Main landing is a real git operation: it requires a clean workstream worktree, rebases
   the workstream branch onto the current default branch when main moved, refuses with a named
   conflict or dirty-file error while leaving the proposal `Ready`, then fast-forwards the default
   branch through the main checkout's guards, records `landed_commit`, and advances the
@@ -86,8 +104,10 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Knowledge and skills**: a fresh or renewed worker turn includes the project's memory start
   set (area briefs and active rules for its files, bounded to 4 KiB), and a fresh Front turn
   includes project-wide rules. The owner's skills (and the project's own served skills) are
-  copied into a host-owned runtime folder readable through the agent boundary; the instructions
-  name that folder and its skills without a skill listing or tools.
+  copied into a host-owned `skills-plugin/` folder readable through the agent boundary; the
+  instructions name the folders and skills without a skill listing or tools, and the layout is
+  the one adapter read-detection recognizes, so a worker's skill reads are recorded on its
+  proposal.
 - **Memory rules and missing keys**: memory start context is bounded and omitted facts remain
   findable through `wsx memory recall`; a provider configuration error (for example no
   `OPENCODE_API_KEY`) is never converted into a silent limit wait.
@@ -110,9 +130,14 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 - **Home** shows one two-line row per project with its preview, trays and time; projects quiet
   for 14 days with nothing open fold behind a button so current work stays at a glance.
 - **Chats vs Front**: the project screen opens Front; each created chat is a separate workstream
-  with its own title, goal, model and context. The header's Chats sheet shows Front and recent
-  chats (or search results), a New chat form, and the archive folded away. The queue lives in the
-  same sheet only when items wait. New chat and model switching are also in the `⋯` menu.
+  with its own title, goal, model and context. Companions (epics) the owner opened appear in
+  their own Epics section — a project with none shows none — and open a synchronous companion
+  conversation whose queue holds only its owned workstreams. The header's Chats sheet shows
+  Front, epics, recent chats (or search results), a New chat / New epic form, and the archive
+  folded away. The queue lives in the same sheet only when items wait, scoped to the open
+  conversation's namespace. New chat, New epic and model switching are also in the `⋯` menu.
+  The header names the project (and the open chat/epic), not both Front and lead words for one
+  speaker; bubbles carry no `(lead)` suffix.
 - **Mentions**: `@` in a composer picks Front or another chat. Sending posts one peer message
   between those conversations; a workstream target queues it and Front records it. Authors show
   chat names, not worker numbers.
@@ -167,6 +192,20 @@ URL); `review` accepts/rejects a pending-review proposal. The web server drives 
 `run` automatically; a missing provider key or adapter failure is shown in the conversation as
 a lead error reply or a failed proposal and never leaves the queue or active lane stuck.
 
+## Lifecycle (worktrees and artifacts)
+
+A worktree is created lazily at first dispatch (`<repo>-ws-<id>` on `wsx/ws-<id>`) and kept
+while anything depends on it: an undone batch, an open item, or an open proposal
+(Ready/PendingReview/PR). The host sweep (`workstream maintain`, also run by the web runner
+when nothing else is queued, and after a landing or a review-close) removes a candidate
+worktree only when `git status` is clean — never forced — deletes its branch only when merged
+into its base, and clears both fields so the next dispatch recreates them (reattaching a kept
+unmerged branch). Failed proposals keep their worktree for inspection/retry; dirty worktrees
+are left untouched. Parked workstreams that stay lose their profiles' build-output folders
+(`tasks.profiles[].output`) in the same sweep. Evidence bytes already live in the evidence
+store, so removal never loses proposal attachments. Recorded skills-read and host check logs
+live with the proposal/runtime, not in the worktree.
+
 ## Providers
 
 `wsx_core::provider` is the data table read by the workstream scheduler, task accounts and the
@@ -182,4 +221,8 @@ Pi's own provider catalog and `x-opencode-session` header remain available for c
 wsx passes the key only to agents whose provider names it and keeps each launch's models/auth
 isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
 1214) as an `opencode` adapter preset alongside Claude models, plus configured agents and custom
-pairs.
+pairs. Preset and configured hints carry the harness sign-in state found on this machine
+(environment key, credential file, or OpenCode database), so a missing login is visible in
+the picker before a turn fails on it; signing in itself still happens in the harness
+(`opencode auth login`, Pi `/login` in a terminal with the key exported to the wsx-web
+environment, Claude sign-in under its config dir).

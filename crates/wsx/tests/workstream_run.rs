@@ -897,3 +897,192 @@ fn peer_message_to_front_runs_a_lead_turn_and_is_answered() {
     assert_eq!(messages[0]["state"], "answered");
     assert_eq!(messages[1]["author"]["kind"], "lead");
 }
+
+#[test]
+fn companion_lead_turn_is_isolated_from_front_and_resumes_its_session() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    let companion_agent = wsx_core::workstream::AgentSpec {
+        adapter: "opencode".into(),
+        model: "opencode-go/deepseek-v4.1-flash".into(),
+        effort: "high".into(),
+        level: 1,
+    };
+    let companion = state.create_companion("Billing epic", "Rewrite billing", companion_agent, 1);
+    store.save(&mut state, 1).unwrap();
+
+    env.wsx_json(&[
+        "workstream",
+        "say",
+        "--companion",
+        &companion.to_string(),
+        "plan the epic",
+        "--json",
+    ]);
+    let first = env.wsx_json(&[
+        "workstream",
+        "lead",
+        "--companion",
+        &companion.to_string(),
+        "--json",
+    ]);
+    assert_eq!(first["answer"], "Lead reply from opencode.");
+    assert_eq!(first["processed"], 1);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let saved = status["companions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == companion)
+        .expect("companion stored");
+    assert_eq!(saved["context"]["turns"], 1);
+    assert_eq!(
+        saved["context"]["session_id"],
+        "ses_fake000000000000000000001"
+    );
+    assert_eq!(status["front_context"]["turns"], 0, "Front stays untouched");
+    let messages = status["messages"].as_array().unwrap();
+    assert!(messages
+        .iter()
+        .all(|m| m["conversation"]["kind"] == "companion"));
+
+    env.wsx_json(&[
+        "workstream",
+        "say",
+        "--companion",
+        &companion.to_string(),
+        "and then?",
+        "--json",
+    ]);
+    env.wsx_json(&[
+        "workstream",
+        "lead",
+        "--companion",
+        &companion.to_string(),
+        "--json",
+    ]);
+    let trace_path = env.root.join("t/fake-opencode.trace");
+    let trace: Vec<Value> = fs::read_to_string(&trace_path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let launches: Vec<&Value> = trace.iter().filter(|row| row["args"][0] == "run").collect();
+    assert_eq!(launches.len(), 2);
+    let resumed_args = launches[1]["args"].as_array().unwrap();
+    assert!(resumed_args
+        .windows(2)
+        .any(|pair| pair[0] == "--session" && pair[1] == "ses_fake000000000000000000001"));
+    assert!(launches[1]["env"]["OPENCODE_CONFIG_CONTENT"]
+        .as_str()
+        .unwrap()
+        .contains("project Lead"));
+    assert!(launches[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Companion: Billing epic"));
+}
+
+#[test]
+fn host_configured_checks_gate_the_proposal_not_the_workers_word() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    fs::write(
+        env.project.join("wsx.config.yml"),
+        "tasks:\n  minFreeGb: 0\n  checks: [\"false\"]\n  agent:\n    model: fake-model\n",
+    )
+    .unwrap();
+
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    let agent = state.settings.default_agent.clone();
+    let ws = state.create_workstream(
+        "Host check gate",
+        "Checks are host-run",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "WORK hello.txt", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let run = env.wsx_json(&["workstream", "run", "--json"]);
+    assert_eq!(run["state"], "failed", "{run}");
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let proposal = &status["proposals"].as_array().unwrap()[0];
+    assert_eq!(proposal["state"], "failed");
+    assert_eq!(proposal["checks"][0]["command"], "false");
+    assert_eq!(proposal["checks"][0]["exit"], 1);
+    assert!(
+        proposal["summary"]
+            .as_str()
+            .unwrap()
+            .contains("host checks failed"),
+        "{}",
+        proposal["summary"]
+    );
+}
+
+#[test]
+fn landing_removes_the_worktree_and_merged_branch() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    let agent = state.settings.default_agent.clone();
+    let ws = state.create_workstream(
+        "Cleanup after land",
+        "Worktree lifecycle",
+        agent,
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "WORK hello.txt", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+
+    let run = env.wsx_json(&["workstream", "run", "--json"]);
+    assert_eq!(run["state"], "ready", "{run}");
+    let worktree = PathBuf::from(run["worktree"].as_str().unwrap());
+    let branch = run["branch"].as_str().unwrap().to_string();
+    assert!(worktree.is_dir());
+
+    let land = env.wsx_json(&[
+        "workstream",
+        "land",
+        &run["proposal"].to_string(),
+        "--main",
+        "--json",
+    ]);
+    assert_eq!(land["proposal"]["state"], "landed", "{land}");
+    assert!(!worktree.exists(), "landed worktree is removed");
+    let branches = env.git_in(&env.project, &["branch", "--list", &branch]);
+    assert!(
+        !String::from_utf8_lossy(&branches.stdout).contains(&branch),
+        "merged branch deleted: {}",
+        String::from_utf8_lossy(&branches.stdout)
+    );
+    assert!(env.project.join("hello.txt").is_file());
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let saved = &status["workstreams"][0];
+    assert!(saved["worktree"].is_null(), "{saved}");
+}

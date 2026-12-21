@@ -288,7 +288,8 @@ export function parseRoute(hash) {
   if (first === "s" && Number(second)) return { screen: "session", id: Number(second), tab: third === "terminal" ? "terminal" : "chat" };
   if (first === "w" && Number(second)) {
     const workstream = third === "ws" && Number(fourth) ? Number(fourth) : undefined;
-    return { screen: "workstreams", id: Number(second), ...(workstream ? { workstream } : {}) };
+    const companion = third === "companion" && Number(fourth) ? Number(fourth) : undefined;
+    return { screen: "workstreams", id: Number(second), ...(workstream ? { workstream } : {}), ...(companion ? { companion } : {}) };
   }
   const old = sheetOf(third === "t" ? "task" : third, fourth);
   if (first === "p" && Number(second) && old.sheet) return { screen: "project", id: Number(second), ...old };

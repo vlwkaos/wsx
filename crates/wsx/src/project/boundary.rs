@@ -295,8 +295,14 @@ impl Boundary {
     /// path only, never where a link at it leads: whoever writes the account's folder chooses
     /// the target, and a secret there would open again. ref: docs/tasks.md "Skills"
     pub fn skills(mut self, claude_dir: Option<&Path>) -> Self {
-        self.skills = super::claude::owner_skills(claude_dir)
-            .and_then(|folder| Some(real(folder.parent()?).join(folder.file_name()?)));
+        // ^ The unified host copies skills to `<folder>/skills-plugin/skills`; the legacy
+        // link shape was `<folder>/skills`. Prefer the copied layout when it is there.
+        let plugin = claude_dir.map(|d| d.join("skills-plugin").join("skills"));
+        self.skills = match plugin.filter(|p| p.is_dir()) {
+            Some(dir) => Some(real(&dir)),
+            None => super::claude::owner_skills(claude_dir)
+                .and_then(|folder| Some(real(folder.parent()?).join(folder.file_name()?))),
+        };
         self
     }
 

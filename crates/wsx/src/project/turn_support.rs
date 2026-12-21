@@ -261,18 +261,25 @@ pub(crate) fn prepare_skills(
     project_path: &Path,
     home: &Path,
 ) -> Result<String> {
-    let skills_dir = home.join("skills");
-    let _ = fs::remove_dir_all(&skills_dir);
-    fs::create_dir_all(&skills_dir)?;
-    let _ = fs::set_permissions(&skills_dir, fs::Permissions::from_mode(0o700));
-    let mut names = BTreeSet::new();
+    // ^ The `skills-plugin/` layout is the one `claude::skill_read` recognizes, so a read of a
+    // SKILL.md is observed (uses counting, review proof) instead of passing unseen.
+    let root = home.join("skills-plugin");
+    let _ = fs::remove_dir_all(&root);
+    let owner_dir = root.join("skills");
+    let project_dir = root.join("project-skills");
+    for dir in [&owner_dir, &project_dir] {
+        fs::create_dir_all(dir)?;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    let mut owner_names = BTreeSet::new();
     let owner = claude::config_root(project_path)
         .ok()
         .and_then(|root| claude::owner_skills(root.as_deref()))
         .or_else(|| claude::owner_skills(None));
     if let Some(owner) = owner {
-        copy_skill_dirs(&owner, &skills_dir, &mut names);
+        copy_skill_dirs(&owner, &owner_dir, &mut owner_names);
     }
+    let mut project_names = BTreeSet::new();
     let settings = crate::cli::load_config()
         .map(|config| config.skills)
         .unwrap_or_default();
@@ -284,18 +291,25 @@ pub(crate) fn prepare_skills(
         super::owner_skill_names(),
     ) {
         if store.serve().is_ok() {
-            copy_skill_dirs(&store.current_dir(), &skills_dir, &mut names);
+            copy_skill_dirs(&store.current_dir(), &project_dir, &mut project_names);
         }
     }
-    if names.is_empty() {
-        return Ok(String::new());
+    let mut note = String::new();
+    if !owner_names.is_empty() {
+        note.push_str(&format!(
+            "Skills are available at `{}`: read `<name>/SKILL.md` when one fits. Skills: {}. ",
+            owner_dir.display(),
+            owner_names.into_iter().collect::<Vec<_>>().join(", ")
+        ));
     }
-    let names: Vec<String> = names.into_iter().collect();
-    Ok(format!(
-        "Skills are available at `{}`: read `<name>/SKILL.md` when one fits. Skills: {}. ",
-        skills_dir.display(),
-        names.join(", ")
-    ))
+    if !project_names.is_empty() {
+        note.push_str(&format!(
+            "This project's own skills are at `{}`: read `<name>/SKILL.md` when one fits. Project skills: {}. ",
+            project_dir.display(),
+            project_names.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    Ok(note)
 }
 
 #[cfg(test)]

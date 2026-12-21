@@ -153,6 +153,9 @@ pub enum WorkstreamCmd {
         text: String,
         #[arg(long)]
         workstream: Option<u64>,
+        /// Write in a companion (epic) conversation instead of Front
+        #[arg(long, conflicts_with = "workstream")]
+        companion: Option<u64>,
         #[arg(long = "file")]
         files: Vec<String>,
         #[arg(long = "tag")]
@@ -161,10 +164,13 @@ pub enum WorkstreamCmd {
     /// Switch a workstream's model (or the project lead's with --lead), preserving cache when compatible
     SwitchModel {
         /// The workstream whose model changes
-        #[arg(long, conflicts_with = "lead")]
+        #[arg(long, conflicts_with = "lead", conflicts_with = "companion")]
         workstream: Option<u64>,
+        /// Change a companion conversation's model instead of a workstream
+        #[arg(long, conflicts_with = "lead", conflicts_with = "workstream")]
+        companion: Option<u64>,
         /// Change the project lead's default model instead of a workstream
-        #[arg(long, conflicts_with = "workstream")]
+        #[arg(long, conflicts_with = "workstream", conflicts_with = "companion")]
         lead: bool,
         #[arg(long)]
         adapter: String,
@@ -187,8 +193,26 @@ pub enum WorkstreamCmd {
         #[arg(long)]
         skip_migrated: bool,
     },
-    /// Process pending Front owner messages with one Lead agent turn
-    Lead,
+    /// Process pending Front (or one companion's) owner messages with one Lead agent turn
+    Lead {
+        /// Run the companion conversation's turn instead of Front's
+        #[arg(long)]
+        companion: Option<u64>,
+    },
+    /// Remove finished worktrees/branches and trim parked build outputs
+    Maintain,
+    /// Open a companion (epic) conversation: its own context, goal and queue
+    Epic {
+        title: String,
+        #[arg(long, default_value = "")]
+        goal: String,
+        #[arg(long)]
+        adapter: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+    },
     /// Record a worker result for a running batch and open its proposal
     Complete {
         batch: u64,

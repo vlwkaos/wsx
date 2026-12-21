@@ -291,10 +291,13 @@ pub fn context_decision(
     let action = if tokens >= hard {
         ContextAction::Renew
     } else if tokens >= soft {
-        if compaction == Compaction::Native && idle_ms <= cache_ttl_ms {
+        // ^ Idle expiry never forces Renew: a resumed cold cache rewrites the same prefix a
+        // renewal would, but keeps the whole context. Renewal is for the hard limit only.
+        let _ = idle_ms;
+        if compaction == Compaction::Native {
             ContextAction::Compact
         } else {
-            ContextAction::Renew
+            ContextAction::Keep
         }
     } else {
         ContextAction::Keep
@@ -370,7 +373,7 @@ mod tests {
         );
         assert_eq!(
             context_decision(Some(provider), 600_000, 61 * MINUTE_MS, limits).action,
-            ContextAction::Renew
+            ContextAction::Compact
         );
     }
     #[test]

@@ -84,6 +84,9 @@ pub struct BatchResult {
     pub wait: Option<ContextWait>,
     /// A worker-side task failure; still recorded as a proposal but never auto-landed.
     pub failed: Option<String>,
+    /// Skills the host observed the worker read during the batch.
+    #[allow(dead_code)]
+    pub skills_read: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +170,12 @@ impl ProjectState {
             files,
             now_ms,
         );
+        let owner = self
+            .workstream(workstream)
+            .and_then(|ws| ws.owner_companion);
+        if let Some(item) = self.item_mut(item_id) {
+            item.owner_companion = owner;
+        }
         if let Some(ws) = self.workstream_mut(workstream) {
             if ws.state != WorkstreamState::Active {
                 ws.state = WorkstreamState::Queued;
@@ -174,6 +183,60 @@ impl ProjectState {
             ws.updated_ms = now_ms;
         }
         Ok((message_id, item_id))
+    }
+
+    /// Owner writes in a companion (epic) conversation. Its lead-equivalent turn answers it,
+    /// spawns/routes its own workstreams and never touches Front's queue.
+    pub fn owner_message_companion(
+        &mut self,
+        companion: ObjectId,
+        body: &str,
+        reply_to: Option<ObjectId>,
+        now_ms: u64,
+    ) -> Result<ObjectId> {
+        ensure!(
+            self.companion(companion).is_some(),
+            "unknown companion {companion}"
+        );
+        let id = self.next_message_id();
+        self.messages.push(Message {
+            id,
+            conversation: Conversation::Companion(companion),
+            author: Author::Owner,
+            body: body.to_string(),
+            created_ms: now_ms,
+            thread: None,
+            reply_to,
+            kind: MessageKind::Chat,
+            state: MessageState::Queued,
+            attachments: vec![],
+        });
+        if let Some(c) = self.companion_mut(companion) {
+            c.updated_ms = now_ms;
+        }
+        Ok(id)
+    }
+
+    /// Create a parked companion: a synchronous epic conversation with its own context.
+    pub fn create_companion(
+        &mut self,
+        title: impl Into<String>,
+        goal: impl Into<String>,
+        agent: AgentSpec,
+        now_ms: u64,
+    ) -> ObjectId {
+        let id = self.alloc_id();
+        self.companions.push(Companion {
+            id,
+            title: title.into(),
+            goal: goal.into(),
+            agent,
+            context: ContextState::default(),
+            notes: String::new(),
+            created_ms: now_ms,
+            updated_ms: now_ms,
+        });
+        id
     }
 
     /// Lead routes a Front message to an existing workstream queue.
@@ -203,6 +266,12 @@ impl ProjectState {
             files,
             now_ms,
         );
+        let owner = self
+            .workstream(workstream)
+            .and_then(|ws| ws.owner_companion);
+        if let Some(item) = self.item_mut(id) {
+            item.owner_companion = owner;
+        }
         if let Some(ws) = self.workstream_mut(workstream) {
             if ws.state != WorkstreamState::Active {
                 ws.state = WorkstreamState::Queued;
@@ -266,6 +335,7 @@ impl ProjectState {
             priority: 0,
             source,
             target,
+            owner_companion: None,
             placement,
             created_ms: now_ms,
             updated_ms: now_ms,
@@ -282,6 +352,23 @@ impl ProjectState {
         privacy: Privacy,
         now_ms: u64,
     ) -> ObjectId {
+        self.spawn_workstream(None, title, goal, agent, privacy, vec![], vec![], now_ms)
+    }
+
+    /// Create a parked workstream owned by a companion (or Front when `owner` is None), with
+    /// the tags/files the scheduler's affinity and the memory start set read.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_workstream(
+        &mut self,
+        owner: Option<ObjectId>,
+        title: impl Into<String>,
+        goal: impl Into<String>,
+        agent: AgentSpec,
+        privacy: Privacy,
+        tags: Vec<String>,
+        files: Vec<String>,
+        now_ms: u64,
+    ) -> ObjectId {
         let id = self.alloc_id();
         let title = title.into();
         let goal = goal.into();
@@ -290,8 +377,8 @@ impl ProjectState {
             id,
             title,
             goal: goal.clone(),
-            tags: vec![],
-            files: vec![],
+            tags: dedup(tags),
+            files: dedup(files),
             privacy,
             state: WorkstreamState::Parked,
             agent,
@@ -307,6 +394,7 @@ impl ProjectState {
                 ..Handoff::default()
             },
             parent: None,
+            owner_companion: owner,
             created_ms: now_ms,
             updated_ms: now_ms,
         });
@@ -561,6 +649,7 @@ impl ProjectState {
         }
         let id = self.create_workstream(title.clone(), title, agent, Privacy::Public, now_ms);
         if let Some(ws) = self.workstream_mut(id) {
+            ws.owner_companion = item.owner_companion;
             if let Some(group) = group {
                 ws.tags.push(group);
             }
@@ -678,6 +767,7 @@ impl ProjectState {
             evidence_expires_ms: None,
             evidence_pruned: false,
             landed_commit: None,
+            skills_read: result.skills_read.clone(),
         };
         self.proposals.push(proposal);
         let has_more = self
@@ -907,7 +997,7 @@ impl ProjectState {
             } else {
                 first_line_title(body)
             };
-            let _ = self.enqueue_item(
+            let item_id = self.enqueue_item(
                 vec![message_id],
                 title,
                 ItemSource::Peer,
@@ -917,6 +1007,10 @@ impl ProjectState {
                 files,
                 now_ms,
             );
+            let owner = self.workstream(id).and_then(|ws| ws.owner_companion);
+            if let Some(item) = self.item_mut(item_id) {
+                item.owner_companion = owner;
+            }
             if let Some(ws) = self.workstream_mut(id) {
                 if ws.state != WorkstreamState::Active {
                     ws.state = WorkstreamState::Queued;
@@ -967,6 +1061,12 @@ impl ProjectState {
                 );
             }
             Conversation::Front => {}
+            Conversation::Companion(id) => {
+                ensure!(
+                    self.companion(id).is_some(),
+                    "unknown target companion {id}"
+                );
+            }
         }
         let message_id = self.next_message_id();
         self.messages.push(Message {
@@ -1145,6 +1245,55 @@ impl ProjectState {
                     "{}; the next lead turn starts a fresh conversation from the recent Front transcript",
                     impact.reason
                 )
+            }),
+            context_action: action,
+            context_generation: generation,
+        })
+    }
+
+    /// Change a companion's agent. Same rules as the lead switch, scoped to the companion's
+    /// own context; Front and other companions are untouched.
+    pub fn switch_companion_agent(
+        &mut self,
+        id: ObjectId,
+        mut next: AgentSpec,
+        now_ms: u64,
+    ) -> Result<SwitchOutcome> {
+        let companion = self
+            .companion(id)
+            .ok_or_else(|| anyhow::anyhow!("unknown companion {id}"))?;
+        if next.level == 0 {
+            next.level = default_level();
+        }
+        let previous = companion.agent.clone();
+        let impact = provider::switch_impact(
+            &previous.adapter,
+            &previous.model,
+            &next.adapter,
+            &next.model,
+        );
+        let companion = self.companion_mut(id).expect("checked");
+        companion.agent = next.clone();
+        let (action, generation) = if impact.preserves_cache {
+            (ContextAction::Keep, companion.context.generation)
+        } else {
+            companion.context.session_id = None;
+            companion.context.tokens = 0;
+            companion.context.session_cost_micro_usd = 0;
+            companion.context.wait = None;
+            companion.context.generation = companion.context.generation.saturating_add(1);
+            (ContextAction::Renew, companion.context.generation)
+        };
+        companion.context.last_active_ms = now_ms;
+        companion.updated_ms = now_ms;
+        Ok(SwitchOutcome {
+            workstream: None,
+            lead: false,
+            previous,
+            current: next,
+            preserves_cache: impact.preserves_cache,
+            warning: (!impact.preserves_cache).then(|| {
+                format!("{}; the next turn starts a fresh conversation from this companion's recent transcript and notes", impact.reason)
             }),
             context_action: action,
             context_generation: generation,

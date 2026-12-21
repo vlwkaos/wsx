@@ -17,6 +17,66 @@ use wsx_core::workstream::{
     Author, ContextWait, Conversation, Message, MessageKind, MessageState, ProjectState, Store,
 };
 
+/// Which coordinator conversation a lead turn serves: the project's Front, or one companion
+/// (epic) conversation with its own context, goal and owned workstreams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LeadTarget {
+    Front,
+    Companion(u64),
+}
+
+impl LeadTarget {
+    pub(crate) fn conversation(self) -> Conversation {
+        match self {
+            Self::Front => Conversation::Front,
+            Self::Companion(id) => Conversation::Companion(id),
+        }
+    }
+
+    /// Queue namespace this target sees: None for Front's daily queue.
+    fn owner(self) -> Option<u64> {
+        match self {
+            Self::Front => None,
+            Self::Companion(id) => Some(id),
+        }
+    }
+}
+
+fn ctx_of(state: &ProjectState, target: LeadTarget) -> &wsx_core::workstream::ContextState {
+    match target {
+        LeadTarget::Front => &state.front_context,
+        LeadTarget::Companion(id) => {
+            &state
+                .companion(id)
+                .expect("companion checked at turn start")
+                .context
+        }
+    }
+}
+
+fn ctx_mut(
+    state: &mut ProjectState,
+    target: LeadTarget,
+) -> &mut wsx_core::workstream::ContextState {
+    match target {
+        LeadTarget::Front => &mut state.front_context,
+        LeadTarget::Companion(id) => {
+            &mut state
+                .companion_mut(id)
+                .expect("companion checked at turn start")
+                .context
+        }
+    }
+}
+
+/// Rebuild budget in chars from the model's window: a quarter of the old fixed 24k for a
+/// 200k model, up to ~128k chars for a 1M model, instead of one constant for every window.
+fn transcript_budget(agent: &wsx_core::workstream::AgentSpec) -> usize {
+    let window =
+        provider::for_model(&agent.adapter, &agent.model).map_or(200_000, |p| p.context_window);
+    (window / 8).clamp(24_000, 128_000) as usize
+}
+
 fn schema() -> Value {
     json!({
         "type": "object",
@@ -27,10 +87,12 @@ fn schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "kind": {"type": "string", "enum": ["route", "backlog", "message", "answer"]},
+                        "kind": {"type": "string", "enum": ["route", "backlog", "message", "answer", "spawn"]},
                         "message": {"type": "integer"},
                         "workstream": {"type": "integer"},
                         "group": {"type": "string"},
+                        "title": {"type": "string"},
+                        "goal": {"type": "string"},
                         "body": {"type": "string"},
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "files": {"type": "array", "items": {"type": "string"}}
@@ -47,16 +109,13 @@ fn instructions() -> String {
     "You are the project Lead of a unified wsx project. Answer the owner briefly and route work. \
      You control no worker directly: use the provided actions. route puts an owner message into an \
      existing workstream's queue; backlog leaves it waiting in a group; message sends a note to a \
-     workstream. Prefer continuing an existing matching workstream over creating parallel work. \
+     workstream. spawn creates a new workstream (your own queue when you are a companion) and optionally routes the named message into it. Prefer continuing an existing matching workstream over creating parallel work. \
      Do not plan the implementation yourself; the worker plans inside its workstream. Use the \
      earlier Front conversation as context, answer only the waiting messages, and keep decisions \
      consistent with what was already said. Always return one JSON object with an answer string and \
      an actions array."
         .into()
 }
-
-const TRANSCRIPT_BUDGET_CHARS: usize = 24_000;
-const TRANSCRIPT_MESSAGE_CHARS: usize = 4_000;
 
 fn clip_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
@@ -81,19 +140,23 @@ fn transcript_author(author: &Author) -> String {
 /// Recent Front messages other than `pending`, oldest first, bounded by characters. Every lead
 /// turn gets this context, so switching the Front model or starting a fresh process keeps the
 /// conversation coherent without relying on a provider session cache.
-fn front_transcript(state: &ProjectState, pending: &[u64]) -> String {
+fn front_transcript(
+    state: &ProjectState,
+    pending: &[u64],
+    conversation: Conversation,
+    budget_chars: usize,
+) -> String {
+    let message_chars = (budget_chars / 6).clamp(4_000, 32_000);
     let mut rows: Vec<&Message> = state
         .messages
         .iter()
-        .filter(|message| {
-            message.conversation == Conversation::Front && !pending.contains(&message.id)
-        })
+        .filter(|message| message.conversation == conversation && !pending.contains(&message.id))
         .collect();
     rows.sort_by_key(|message| (message.created_ms, message.id));
     let mut kept = Vec::new();
     let mut used = 0usize;
     for message in rows.iter().rev() {
-        let body = clip_chars(message.body.trim(), TRANSCRIPT_MESSAGE_CHARS);
+        let body = clip_chars(message.body.trim(), message_chars);
         let mut line = format!(
             "- message {} — {}: {}",
             message.id,
@@ -103,7 +166,7 @@ fn front_transcript(state: &ProjectState, pending: &[u64]) -> String {
         if let Some(reply) = message.reply_to {
             line.push_str(&format!(" (reply to #{reply})"));
         }
-        if used + line.len() + 1 > TRANSCRIPT_BUDGET_CHARS {
+        if used + line.len() + 1 > budget_chars {
             break;
         }
         used += line.len() + 1;
@@ -116,7 +179,7 @@ fn front_transcript(state: &ProjectState, pending: &[u64]) -> String {
     let mut out = String::new();
     let omitted = rows.len().saturating_sub(kept.len());
     if omitted > 0 {
-        out.push_str(&format!("({omitted} older Front message(s) omitted)\n"));
+        out.push_str(&format!("({omitted} older message(s) omitted)\n"));
     }
     for line in kept {
         out.push_str(&line);
@@ -125,8 +188,26 @@ fn front_transcript(state: &ProjectState, pending: &[u64]) -> String {
     out
 }
 
-fn prompt(state: &ProjectState, pending: &[Message], fresh: bool) -> String {
+fn prompt(
+    state: &ProjectState,
+    pending: &[Message],
+    fresh: bool,
+    target: LeadTarget,
+    agent: &wsx_core::workstream::AgentSpec,
+) -> String {
     let mut out = String::new();
+    if let LeadTarget::Companion(id) = target {
+        if let Some(companion) = state.companion(id) {
+            out.push_str(&format!(
+                "Companion: {}\nGoal: {}\n",
+                companion.title, companion.goal
+            ));
+            if fresh && !companion.notes.trim().is_empty() {
+                let notes: String = companion.notes.chars().take(4_000).collect();
+                out.push_str(&format!("Companion notes:\n{notes}\n"));
+            }
+        }
+    }
     out.push_str(
         "Messages waiting for you (answer them; use Owner message ids in route/backlog actions):\n",
     );
@@ -140,16 +221,25 @@ fn prompt(state: &ProjectState, pending: &[Message], fresh: bool) -> String {
     }
     let pending_ids: Vec<u64> = pending.iter().map(|message| message.id).collect();
     if fresh {
-        let history = front_transcript(state, &pending_ids);
+        let history = front_transcript(
+            state,
+            &pending_ids,
+            target.conversation(),
+            transcript_budget(agent),
+        );
         if !history.is_empty() {
             out.push_str(
-                "Earlier Front conversation (for context; this starts a fresh conversation):\n",
+                "Earlier conversation in this thread (for context; this starts a fresh conversation):\n",
             );
             out.push_str(&history);
         }
     }
     out.push_str("Workstreams:\n");
-    let mut workstreams: Vec<_> = state.workstreams.iter().collect();
+    let mut workstreams: Vec<_> = state
+        .workstreams
+        .iter()
+        .filter(|ws| ws.owner_companion == target.owner())
+        .collect();
     workstreams.sort_by(|a, b| {
         let parked = |ws: &&wsx_core::workstream::Workstream| {
             usize::from(ws.state == wsx_core::workstream::WorkstreamState::Parked)
@@ -178,7 +268,10 @@ fn prompt(state: &ProjectState, pending: &[Message], fresh: bool) -> String {
     let mut waiting: Vec<_> = state
         .items
         .iter()
-        .filter(|item| !matches!(item.placement, wsx_core::workstream::ItemPlacement::Done))
+        .filter(|item| {
+            !matches!(item.placement, wsx_core::workstream::ItemPlacement::Done)
+                && item.owner_companion == target.owner()
+        })
         .collect();
     waiting.sort_by_key(|item| item.updated_ms);
     out.push_str("Queue/backlog items:\n");
@@ -196,7 +289,7 @@ fn prompt(state: &ProjectState, pending: &[Message], fresh: bool) -> String {
     }
     out.push_str(
         "Return JSON only: {\"answer\":\"...\",\"actions\":[{\"kind\":\"route\",\"message\":<id>,\"workstream\":<id>}]}. \
-         Action kinds: route (workstream id), backlog (optional group), message (workstream id, body), answer.\n",
+         Action kinds: route (workstream id), backlog (optional group), message (workstream id, body), spawn (title, goal; optional message to route into it), answer.\n",
     );
     out
 }
@@ -276,6 +369,7 @@ fn record_lead_error(
     project_id: &str,
     pending_ids: &[u64],
     detail: &str,
+    target: LeadTarget,
 ) -> Result<()> {
     let now = now_ms();
     let mut state = store
@@ -297,7 +391,7 @@ fn record_lead_error(
     let reply_id = state.alloc_id();
     state.messages.push(Message {
         id: reply_id,
-        conversation: Conversation::Front,
+        conversation: target.conversation(),
         author: Author::Lead,
         body: format!("I couldn't answer: {detail}"),
         created_ms: now,
@@ -317,7 +411,12 @@ pub(crate) fn lead_turn(
     project_name: &str,
     project_path: &Path,
     json: bool,
+    companion: Option<u64>,
 ) -> Result<()> {
+    let target = match companion {
+        Some(id) => LeadTarget::Companion(id),
+        None => LeadTarget::Front,
+    };
     let now = now_ms();
     if wsx_core::project_ops::project_stopped(project_id) {
         if json {
@@ -332,11 +431,17 @@ pub(crate) fn lead_turn(
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
+    if let LeadTarget::Companion(id) = target {
+        anyhow::ensure!(
+            state.companion(id).is_some(),
+            "no companion {id} in {project_name}"
+        );
+    }
     let pending_ids: Vec<u64> = state
         .messages
         .iter()
         .filter(|message| {
-            message.conversation == Conversation::Front
+            message.conversation == target.conversation()
                 && matches!(message.author, Author::Owner | Author::Peer { .. })
                 && matches!(
                     message.state,
@@ -353,8 +458,7 @@ pub(crate) fn lead_turn(
         }
         return Ok(());
     }
-    if let Some(wait) = state
-        .front_context
+    if let Some(wait) = ctx_of(&state, target)
         .wait
         .clone()
         .filter(|wait| wait.until_ms > now)
@@ -366,9 +470,15 @@ pub(crate) fn lead_turn(
         .iter()
         .filter_map(|id| state.message(*id).cloned())
         .collect();
-    let agent = state.settings.default_agent.clone();
+    let agent = match target {
+        LeadTarget::Front => state.settings.default_agent.clone(),
+        LeadTarget::Companion(id) => state
+            .companion(id)
+            .map(|c| c.agent.clone())
+            .context("companion disappeared")?,
+    };
     if let Some(wait) = super::turn_support::preflight_wait(&agent.adapter, &agent.model, now) {
-        state.front_context.wait = Some(wait.clone());
+        ctx_mut(&mut state, target).wait = Some(wait.clone());
         for id in &pending_ids {
             if let Some(message) = state.messages.iter_mut().find(|message| message.id == *id) {
                 message.state = MessageState::Queued;
@@ -380,20 +490,22 @@ pub(crate) fn lead_turn(
     }
     let decision = provider::context_decision(
         provider::for_model(&agent.adapter, &agent.model),
-        state.front_context.tokens,
-        now.saturating_sub(state.front_context.last_active_ms),
+        ctx_of(&state, target).tokens,
+        now.saturating_sub(ctx_of(&state, target).last_active_ms),
         state.settings.context_limits,
     );
-    if state.front_context.session_id.is_some() && decision.action == ContextAction::Renew {
-        state.front_context.session_id = None;
-        state.front_context.tokens = 0;
-        state.front_context.session_cost_micro_usd = 0;
-        state.front_context.generation = state.front_context.generation.saturating_add(1);
+    if ctx_of(&state, target).session_id.is_some() && decision.action == ContextAction::Renew {
+        let ctx = ctx_mut(&mut state, target);
+        ctx.session_id = None;
+        ctx.tokens = 0;
+        ctx.session_cost_micro_usd = 0;
+        ctx.generation = ctx.generation.saturating_add(1);
     }
-    state.front_context.wait = None;
-    let fresh = state.front_context.session_id.is_none();
-    let old_session = state.front_context.session_id.clone();
-    let mut prompt = prompt(&state, &pending, fresh);
+    ctx_mut(&mut state, target).wait = None;
+    let fresh = ctx_of(&state, target).session_id.is_none();
+    let old_session = ctx_of(&state, target).session_id.clone();
+    let generation_at_start = ctx_of(&state, target).generation;
+    let mut prompt = prompt(&state, &pending, fresh, target, &agent);
     if fresh {
         if let Some(context) = super::turn_support::memory_context(
             project_id,
@@ -406,7 +518,10 @@ pub(crate) fn lead_turn(
             prompt.push_str(&context);
         }
     }
-    let lead_folder = store.store_root().join("lead");
+    let lead_folder = match target {
+        LeadTarget::Front => store.store_root().join("lead"),
+        LeadTarget::Companion(id) => store.store_root().join("companions").join(id.to_string()),
+    };
     fs::create_dir_all(&lead_folder)?;
     let _ = fs::set_permissions(&lead_folder, fs::Permissions::from_mode(0o700));
     let skills_note =
@@ -448,7 +563,7 @@ pub(crate) fn lead_turn(
         project_path,
         boundary,
         old_session.as_deref(),
-        state.front_context.session_cost_micro_usd,
+        ctx_of(&state, target).session_cost_micro_usd,
         &prompt,
         schema,
         &format!("{}{}", instructions(), skills_note),
@@ -457,7 +572,7 @@ pub(crate) fn lead_turn(
         Ok(outcome) => outcome,
         Err(error) => {
             let detail = format!("{error:#}");
-            record_lead_error(store, project_id, &pending_ids, &detail)?;
+            record_lead_error(store, project_id, &pending_ids, &detail, target)?;
             return Err(error);
         }
     };
@@ -477,14 +592,15 @@ pub(crate) fn lead_turn(
                     message.state = MessageState::Queued;
                 }
             }
-            latest.front_context.wait = Some(wait.clone());
-            latest.front_context.last_active_ms = finished;
+            let ctx = ctx_mut(&mut latest, target);
+            ctx.wait = Some(wait.clone());
+            ctx.last_active_ms = finished;
             store.save(&mut latest, finished)?;
             print_lead_waiting(json, &wait)?;
             return Ok(());
         }
         let detail = format!("the lead agent failed: {}", outcome.text);
-        record_lead_error(store, project_id, &pending_ids, &detail)?;
+        record_lead_error(store, project_id, &pending_ids, &detail, target)?;
         anyhow::bail!("{detail}");
     }
     let (answer, actions) = parse_plan(&outcome);
@@ -537,7 +653,7 @@ pub(crate) fn lead_turn(
                     && pending_ids.contains(&message_id)
                     && used_messages.insert(message_id)
                 {
-                    state.add_to_backlog(
+                    let item_id = state.add_to_backlog(
                         message_id,
                         action
                             .get("group")
@@ -552,6 +668,69 @@ pub(crate) fn lead_turn(
                             .clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         finished,
                     )?;
+                    if let Some(item) = state.item_mut(item_id) {
+                        item.owner_companion = target.owner();
+                    }
+                    applied.push(action.clone());
+                }
+            }
+            "spawn" => {
+                let title = action
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        action
+                            .get("message")
+                            .and_then(Value::as_u64)
+                            .and_then(|mid| state.message(mid))
+                            .map(|m| m.body.lines().next().unwrap_or("").trim().to_string())
+                            .filter(|t| !t.is_empty())
+                    });
+                if let Some(title) = title {
+                    let goal = action
+                        .get("goal")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|g| !g.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| title.clone());
+                    let ws_agent = match target {
+                        LeadTarget::Front => state.settings.default_agent.clone(),
+                        LeadTarget::Companion(id) => state
+                            .companion(id)
+                            .map(|c| c.agent.clone())
+                            .unwrap_or_else(|| state.settings.default_agent.clone()),
+                    };
+                    let created = state.spawn_workstream(
+                        target.owner(),
+                        title,
+                        goal,
+                        ws_agent,
+                        wsx_core::workstream::Privacy::Public,
+                        strings(action, "tags"),
+                        strings(action, "files"),
+                        finished,
+                    );
+                    if let Some(message_id) = action.get("message").and_then(Value::as_u64) {
+                        let owner_message = state
+                            .message(message_id)
+                            .is_some_and(|message| message.author == Author::Owner);
+                        if owner_message
+                            && pending_ids.contains(&message_id)
+                            && used_messages.insert(message_id)
+                        {
+                            let _ = state.route_message_to_workstream(
+                                message_id,
+                                created,
+                                strings(action, "tags"),
+                                strings(action, "files"),
+                                finished,
+                            );
+                        }
+                    }
                     applied.push(action.clone());
                 }
             }
@@ -561,10 +740,17 @@ pub(crate) fn lead_turn(
                 };
                 let body = action.get("body").and_then(Value::as_str).unwrap_or("");
                 if !body.trim().is_empty() && state.workstream(workstream).is_some() {
+                    let label = match target {
+                        LeadTarget::Front => "Lead".to_string(),
+                        LeadTarget::Companion(id) => state
+                            .companion(id)
+                            .map(|c| c.title.clone())
+                            .unwrap_or_else(|| "Companion".into()),
+                    };
                     state.send_peer_message(
-                        Conversation::Front,
+                        target.conversation(),
                         Conversation::Workstream(workstream),
-                        "Lead",
+                        &label,
                         body,
                         true,
                         strings(action, "tags"),
@@ -594,7 +780,7 @@ pub(crate) fn lead_turn(
     };
     state.messages.push(Message {
         id: reply_id,
-        conversation: Conversation::Front,
+        conversation: target.conversation(),
         author: Author::Lead,
         body: answer.clone(),
         created_ms: finished,
@@ -604,17 +790,21 @@ pub(crate) fn lead_turn(
         state: MessageState::Answered,
         attachments: vec![],
     });
-    state.front_context.session_id = outcome
-        .session_id
-        .clone()
-        .or(state.front_context.session_id.take());
-    state.front_context.tokens = outcome.usage.context_tokens.max(outcome.context_tokens);
-    state.front_context.session_cost_micro_usd = outcome.usage.session_cost_micro_usd;
-    state.front_context.turns = state.front_context.turns.saturating_add(1);
-    state.front_context.last_active_ms = finished;
-    state.front_context.wait = wait;
-    if fresh && state.front_context.session_id.is_none() {
-        state.front_context.session_id = old_session;
+    {
+        let ctx = ctx_mut(&mut state, target);
+        if ctx.generation == generation_at_start {
+            ctx.session_id = outcome.session_id.clone().or(ctx.session_id.take());
+            ctx.tokens = outcome.usage.context_tokens.max(outcome.context_tokens);
+            ctx.session_cost_micro_usd = outcome.usage.session_cost_micro_usd;
+            if fresh && ctx.session_id.is_none() {
+                ctx.session_id = old_session.clone();
+            }
+        }
+        // ^ A model switch during the turn bumped the generation and cleared the session in
+        // the reloaded state; resurrecting the old session would undo the switch.
+        ctx.turns = ctx.turns.saturating_add(1);
+        ctx.last_active_ms = finished;
+        ctx.wait = wait;
     }
     store.save(&mut state, finished)?;
     if json {
@@ -656,10 +846,16 @@ mod tests {
         });
         let next = state.owner_message_front("what did I say?", None, None, 3);
         let waiting = vec![state.message(next).expect("pending message").clone()];
-        let rendered = prompt(&state, &waiting, true);
+        let rendered = prompt(
+            &state,
+            &waiting,
+            true,
+            LeadTarget::Front,
+            &state.settings.default_agent.clone(),
+        );
         assert!(rendered.contains("Messages waiting for you"));
         assert!(rendered.contains("what did I say?"));
-        assert!(rendered.contains("Earlier Front conversation"));
+        assert!(rendered.contains("Earlier conversation in this thread"));
         assert!(rendered.contains("remember the billing race"));
         assert!(rendered.contains("I will keep the billing race in mind."));
         assert!(rendered.contains("(reply to #1)"));

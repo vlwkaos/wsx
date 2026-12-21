@@ -21,6 +21,8 @@ const SCAN: Duration = Duration::from_millis(300);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HostJob {
     Lead,
+    LeadCompanion(u64),
+    Maintain,
     Run(Option<u64>),
 }
 
@@ -29,13 +31,18 @@ impl HostJob {
         let mut args = vec![
             "workstream".to_string(),
             match self {
-                Self::Lead => "lead".to_string(),
+                Self::Lead | Self::LeadCompanion(_) => "lead".to_string(),
+                Self::Maintain => "maintain".to_string(),
                 Self::Run(_) => "run".to_string(),
             },
             "--project".to_string(),
             project.to_string(),
             "--json".to_string(),
         ];
+        if let Self::LeadCompanion(id) = self {
+            args.push("--companion".to_string());
+            args.push(id.to_string());
+        }
         if let Self::Run(_) = self {
             args.push("--skip-migrated".to_string());
         }
@@ -45,6 +52,26 @@ impl HostJob {
         }
         args
     }
+}
+
+fn companion_pending(state: &ProjectState) -> Option<u64> {
+    let mut pending: Vec<&wsx_core::workstream::Companion> = state
+        .companions
+        .iter()
+        .filter(|c| {
+            c.context
+                .wait
+                .as_ref()
+                .is_none_or(|w| w.until_ms <= wsx_core::workstream::migrate::now_ms())
+                && state.messages.iter().any(|m| {
+                    m.conversation == Conversation::Companion(c.id)
+                        && matches!(m.author, Author::Owner | Author::Peer { .. })
+                        && matches!(m.state, MessageState::Queued | MessageState::Delivered)
+                })
+        })
+        .collect();
+    pending.sort_by_key(|c| c.updated_ms);
+    pending.first().map(|c| c.id)
 }
 
 fn front_pending(state: &ProjectState) -> bool {
@@ -76,6 +103,9 @@ fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
     if front_pending && !front_waiting {
         return Some(HostJob::Lead);
     }
+    if let Some(id) = companion_pending(state) {
+        return Some(HostJob::LeadCompanion(id));
+    }
     if let Some(active) = state.active.and_then(|id| state.workstream(id)) {
         if active.state == WorkstreamState::Active {
             if let Some(batch) = active.batches.iter().rev().find(|batch| !batch.done) {
@@ -99,7 +129,18 @@ fn next_job(state: &ProjectState, now_ms: u64) -> Option<HostJob> {
                 ItemPlacement::Backlog { .. } | ItemPlacement::Queued { .. }
             )
     });
-    live_item.then_some(HostJob::Run(None))
+    if live_item {
+        return Some(HostJob::Run(None));
+    }
+    // ^ Nothing to run: sweep finished worktrees so idle projects still clean up.
+    state
+        .workstreams
+        .iter()
+        .any(|ws| {
+            ws.worktree.is_some()
+                && wsx_core::workstream::land::worktree_cleanup_candidate(state, ws)
+        })
+        .then_some(HostJob::Maintain)
 }
 
 /// The earliest persisted account wait that will need a rescan when it expires.
@@ -335,6 +376,42 @@ mod tests {
         item.source = ItemSource::Migrated;
         assert_eq!(next_job(&state, 0), None);
     }
+    #[test]
+    fn companion_message_runs_its_lead_before_worker_queue() {
+        let (mut state, _id) = state_with_workstream();
+        let companion = state.create_companion(
+            "Epic",
+            "Big topic",
+            wsx_core::workstream::default_agent(),
+            1,
+        );
+        state
+            .owner_message_companion(companion, "talk", None, 2)
+            .unwrap();
+        assert_eq!(next_job(&state, 0), Some(HostJob::LeadCompanion(companion)));
+        assert_eq!(
+            HostJob::LeadCompanion(companion).args("demo"),
+            vec![
+                "workstream",
+                "lead",
+                "--project",
+                "demo",
+                "--json",
+                "--companion",
+                &companion.to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn maintain_runs_when_only_finished_worktrees_remain() {
+        let (mut state, id) = state_with_workstream();
+        assert_eq!(next_job(&state, 0), None);
+        let ws = state.workstream_mut(id).unwrap();
+        ws.worktree = Some(std::path::PathBuf::from("/tmp/scratch-ws"));
+        assert_eq!(next_job(&state, 0), Some(HostJob::Maintain));
+    }
+
     #[test]
     fn account_wait_pauses_work_until_its_reset_time() {
         let (mut state, _id) = state_with_workstream();

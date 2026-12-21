@@ -15,6 +15,7 @@ pub type ObjectId = u64;
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum Conversation {
     Front,
+    Companion(ObjectId),
     Workstream(ObjectId),
 }
 
@@ -129,6 +130,10 @@ pub struct QueueItem {
     pub source: ItemSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<ObjectId>,
+    /// Companion queue namespace: only that companion's prompt lists the item (Front lists
+    /// unowned items). Scheduling itself stays project-global.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_companion: Option<ObjectId>,
     pub placement: ItemPlacement,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -300,6 +305,11 @@ pub struct Workstream {
     /// Parent workstream when this is an isolated fork made for a lower-level agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ObjectId>,
+    /// The companion (epic conversation) that spawned and owns this workstream; None: the
+    /// project's daily Front queue. Ownership scopes queue visibility and affinity, never
+    /// the shared project files or written memory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_companion: Option<ObjectId>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -418,6 +428,10 @@ pub struct Proposal {
     /// The commit a main landing fast-forwarded to, when this proposal landed on main.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed_commit: Option<String>,
+    /// Skills whose SKILL.md the worker read during the batch (host-observed), for reuse
+    /// counting and review proof.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills_read: Vec<String>,
 }
 
 impl Proposal {
@@ -504,6 +518,25 @@ pub struct MigrationInfo {
     pub chats: usize,
 }
 
+/// A synchronous companion conversation (an epic): its own lead context, goal and queue of
+/// owned workstreams. It shares the project's files and written memory with Front and other
+/// companions, but never a live transcript or a backlog queue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Companion {
+    pub id: ObjectId,
+    pub title: String,
+    #[serde(default)]
+    pub goal: String,
+    pub agent: AgentSpec,
+    #[serde(default)]
+    pub context: ContextState,
+    /// The companion's own persistent notes (decisions, open loops), fed to fresh turns.
+    #[serde(default)]
+    pub notes: String,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+}
+
 /// One project's whole persisted workstream state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectState {
@@ -513,6 +546,9 @@ pub struct ProjectState {
     /// The Front lead's own provider conversation, context size and wait state.
     #[serde(default)]
     pub front_context: ContextState,
+    /// Synchronous epic conversations beside Front. Empty in ones migrated before companions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companions: Vec<Companion>,
     #[serde(default)]
     pub messages: Vec<Message>,
     #[serde(default)]
@@ -540,6 +576,7 @@ impl ProjectState {
             project_id: project_id.into(),
             name: name.into(),
             front_context: ContextState::default(),
+            companions: Vec::new(),
             messages: Vec::new(),
             workstreams: Vec::new(),
             items: Vec::new(),
@@ -563,6 +600,16 @@ impl ProjectState {
         let id = self.next_proposal_id;
         self.next_proposal_id += 1;
         id
+    }
+
+    pub fn companion(&self, id: ObjectId) -> Option<&Companion> {
+        self.companions.iter().find(|companion| companion.id == id)
+    }
+
+    pub fn companion_mut(&mut self, id: ObjectId) -> Option<&mut Companion> {
+        self.companions
+            .iter_mut()
+            .find(|companion| companion.id == id)
     }
 
     pub fn workstream(&self, id: ObjectId) -> Option<&Workstream> {

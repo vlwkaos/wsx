@@ -72,11 +72,21 @@ fn ensure_worktree(
             }
             (path, branch, true)
         }
-        None => (
-            parent.join(format!("{repo_name}-ws-{workstream_id}")),
-            branch.unwrap_or_else(|| format!("wsx/ws-{workstream_id}")),
-            false,
-        ),
+        None => {
+            let branch = branch.unwrap_or_else(|| format!("wsx/ws-{workstream_id}"));
+            // ^ A kept unmerged branch (its worktree was cleaned) reattaches instead of
+            // failing `-b` on an existing ref.
+            let attach = git_output(
+                project_path,
+                &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
+            )
+            .is_some();
+            (
+                parent.join(format!("{repo_name}-ws-{workstream_id}")),
+                branch,
+                attach,
+            )
+        }
     };
     let mut command = Command::new("git");
     command
@@ -219,16 +229,23 @@ fn result_guide(adapter: &str) -> String {
     )
 }
 
-fn instructions(ws: &Workstream, branch: &str, project_path: &Path, skills_note: &str) -> String {
+fn instructions(
+    ws: &Workstream,
+    branch: &str,
+    project_path: &Path,
+    skills_note: &str,
+    profile_note: &str,
+) -> String {
     let adapter = ws.agent.adapter.as_str();
     format!(
         "You are a workstream worker on branch {branch} working in this repository worktree. \
          Nobody reads your terminal, so work without asking questions. Make the changes needed \
          for every requirement in this batch, build and test what you change, and commit every \
          change with git before you finish. If you cannot continue, stop and explain what blocked \
-         you in your final message. Project: {}. Workstream: {}.\n{}{}{}",
+         you in your final message. Project: {}. Workstream: {}.\n{}{}{}{}",
         ws.goal,
         ws.title,
+        profile_note,
         skills_note,
         workflow_guide(project_path),
         result_guide(adapter)
@@ -245,6 +262,7 @@ pub(crate) struct TurnOutcome {
     pub limit: Option<UsageLimit>,
     pub is_error: bool,
     pub ends_on_tool: bool,
+    pub skills_read: Vec<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -355,6 +373,7 @@ pub(crate) fn adapter_turn(
         limit: turn.limit,
         is_error: turn.is_error,
         ends_on_tool: turn.ends_on_tool,
+        skills_read: turn.skills_read,
     })
 }
 
@@ -643,6 +662,51 @@ fn parse_worker_result(outcome: &TurnOutcome, worktree: &Path) -> StructuredResu
     parsed
 }
 
+/// Run the project's configured checks host-side in the worktree, in config order. Returns
+/// the results (empty when none are configured) and, when any failed or timed out, the words
+/// for the failed proposal. A check the host cannot run at all (shell missing) counts failed.
+/// ref: docs/tasks.md "Checks, revisions and report"
+fn host_run_checks(
+    project_id: &str,
+    project_path: &Path,
+    worktree: &Path,
+    runtime: &Path,
+    config: &wsx_core::model::workspace::ProjectConfig,
+) -> (Vec<CheckResult>, Option<String>) {
+    if config.tasks.checks.is_empty() {
+        return (Vec::new(), None);
+    }
+    let env = wsx_core::profile::task_env(
+        project_path,
+        &config.tasks.profiles,
+        config.tasks.env.clone(),
+    );
+    let timeout = Duration::from_secs(config.tasks.check_timeout_secs.max(1));
+    let mark = super::checks::run_mark(project_id);
+    let mut results = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for (index, command) in config.tasks.checks.iter().enumerate() {
+        let log = runtime.join(format!("host-check-{index}.log"));
+        let result = super::checks::run_check(worktree, command, &env, &mark, timeout, &log);
+        if result.exit != Some(0) {
+            let tail: String = result
+                .output
+                .chars()
+                .rev()
+                .take(240)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            failed.push(format!("`{command}`: {tail}"));
+        }
+        results.push(result);
+    }
+    let failure =
+        (!failed.is_empty()).then(|| format!("host checks failed: {}", failed.join("; ")));
+    (results, failure)
+}
+
 struct WorkerTurn {
     summary: String,
     title: Option<String>,
@@ -656,6 +720,8 @@ struct WorkerTurn {
     wait: Option<ContextWait>,
     is_error: bool,
     ends_on_tool: bool,
+    skills_read: Vec<String>,
+    host_check_failed: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -671,6 +737,8 @@ fn run_turn(
 ) -> Result<WorkerTurn> {
     let runtime = super::turn_support::runtime_home(project_id, "agent");
     let _ = std::fs::create_dir_all(&runtime);
+    let project_config = wsx_core::config::project::load_project_config(project_path);
+    let profile_note = wsx_core::profile::note(worktree, &project_config.tasks.profiles);
     let skills_note =
         super::turn_support::prepare_skills(project_id, project_name, project_path, &runtime)
             .unwrap_or_default();
@@ -692,10 +760,24 @@ fn run_turn(
         ws.context.session_cost_micro_usd,
         prompt,
         schema,
-        &instructions(ws, branch, project_path, &skills_note),
+        &instructions(ws, branch, project_path, &skills_note, &profile_note),
         json,
     )?;
     let parsed = parse_worker_result(&outcome, worktree);
+    // ^ Host-run checks gate the proposal (docs/tasks.md "Checks"): when the project configures
+    // checks, they replace the worker's self-reported ones, and a failure fails the batch with
+    // the failing commands named. No configured checks: the self-report stands as evidence.
+    let (host_checks, host_check_failed) = if outcome.is_error || outcome.ends_on_tool {
+        (Vec::new(), None)
+    } else {
+        host_run_checks(
+            project_id,
+            project_path,
+            worktree,
+            &runtime,
+            &project_config,
+        )
+    };
     let tokens = outcome.context_tokens.max(ws.context.tokens);
     let wait =
         super::turn_support::turn_wait(&ws.agent.adapter, &ws.agent.model, &outcome, now_ms())
@@ -710,7 +792,11 @@ fn run_turn(
     Ok(WorkerTurn {
         summary: parsed.summary.unwrap_or_default(),
         title: parsed.title,
-        checks: parsed.checks,
+        checks: if host_checks.is_empty() {
+            parsed.checks
+        } else {
+            host_checks
+        },
         evidence: parsed.evidence,
         knowledge: parsed.knowledge,
         handoff: parsed.handoff,
@@ -723,6 +809,8 @@ fn run_turn(
         wait,
         is_error: outcome.is_error,
         ends_on_tool: outcome.ends_on_tool,
+        skills_read: outcome.skills_read.clone(),
+        host_check_failed,
     })
 }
 
@@ -959,6 +1047,8 @@ pub(crate) fn run_batch(
     .unwrap_or(0);
     let failed = if turn.is_error {
         Some(format!("worker ended with an error: {summary}"))
+    } else if let Some(failure) = &turn.host_check_failed {
+        Some(failure.clone())
     } else if turn.ends_on_tool {
         Some("worker ended on a tool call without a final summary".into())
     } else {
@@ -992,6 +1082,7 @@ pub(crate) fn run_batch(
             session_cost_micro_usd: turn.session_cost_micro_usd,
             wait: turn.wait.clone(),
             failed,
+            skills_read: turn.skills_read.clone(),
         },
         now_ms(),
     )?;
