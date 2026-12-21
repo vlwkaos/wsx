@@ -8,6 +8,7 @@ use super::boundary::Boundary;
 use super::claude::ClaudeAgent;
 use super::egress::Egress;
 use super::floor;
+use super::opencode::OpenCodeAgent;
 use super::pi::PiAgent;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -269,6 +270,7 @@ impl Launch {
 pub enum Agent {
     Claude(ClaudeAgent),
     Pi(PiAgent),
+    OpenCode(OpenCodeAgent),
 }
 
 impl Agent {
@@ -288,6 +290,9 @@ impl Agent {
                 launch, session, resume, cost_base, events, wrap,
             )?),
             "pi" => Self::Pi(PiAgent::spawn(launch, session, cost_base, events, wrap)?),
+            "opencode" => Self::OpenCode(OpenCodeAgent::spawn(
+                launch, session, resume, cost_base, events, wrap,
+            )?),
             other => bail!("no task adapter {other}"),
         })
     }
@@ -299,6 +304,7 @@ impl Agent {
         match self {
             Self::Claude(agent) => agent.process.replaced(),
             Self::Pi(agent) => agent.process.replaced(),
+            Self::OpenCode(agent) => agent.process.replaced(),
         }
     }
 
@@ -307,6 +313,7 @@ impl Agent {
         match self {
             Self::Claude(agent) => agent.send(text),
             Self::Pi(agent) => agent.send(text),
+            Self::OpenCode(agent) => agent.send(text),
         }
     }
 
@@ -315,6 +322,7 @@ impl Agent {
         match self {
             Self::Claude(agent) => agent.set_model(model),
             Self::Pi(agent) => agent.set_model(model),
+            Self::OpenCode(agent) => agent.set_model(model),
         }
     }
 
@@ -323,6 +331,7 @@ impl Agent {
         match self {
             Self::Claude(agent) => drop(agent),
             Self::Pi(agent) => agent.stop(),
+            Self::OpenCode(agent) => drop(agent),
         }
     }
 }
@@ -626,8 +635,36 @@ impl AgentProcess {
         env: &[(&str, &str)],
         stderr: Stdio,
     ) -> Result<(Self, ChildStdout)> {
+        Self::spawn_target(launch, program, None, args, kept, env, stderr)
+    }
+
+    /// Like `spawn`, from an exact executable file (for example `~/.opencode/bin/opencode`, which
+    /// is not on a service's `PATH`).
+    pub(super) fn spawn_path(
+        launch: &Launch,
+        program: &'static str,
+        executable: &Path,
+        args: Vec<OsString>,
+        kept: &[&str],
+        env: &[(&str, &str)],
+        stderr: Stdio,
+    ) -> Result<(Self, ChildStdout)> {
+        Self::spawn_target(launch, program, Some(executable), args, kept, env, stderr)
+    }
+
+    fn spawn_target(
+        launch: &Launch,
+        program: &'static str,
+        executable: Option<&Path>,
+        args: Vec<OsString>,
+        kept: &[&str],
+        env: &[(&str, &str)],
+        stderr: Stdio,
+    ) -> Result<(Self, ChildStdout)> {
+        let target: &std::ffi::OsStr =
+            executable.map_or_else(|| std::ffi::OsStr::new(program), Path::as_os_str);
         // ^ The host's boundary confines the agent; the adapter only adds its own argv.
-        let mut command = launch.boundary.command(program)?;
+        let mut command = launch.boundary.command(target)?;
         command.args(args).env_clear();
         let egress = launch.boundary.egress()?;
         let strict = launch.boundary.policy().strict();
@@ -648,10 +685,11 @@ impl AgentProcess {
             }
         }
         // ^ The folders the program is looked up in: the prefix first, as the agent's own PATH.
-        let search: Vec<PathBuf> = launch
-            .path_prefix
-            .iter()
-            .cloned()
+        let search: Vec<PathBuf> = executable
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .into_iter()
+            .chain(launch.path_prefix.iter().cloned())
             .chain(
                 std::env::var_os("PATH")
                     .iter()
@@ -692,7 +730,11 @@ impl AgentProcess {
             .stdout(Stdio::piped())
             .stderr(stderr)
             .spawn()
-            .with_context(|| format!("cannot start {program}; is it on PATH?"))?;
+            .with_context(|| {
+                let shown = executable
+                    .map_or_else(|| program.to_string(), |path| path.display().to_string());
+                format!("cannot start {shown}; is it on PATH?")
+            })?;
         guard_from_outside(child.id() as libc::pid_t, &tree);
         let mut process = Self {
             child,
@@ -765,6 +807,21 @@ impl AgentProcess {
             ),
             Err(TrySendError::Disconnected(_)) => bail!("cannot write to {}", self.program),
         }
+    }
+
+    /// Send one raw message and close the agent's stdin: `opencode run` reads a prompt to EOF.
+    pub(super) fn write_text_and_close(&mut self, text: &str) -> Result<()> {
+        let input = self.input.as_ref().context("the agent is stopped")?;
+        match input.try_send(text.as_bytes().to_vec()) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => bail!(
+                "{} does not read its input: {INPUT_LINES} lines wait",
+                self.program
+            ),
+            Err(TrySendError::Disconnected(_)) => bail!("cannot write to {}", self.program),
+        }
+        self.input.take();
+        Ok(())
     }
 }
 

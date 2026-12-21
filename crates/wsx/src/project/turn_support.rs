@@ -65,7 +65,7 @@ fn opencode_key_from(bin: &Path) -> Option<String> {
         .flatten()
 }
 
-fn opencode_bin() -> Option<PathBuf> {
+pub(crate) fn opencode_bin() -> Option<PathBuf> {
     if let Some(configured) = std::env::var_os("WSX_OPENCODE_BIN").filter(|path| !path.is_empty()) {
         return Some(PathBuf::from(configured));
     }
@@ -82,8 +82,9 @@ fn opencode_bin() -> Option<PathBuf> {
 }
 
 /// `OPENCODE_API_KEY` from the process environment when present, else from the owner's
-/// `opencode` CLI login (`opencode auth export opencode`). None lets Pi report its own clear
-/// missing-key error.
+/// `opencode` CLI login (`opencode auth export opencode`). The OpenCode adapter also uses this
+/// token as `OPENCODE_API_KEY` in its isolated per-launch database. None lets Pi report its own
+/// clear missing-key error.
 pub(crate) fn opencode_key() -> Option<String> {
     if let Ok(key) = std::env::var("OPENCODE_API_KEY") {
         let key = key.trim().to_string();

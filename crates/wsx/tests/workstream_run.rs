@@ -54,6 +54,8 @@ impl Env {
         .unwrap();
         let script = repository.join("scripts/fake-claude-stream.py");
         std::os::unix::fs::symlink(&script, root.join("bin/claude")).unwrap();
+        let opencode = repository.join("scripts/fake-opencode-run.py");
+        std::os::unix::fs::symlink(&opencode, root.join("bin/opencode")).unwrap();
         let env = Self {
             root,
             project,
@@ -82,6 +84,7 @@ impl Env {
             .env("XDG_CACHE_HOME", self.root.join("cache"))
             .env("TMPDIR", self.root.join("t"))
             .env("FAKE_CLAUDE_TRACE", self.root.join("t/fake-claude.trace"))
+            .env_remove("OPENCODE_API_KEY")
             .env("PATH", path)
             .env("SHELL", "/bin/sh")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -308,6 +311,88 @@ fn coordinator_lead_turn_answers_front_messages_through_a_real_fake_adapter() {
     let again = env.wsx_json(&["workstream", "lead", "--json"]);
     assert_eq!(again["processed"], 0);
     assert!(again["actions"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn front_lead_turn_uses_the_opencode_cli_adapter_and_resumes_its_session() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let cutover = env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    assert_eq!(cutover["migrated"], false);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "opencode".into();
+    state.settings.default_agent.model = "opencode-go/deepseek-v4.1-flash".into();
+    state.settings.default_agent.effort = "high".into();
+    store.save(&mut state, 1).unwrap();
+
+    env.wsx_json(&["workstream", "say", "first opencode question", "--json"]);
+    let first = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(first["answer"], "Lead reply from opencode.");
+    assert_eq!(first["processed"], 1);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let session = status["front_context"]["session_id"]
+        .as_str()
+        .expect("the opencode session id is stored")
+        .to_string();
+    assert_eq!(session, "ses_fake000000000000000000001");
+
+    let trace_path = env.root.join("t/fake-opencode.trace");
+    let trace = || -> Vec<Value> {
+        fs::read_to_string(&trace_path)
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let rows = trace();
+    let launch = rows
+        .iter()
+        .find(|row| row["args"][0] == "run")
+        .expect("an opencode run launch");
+    let args = launch["args"].as_array().unwrap();
+    let has = |flag: &str| args.iter().any(|arg| arg == flag);
+    assert!(has("--standalone") && has("--format") && has("json") && has("--auto"));
+    assert_eq!(launch["env"]["OPENCODE_API_KEY"], "wsx-test-opencode-token");
+    assert!(launch["env"]["OPENCODE_DB"]
+        .as_str()
+        .unwrap()
+        .ends_with("state/opencode/opencode.db"));
+    assert!(launch["env"]["OPENCODE_CONFIG_CONTENT"]
+        .as_str()
+        .unwrap()
+        .contains("project Lead"));
+    assert!(args
+        .windows(2)
+        .any(|pair| pair[0] == "--model" && pair[1] == "opencode-go/deepseek-v4.1-flash#high"));
+    assert!(
+        !has("--session"),
+        "a fresh turn lets OpenCode create its session"
+    );
+    assert!(launch["message"]
+        .as_str()
+        .unwrap()
+        .contains("first opencode question"));
+
+    env.wsx_json(&["workstream", "say", "second opencode question", "--json"]);
+    env.wsx_json(&["workstream", "lead", "--json"]);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_eq!(status["front_context"]["turns"], 2);
+    assert_eq!(status["front_context"]["session_id"], session);
+    let rows = trace();
+    let resumed = rows
+        .iter()
+        .filter(|row| row["args"][0] == "run")
+        .nth(1)
+        .expect("a resumed opencode run launch");
+    let args = resumed["args"].as_array().unwrap();
+    assert!(args
+        .windows(2)
+        .any(|pair| pair[0] == "--session" && pair[1] == session));
+    assert!(!resumed["message"]
+        .as_str()
+        .unwrap()
+        .contains("first opencode question"));
 }
 
 #[test]

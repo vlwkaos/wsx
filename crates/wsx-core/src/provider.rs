@@ -21,7 +21,7 @@ pub enum Compaction {
 pub struct Provider {
     /// Provider id as it appears before `/` in `provider/model`.
     pub id: &'static str,
-    /// Adapter that drives it: `pi` (built-in/custom models) or `claude`.
+    /// Adapter that drives it: `pi` (built-in/custom models), `claude` or `opencode`.
     pub adapter: &'static str,
     /// The provider's primary endpoint.
     pub base_url: &'static str,
@@ -41,8 +41,8 @@ pub struct Provider {
 
 const MINUTE_MS: u64 = 60_000;
 
-/// Built-in providers wsx knows how to reach through Pi. Providers are data: adding one is a row
-/// here, not a match arm in the host or boundary.
+/// Built-in providers wsx knows how to reach through Pi or the OpenCode CLI. Providers are data:
+/// adding one is a row here, not a match arm in the host or boundary.
 pub const PROVIDERS: &[Provider] = &[
     Provider {
         id: "anthropic",
@@ -80,6 +80,28 @@ pub const PROVIDERS: &[Provider] = &[
     Provider {
         id: "opencode",
         adapter: "pi",
+        base_url: "https://opencode.ai/inference",
+        extra_hosts: &["https://opencode.ai"],
+        key_env: "OPENCODE_API_KEY",
+        local: false,
+        context_window: 1_000_000,
+        compaction: Compaction::Native,
+        cache_ttl_ms: 60 * MINUTE_MS,
+    },
+    Provider {
+        id: "opencode-go",
+        adapter: "opencode",
+        base_url: "https://opencode.ai/inference/go",
+        extra_hosts: &["https://opencode.ai"],
+        key_env: "OPENCODE_API_KEY",
+        local: false,
+        context_window: 1_000_000,
+        compaction: Compaction::Native,
+        cache_ttl_ms: 60 * MINUTE_MS,
+    },
+    Provider {
+        id: "opencode",
+        adapter: "opencode",
         base_url: "https://opencode.ai/inference",
         extra_hosts: &["https://opencode.ai"],
         key_env: "OPENCODE_API_KEY",
@@ -304,6 +326,14 @@ mod tests {
         assert_eq!(account("pi", "gpt-5"), "pi");
         assert_eq!(account("claude", "opus"), "claude");
         assert!(is_remote("pi", "opencode-go/kimi-k3.1-pro"));
+        let opencode = for_model("opencode", "opencode-go/deepseek-v4.1-flash").unwrap();
+        assert_eq!(opencode.id, "opencode-go");
+        assert_eq!(opencode.adapter, "opencode");
+        assert_eq!(
+            account("opencode", "opencode-go/deepseek-v4.1-flash"),
+            "opencode-opencode-go"
+        );
+        assert!(is_remote("opencode", "opencode-go/deepseek-v4.1-flash"));
     }
 
     #[test]

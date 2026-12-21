@@ -8,5 +8,5 @@
   "terminal": [4500, 1500],
   "tests (integration)": [0, 9750],
   "web server": [12250, 750],
-  "wsx (rest)": [10500, 2250]
+  "wsx (rest)": [10500, 2500]
 }

@@ -502,7 +502,7 @@ pub struct ProfileEntry {
 }
 
 /// The headless adapters a task host can drive (`crates/wsx/src/task/agent.rs`).
-pub const TASK_ADAPTERS: &[&str] = &["claude", "pi"];
+pub const TASK_ADAPTERS: &[&str] = &["claude", "pi", "opencode"];
 
 /// An agent's name, and so its account file's: 1 to 64 of letters, digits, `-`, `_` and `.`.
 pub fn is_agent_name(text: &str) -> bool {

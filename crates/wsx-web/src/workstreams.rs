@@ -23,11 +23,11 @@ const MAX_TEXT: usize = 60 * 1024;
 const MAX_ATTACHMENTS: usize = 16;
 const MAX_TITLE: usize = 160;
 const MAX_GOAL: usize = 8000;
-/// Model presets offered in the chat model picker. OpenCode Go models use Pi's named provider.
+/// Model presets offered in the chat model picker. OpenCode Go models use the OpenCode CLI adapter.
 const MODEL_PRESETS: &[(&str, &str, &str, &str)] = &[
     (
         "DeepSeek V4.1 Flash 1214",
-        "pi",
+        "opencode",
         "opencode-go/deepseek-v4.1-flash",
         "OpenCode Go",
     ),
@@ -728,7 +728,7 @@ pub fn models() -> WorkstreamModelsReply {
             let (Some(adapter), Some(model)) = (agent.adapter, agent.model) else {
                 continue;
             };
-            if adapter != "claude" && adapter != "pi" {
+            if adapter != "claude" && adapter != "pi" && adapter != "opencode" {
                 continue;
             }
             let exists = presets
@@ -1091,7 +1091,7 @@ mod tests {
             .iter()
             .find(|option| option.model == "opencode-go/deepseek-v4.1-flash")
             .expect("OpenCode Go DeepSeek preset");
-        assert_eq!(preset.adapter, "pi");
+        assert_eq!(preset.adapter, "opencode");
         assert_eq!(preset.label, "DeepSeek V4.1 Flash 1214");
     }
 

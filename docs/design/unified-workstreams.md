@@ -123,7 +123,7 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
   keep their preserved numbers. The header shows the short model name and keeps the full
   adapter/model/effort in its title and the model sheet.
 - **Model**: the project Front model is the default for new chats and can be changed with the
-  model sheet's presets — including `pi` `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
+  model sheet's presets — including `opencode` `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
   1214 on OpenCode Go) and Claude models — configured agents, or a custom adapter/model/effort.
   A per-chat change applies only to that chat and preserves the cache when the pair is unchanged.
 - **Routines**: a Routines pill appears only when the project has routines and lists schedule,
@@ -169,15 +169,17 @@ a lead error reply or a failed proposal and never leaves the queue or active lan
 
 ## Providers
 
-`wsx_core::provider` is the data table read by the workstream scheduler, task accounts and the Pi
-boundary. `opencode-go` and `opencode` are Pi providers with base
-`https://opencode.ai/inference/go` / `https://opencode.ai/inference`, key `OPENCODE_API_KEY`, and
-`opencode.ai` egress. Pi's own provider catalog and `x-opencode-session` header cover Go's models;
+`wsx_core::provider` is the data table read by the workstream scheduler, task accounts and the
+agent boundary. `opencode-go` and `opencode` have both a Pi provider row and an `opencode` CLI
+adapter row, with base `https://opencode.ai/inference/go` / `https://opencode.ai/inference`, key
+`OPENCODE_API_KEY`, and `opencode.ai` egress. The OpenCode adapter runs the owner's installed
+OpenCode CLI (`opencode run --standalone --format json`) with private per-turn XDG config/state/
+cache folders and wsx's persistent session database under `state/opencode`, resuming the stored
+`ses_...` id across turns to preserve OpenCode's prompt cache. It resolves the owner's OpenCode
+subscription login with `opencode --standalone auth export opencode` (or an explicit
+`OPENCODE_API_KEY`) into memory for that launch only; the token is never logged or persisted.
+Pi's own provider catalog and `x-opencode-session` header remain available for custom Pi agents;
 wsx passes the key only to agents whose provider names it and keeps each launch's models/auth
-isolation. When `OPENCODE_API_KEY` is not already in the environment, a Pi launch on either
-provider resolves the owner's OpenCode subscription login from the OpenCode CLI
-(`opencode --standalone auth export opencode`, the active `opencode` integration's OAuth access
-token) and passes it in memory as `OPENCODE_API_KEY` for that launch only; an explicit environment
-key still wins, and the token is never logged or persisted. The web model sheet offers
-`opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214) as a Pi preset alongside Claude
-models, plus configured agents and custom pairs.
+isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
+1214) as an `opencode` adapter preset alongside Claude models, plus configured agents and custom
+pairs.

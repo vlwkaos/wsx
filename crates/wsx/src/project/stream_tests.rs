@@ -24,6 +24,9 @@ fn run(adapter: &str, name: &str, cost_base: u64) -> (Vec<AgentLine>, TurnResult
     };
     match adapter {
         "claude" => super::claude::read_stream(stream.as_slice(), cost_base, |_| (), keep),
+        "opencode" => {
+            super::opencode::read_stream(stream.as_slice(), cost_base, "deepseek-v4.1-flash", keep)
+        }
         _ => super::pi::read_stream(stream.as_slice(), cost_base, keep),
     }
     .expect("a recorded stream reads");
@@ -178,6 +181,67 @@ fn pi_provider_refusal_is_an_error_with_a_limit() {
         result.text
     );
     // ^ No credit will not return soon: the account counts as limited for hours.
+    assert!(result.limit.is_some_and(|limit| limit.resets_at.is_some()));
+}
+
+#[test]
+fn opencode_plain_turn() {
+    let (lines, result) = run("opencode", "plain", 0);
+    assert!(
+        matches!(lines.first(), Some(AgentLine::Init(id)) if id == "ses_00000000000000000000000001")
+    );
+    assert!(lines
+        .iter()
+        .any(|line| matches!(line, AgentLine::Progress { said: true, text } if text == "Hello from the fixture.")));
+    assert!(!result.is_error && result.subtype == "success" && result.limit.is_none());
+    assert_eq!(result.text, "Hello from the fixture.");
+    assert_eq!(counts(&result), (14814, 13, 2432, 0, 0));
+    assert_eq!(result.usage.context_tokens, 14814 + 2432);
+    assert_eq!(result.usage.model, "deepseek-v4.1-flash");
+    assert_eq!(result.usage.adapter, "opencode");
+    assert_eq!(result.usage.calls, 1);
+    assert!(!result.answers_nothing());
+}
+
+#[test]
+fn opencode_reply_leaves_out_the_progress_line_before_a_tool_call() {
+    let (lines, result) = run("opencode", "text-tool-text", 0);
+    assert_eq!(result.text, "two");
+    assert!(
+        !result.ends_on_tool,
+        "its last step stopped after the answer"
+    );
+    assert_eq!(counts(&result), (15098, 27, 19584, 0, 0));
+    assert_eq!(result.usage.calls, 2);
+    assert_eq!(result.usage.context_tokens, 273 + 17152);
+    assert!(lines.iter().any(
+        |line| matches!(line, AgentLine::Progress { said: false, text } if text == "bash echo done")
+    ));
+}
+
+#[test]
+fn opencode_quiet_turn_has_no_words() {
+    let stream = br#"{"type":"step_start","sessionID":"ses_1","part":{"type":"step-start"}}
+{"type":"step_finish","sessionID":"ses_1","part":{"type":"step-finish","reason":"stop","cost":0,"tokens":{"input":10,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}}}
+"#;
+    let mut lines = Vec::new();
+    super::opencode::read_stream(stream.as_slice(), 0, "deepseek-v4.1-flash", |line| {
+        lines.push(line);
+        true
+    })
+    .unwrap();
+    let Some(AgentLine::Result(result)) = lines.pop() else {
+        panic!("a result");
+    };
+    assert!(!result.is_error);
+    assert!(says_nothing(&result.text), "{:?}", result.text);
+}
+
+#[test]
+fn opencode_provider_refusal_is_an_error_with_a_limit() {
+    let (_, result) = run("opencode", "error", 0);
+    assert!(result.is_error && result.subtype == "error");
+    assert!(result.text.contains("Model unavailable"), "{}", result.text);
     assert!(result.limit.is_some_and(|limit| limit.resets_at.is_some()));
 }
 

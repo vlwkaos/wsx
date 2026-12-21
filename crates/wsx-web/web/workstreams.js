@@ -513,7 +513,7 @@ function CustomModelFields({ value, onChange }) {
   const set = (patch) => onChange({ ...value, ...patch });
   return html`
     <label class="field">Adapter
-      <input class="input" type="text" value=${value?.adapter ?? ""} placeholder="pi or claude" autocomplete="off" spellcheck=${false}
+      <input class="input" type="text" value=${value?.adapter ?? ""} placeholder="pi, claude or opencode" autocomplete="off" spellcheck=${false}
         onInput=${(event) => set({ adapter: event.target.value.trim() })} />
     </label>
     <label class="field">Model

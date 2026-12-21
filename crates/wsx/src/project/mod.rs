@@ -11,6 +11,7 @@ pub(crate) mod coordinator_host;
 mod egress;
 pub(crate) mod floor;
 mod hosting;
+mod opencode;
 mod pi;
 #[cfg(test)]
 mod stream_tests;

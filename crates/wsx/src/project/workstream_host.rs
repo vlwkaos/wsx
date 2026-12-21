@@ -264,17 +264,26 @@ pub(crate) fn adapter_turn(
     let mut launch = Launch::new(cwd, boundary, model, instructions.to_string());
     launch.effort = effort.to_string();
     launch.schema = schema;
-    if adapter == "pi"
-        && matches!(
-            wsx_core::provider::id_of("pi", model).as_str(),
-            "opencode" | "opencode-go"
-        )
-    {
+    let opencode_provider = matches!(
+        wsx_core::provider::id_of(adapter, model).as_str(),
+        "opencode" | "opencode-go"
+    );
+    if opencode_provider && adapter == "pi" {
         if let Some(key) = super::turn_support::opencode_key() {
             launch
                 .env
                 .push(("OPENCODE_API_KEY".to_string(), key.into()));
         }
+    }
+    if opencode_provider && adapter == "opencode" {
+        let key = super::turn_support::opencode_key().with_context(|| {
+            format!(
+                "No OpenCode login for {model}: run `opencode auth login` or set OPENCODE_API_KEY"
+            )
+        })?;
+        launch
+            .env
+            .push(("OPENCODE_API_KEY".to_string(), key.into()));
     }
     launch.path_prefix = std::env::current_exe()
         .ok()

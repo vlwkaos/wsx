@@ -68,6 +68,13 @@ pub fn state_dir() -> PathBuf {
     })
 }
 
+/// The persistent OpenCode adapter folder: the standalone session database (`opencode.db`) that
+/// keeps a workstream conversation resumable across turns. Under the state folder, so `WSX_HOME`
+/// moves it with wsx's other records.
+pub fn opencode_dir() -> PathBuf {
+    state_dir().join("opencode")
+}
+
 /// The cache folder: `$WSX_HOME/cache`, else the platform's (`~/Library/Caches/wsx` on macOS).
 pub fn cache_dir() -> Option<PathBuf> {
     root()

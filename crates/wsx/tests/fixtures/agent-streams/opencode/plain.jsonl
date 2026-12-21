@@ -1,0 +1,3 @@
+{"type":"step_start","timestamp":1793794200000,"sessionID":"ses_00000000000000000000000001","part":{"id":"prt_1","sessionID":"ses_00000000000000000000000001","messageID":"msg_1","type":"step-start"}}
+{"type":"text","timestamp":1793794200001,"sessionID":"ses_00000000000000000000000001","part":{"id":"prt_2","sessionID":"ses_00000000000000000000000001","messageID":"msg_1","type":"text","text":"Hello from the fixture.","time":{"start":1793794200000,"end":1793794200001}}}
+{"type":"step_finish","timestamp":1793794200002,"sessionID":"ses_00000000000000000000000001","part":{"id":"prt_3","sessionID":"ses_00000000000000000000000001","messageID":"msg_1","type":"step-finish","reason":"stop","cost":0,"tokens":{"input":14814,"output":9,"reasoning":4,"cache":{"read":2432,"write":0}}}}

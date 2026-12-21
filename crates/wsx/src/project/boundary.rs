@@ -222,6 +222,7 @@ impl Boundary {
                 ".credentials.json",
             )),
             "pi" => Some((local::pi_dir(), "auth.json")),
+            "opencode" => Some((wsx_core::folders::opencode_dir(), "credentials.json")),
             _ => None,
         }
         .map(|(dir, credential)| (real(&dir), credential));
@@ -242,19 +243,21 @@ impl Boundary {
     /// built-in provider's own, else `ANTHROPIC_BASE_URL` for another adapter. A provider
     /// wsx cannot name reaches nothing. ref: docs/local-model.md
     pub fn reach(mut self, adapter: &str, model: &str, env: &[(String, OsString)]) -> Self {
-        let provider = (adapter == "pi")
-            .then(|| wsx_core::provider::for_model("pi", model))
+        let provider = matches!(adapter, "pi" | "opencode")
+            .then(|| wsx_core::provider::for_model(adapter, model))
             .flatten();
         let known_remote = provider.filter(|provider| !provider.local);
-        let url = if adapter == "pi" {
-            self.adapter_home
+        let url = match adapter {
+            "pi" => self
+                .adapter_home
                 .as_ref()
                 .and_then(|(dir, _)| local::pi_url(dir, model))
-                .or_else(|| provider.map(|provider| provider.base_url.to_string()))
-        } else {
-            env.iter()
+                .or_else(|| provider.map(|provider| provider.base_url.to_string())),
+            "opencode" => provider.map(|provider| provider.base_url.to_string()),
+            _ => env
+                .iter()
                 .find(|(name, _)| name == "ANTHROPIC_BASE_URL")
-                .map(|(_, url)| url.to_string_lossy().into_owned())
+                .map(|(_, url)| url.to_string_lossy().into_owned()),
         };
         self.model_port = url
             .as_deref()
@@ -450,6 +453,17 @@ impl Boundary {
                 regex(&format!("^{parent}/{name}-seed(-new-[^/]*)?(/|$)")),
             );
         }
+        // ^ An adapter's own database (OpenCode's history) may sit inside the state folder that
+        // the strict profile closes by default; its allow comes after the denials.
+        if strict {
+            if let Some((dir, _)) = self
+                .adapter_home
+                .as_ref()
+                .filter(|_| self.private.is_none())
+            {
+                rule("allow file-write*", subpath(dir));
+            }
+        }
         for path in &self.own {
             rule("allow file-write*", subpath(path));
         }
@@ -489,7 +503,7 @@ impl Boundary {
     /// `program` inside the boundary; the caller adds its arguments and environment.
     /// Fails with sandbox-exec's own words when it cannot apply the profile here, so the
     /// agent start fails with the reason instead of an agent that ends at once.
-    pub fn command(&self, program: &str) -> Result<Command> {
+    pub fn command(&self, program: &std::ffi::OsStr) -> Result<Command> {
         let profile = self.profile();
         let tried = Command::new(SANDBOX_EXEC)
             .arg("-p")
@@ -623,6 +637,28 @@ mod reach_tests {
                 boundary.remote
             );
         }
+    }
+
+    #[test]
+    fn opencode_adapter_reaches_opencode_ai_with_its_key() {
+        let main = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scratch = main.join(format!("target/reach-opencode-{}", std::process::id()));
+        let boundary = Boundary::manager(
+            &main,
+            &scratch,
+            Policy::of(Trust::Untrusted, Role::Worker, None),
+        )
+        .expect("a boundary")
+        .adapter("opencode", None)
+        .reach("opencode", "opencode-go/deepseek-v4.1-flash", &[]);
+        assert_eq!(boundary.provider_key(), Some("OPENCODE_API_KEY"));
+        assert!(boundary.credential_open);
+        assert_eq!(boundary.model_port, None);
+        assert!(
+            boundary.remote.contains(&("opencode.ai".to_string(), 443)),
+            "{:?}",
+            boundary.remote
+        );
     }
 
     #[test]
