@@ -116,7 +116,11 @@ export type ModelsReply = { favorites: Array<FavoriteModel>,
 /**
  * The presets the owner has not made favorites.
  */
-suggestions: Array<ModelSuggestion>, harnesses: Array<Harness>, };
+suggestions: Array<ModelSuggestion>, harnesses: Array<Harness>, 
+/**
+ * The favorite each job runs on (`[roles]`); null: the job's default.
+ */
+roles: RolesReply, };
 export type NameView = { name: string, 
 /**
  * A project's name that Global has too.
@@ -177,6 +181,7 @@ export type QuestionRequest = { name: string, title: string, };
 export type Queue = { queue: Array<QueuedView>, };
 export type QueuedView = { id: number, text: string, quote: string | null, attachments: Array<Attachment>, at_unix_ms: number, failed: string | null, delivered_unix_ms: number | null, resent: boolean, };
 export type Reminder = { hours: number, };
+export type RolesReply = { front: string | null, planner: string | null, worker: string | null, advisor: string | null, stand_in: string | null, };
 export type Saved = { name: string, action: AuditAction, };
 export type SecretChallenge = { challenge: string, credential_id: string, rp_id: string, };
 export type SecretProject = { id: string, name: string, };

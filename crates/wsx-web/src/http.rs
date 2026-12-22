@@ -90,6 +90,7 @@ pub(crate) fn routes() -> Table {
         .get("/api/workstreams", ws_projects)
         .get("/api/models", models)
         .put("/api/models/favorites", favorites_save)
+        .put("/api/models/roles", role_save)
         .get("/api/usage", usage)
         .get("/api/workstreams/{project}", ws_overview)
         .get("/api/workstreams/{project}/skills", ws_skills)
@@ -2650,6 +2651,20 @@ async fn favorites_save(
     }
     act_budget(&app, &device)?;
     crate::models::save_favorites(&input.expected, input.favorites).map(Json)
+}
+
+async fn role_save(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    Json(input): Json<crate::models::RoleInput>,
+) -> Outcome<Json<crate::models::ModelsReply>> {
+    tasks_allowed(&app, true)?;
+    // ^ The roles are the owner's for every profile, as the favorites they name.
+    if !app.site.manages_projects() {
+        return Err(Fault::forbidden("changing the model roles"));
+    }
+    act_budget(&app, &device)?;
+    blocking(move || crate::models::save_role(input)).map(Json)
 }
 
 async fn ws_skills(

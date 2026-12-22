@@ -1142,16 +1142,16 @@ fn blocked_worker_waits_on_the_owner_with_its_question() {
 }
 
 #[test]
-fn a_fallback_favorite_answers_while_the_fronts_model_waits_on_its_limit() {
+fn the_stand_in_answers_while_the_fronts_model_waits_on_its_limit() {
     let env = Env::new();
     let project_id = wsx_core::workspace::project_id("demo", &env.project);
     env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
-    // ^ The owner's favorite tagged `fallback` (Settings > Models), on another account.
+    // ^ The owner's stand-in role (Settings > Models): a favorite on another account.
     let config = env.root.join("config/config-v2.toml");
     let mut text = fs::read_to_string(&config).unwrap();
     text.push_str(
         "[[agents]]\nname = \"spare\"\ncommand = [\"opencode\"]\nadapter = \"opencode\"\n\
-         model = \"opencode-go/deepseek-v4.1-flash\"\ntags = [\"fallback\"]\n",
+         model = \"opencode-go/deepseek-v4.1-flash\"\n[roles]\nstand_in = \"spare\"\n",
     );
     fs::write(&config, text).unwrap();
     let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
@@ -1248,4 +1248,126 @@ fn a_worker_folder_made_group_readable_before_is_tightened_not_refused() {
     assert_eq!(mode, 0o700);
     let status = env.wsx_json(&["workstream", "status", "--json"]);
     assert_ne!(status["proposals"][0]["state"], "failed", "{status}");
+}
+
+/// The owner's favorites and roles (Settings > Models) for the planner and advisor scenarios.
+fn roles_config(env: &Env, roles: &str) {
+    let config = env.root.join("config/config-v2.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    for (name, model) in [("planner", "plan-model"), ("advisor", "advice-model")] {
+        text.push_str(&format!(
+            "[[agents]]\nname = \"{name}\"\ncommand = [\"claude\"]\nadapter = \"claude\"\nmodel = \"{model}\"\nlevel = 5\n"
+        ));
+    }
+    text.push_str(&format!("[roles]\n{roles}"));
+    fs::write(&config, text).unwrap();
+}
+
+fn one_chat(env: &Env, words: &str) -> (wsx_core::workstream::Store, String) {
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.model = "fake-model".into();
+    let ws = state.create_workstream(
+        "Parser",
+        "parse",
+        state.settings.default_agent.clone(),
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, words, None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+    (store, project_id)
+}
+
+#[test]
+fn the_planner_plans_the_batch_and_the_advisor_answers_the_stuck_worker_in_its_own_session() {
+    let env = Env::new();
+    roles_config(&env, "planner = \"planner\"\nadvisor = \"advisor\"\n");
+    let (store, project_id) = one_chat(&env, "fix the parser ADVISE");
+    let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+
+    let rows = env.trace();
+    let sessions: std::collections::HashMap<String, (String, String)> = rows
+        .iter()
+        .filter(|row| row["launch"] == true)
+        .map(|row| {
+            (
+                row["session"].as_str().unwrap_or("").to_string(),
+                (
+                    row["model"].as_str().unwrap_or("").to_string(),
+                    row["instructions"].as_str().unwrap_or("").to_string(),
+                ),
+            )
+        })
+        .collect();
+    let said = |model: &str| -> Vec<String> {
+        rows.iter()
+            .filter(|row| row["message"].is_string())
+            .filter(|row| {
+                sessions
+                    .get(row["session"].as_str().unwrap_or(""))
+                    .is_some_and(|(m, _)| m == model)
+            })
+            .map(|row| row["message"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(
+        sessions.values().any(|(m, i)| m == "plan-model" && i.contains("You are the planner")),
+        "the planner ran on its own model"
+    );
+    let worker = said("fake-model");
+    assert!(worker[0].contains("The planner's plan for this batch"), "{worker:?}");
+    assert!(
+        sessions.values().any(|(m, i)| m == "advice-model" && i.contains("You advise a worker")),
+        "the advisor ran on its own model"
+    );
+    assert!(
+        worker.iter().any(|text| text.starts_with("The advisor (advice-model) answers")),
+        "{worker:?}"
+    );
+    // ^ The advisor's answer went into the worker's own conversation: one worker session.
+    let worker_sessions: std::collections::HashSet<&str> = rows
+        .iter()
+        .filter(|row| row["message"].is_string())
+        .filter(|row| sessions.get(row["session"].as_str().unwrap_or("")).is_some_and(|(m, _)| m == "fake-model"))
+        .filter_map(|row| row["session"].as_str())
+        .collect();
+    assert_eq!(worker_sessions.len(), 1, "{worker_sessions:?}");
+
+    let state = store.load(&project_id).unwrap().unwrap();
+    let batch = &state.workstreams[0].batches[0];
+    assert!(batch.done);
+    assert!(batch.plan.is_some());
+    assert_eq!(batch.advice, 1);
+    assert!(state
+        .messages
+        .iter()
+        .any(|m| m.body.starts_with("**Plan**") && m.by.as_deref() == Some("claude/plan-model")));
+    assert_ne!(state.proposals[0].state, wsx_core::workstream::ProposalState::Failed);
+}
+
+#[test]
+fn a_worker_that_keeps_asking_gets_three_answers_then_decides_itself() {
+    let env = Env::new();
+    roles_config(&env, "advisor = \"advisor\"\n");
+    let (store, project_id) = one_chat(&env, "fix the parser ADVISEALWAYS");
+    let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let state = store.load(&project_id).unwrap().unwrap();
+    let batch = &state.workstreams[0].batches[0];
+    assert!(batch.done, "the batch ends");
+    assert_eq!(batch.advice, wsx_core::workstream::ADVICE_PER_BATCH);
+    assert!(batch.plan.is_none(), "no planner role, no plan");
+    let told = env
+        .trace()
+        .iter()
+        .filter_map(|row| row["message"].as_str().map(str::to_string))
+        .filter(|text| text.starts_with("No advisor answers"))
+        .count();
+    assert_eq!(told, 1);
 }

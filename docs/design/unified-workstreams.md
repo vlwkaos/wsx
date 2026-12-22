@@ -175,6 +175,27 @@ visible in the transcript. A switch away from a model that waits on its account 
 handover checkpoint on that model (it could not answer) and renews from the last digest and
 the recent tail.
 
+## Roles
+
+`[roles]` in config-v2.toml (Settings > Models, `PUT api/models/roles`) names a favorite
+(`[[agents]]` entry) for each job; `wsx_core::workstream::roles` reads it at each turn, so a
+change applies to the next one. A role whose favorite is removed falls back to its default.
+
+| Role | Does | Unset |
+|---|---|---|
+| front | a new project's Front (`roles::new_project`); a project keeps its own after | `default_agent()` |
+| planner | plans each batch before the worker: a read-only turn (the reviewer's reach) in the worktree, from the memory start set of the batch's files plus `wsx memory recall`/`search`; its plan (steps, files, checks, risks, "Knowledge used") is kept on the batch (`Batch::plan`, so a re-run does not plan again), shown in the chat as **Plan** by its model, and added to the worker's prompt | no planning turn |
+| worker | a new work chat's model when its project names none (`roles::worker_for`) | the Front's |
+| advisor | answers a worker that ends a turn with `status: advise` and a question: the host asks it (read-only, outside the worker's boundary) and the worker's same session continues with the answer, at most `ADVICE_PER_BATCH` (3) times a batch; past that the worker is told to decide, and a further question ends the turn | the worker is not offered it |
+| stand_in | answers the owner while a Front's or an epic's model waits on its account | messages wait |
+
+The planner is skipped when it is the worker's own model, when the batch already has a plan, and
+when the Front marked the work `direct` (an item tag) for a small, clear change. The Front's
+prompt lists the favorites with their level; its `spawn` may name one (`model`) for hard or
+routine work. The page (`models.js` `Roles`) draws Front, Planner and Worker as numbered steps
+on one line, Advisor and Stand-in under them, each with its favorite and level; a tap opens the
+picker, whose first row is the job's default.
+
 ## Exchanges between chats
 
 A peer message records the conversation it came from (`Message::from`). Both ends draw it as an

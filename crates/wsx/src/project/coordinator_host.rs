@@ -116,7 +116,9 @@ fn schema() -> Value {
                         "goal": {"type": "string"},
                         "body": {"type": "string"},
                         "tags": {"type": "array", "items": {"type": "string"}},
-                        "files": {"type": "array", "items": {"type": "string"}}
+                        "files": {"type": "array", "items": {"type": "string"}},
+                        "model": {"type": "string"},
+                        "direct": {"type": "boolean"}
                     },
                     "required": ["kind"]
                 }
@@ -341,6 +343,15 @@ fn prompt(
             waiting.len() - 40
         ));
     }
+    // ^ The models the Front may give new work: the owner's favorites with their level.
+    let favorites = owner_favorites();
+    if !favorites.is_empty() {
+        out.push_str("Models you may give a new workstream (spawn's `model`, by name; omit for the default worker):\n");
+        for (name, agent) in favorites.iter().take(16) {
+            out.push_str(&format!("- {name}: {}/{} level {}\n", agent.adapter, agent.model, agent.level));
+        }
+        out.push_str("Give hard, risky or design-heavy work a higher level and routine edits a lower one. Mark `direct: true` on route or spawn for a small, clear change that needs no planning turn.\n");
+    }
     out.push_str(
         "Return JSON only: {\"answer\":\"...\",\"actions\":[{\"kind\":\"route\",\"message\":<id>,\"workstream\":<id>}]}. \
          Action kinds: route (workstream id), backlog (optional group), message (workstream id, body), spawn (title, goal; optional message to route into it), answer.\n",
@@ -388,6 +399,22 @@ fn parse_plan(turn: &super::workstream_host::TurnOutcome) -> (String, Vec<Value>
         return (summary.trim().to_string(), Vec::new());
     }
     (turn.text.trim().to_string(), Vec::new())
+}
+
+/// The owner's favorites a spawn may name (`model`), read once per turn.
+fn owner_favorites() -> Vec<(String, wsx_core::workstream::AgentSpec)> {
+    wsx_core::config::global::GlobalConfig::load()
+        .map(|(config, _)| wsx_core::workstream::roles::favorites(&config))
+        .unwrap_or_default()
+}
+
+/// An action's tags, with `direct` when the Front marked the work as needing no planning.
+fn work_tags(action: &Value) -> Vec<String> {
+    let mut tags = strings(action, "tags");
+    if action.get("direct").and_then(Value::as_bool) == Some(true) {
+        tags.push("direct".into());
+    }
+    tags
 }
 
 fn strings(action: &Value, key: &str) -> Vec<String> {
@@ -474,7 +501,7 @@ fn lead_folder(store: &Store, target: LeadTarget) -> Result<std::path::PathBuf> 
     Ok(folder)
 }
 
-/// One answer by a stand-in while the conversation's own model waits (`stand_in::choice`): a
+/// One answer by a stand-in while the conversation's own model waits (`roles::stand_in`): a
 /// fresh call with no tools of its own beyond the lead's read boundary, given the digest, the
 /// recent tail and the waiting messages. Its reply is the conversation's (`stand_in`, `by`), it
 /// answers the messages, and it changes nothing else: no route or spawn, no session kept. The
@@ -677,7 +704,7 @@ pub(crate) fn lead_turn(
                 Ok(())
             })?;
         }
-        if let Some(stand_in) = wsx_core::workstream::stand_in::choice(&agent, now, false) {
+        if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, now, false) {
             let lead_folder = lead_folder(store, target)?;
             return stand_in_turn(
                 store,
@@ -1007,7 +1034,7 @@ pub(crate) fn lead_turn(
                 Ok(())
             })?;
             // ^ The limit came in this turn: a stand-in answers now rather than at the next scan.
-            if let Some(stand_in) = wsx_core::workstream::stand_in::choice(&agent, finished, false)
+            if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, finished, false)
             {
                 return stand_in_turn(
                     store,
@@ -1085,7 +1112,7 @@ pub(crate) fn lead_turn(
                     state.route_message_to_workstream(
                         message_id,
                         workstream,
-                        strings(action, "tags"),
+                        work_tags(action),
                         strings(action, "files"),
                         finished,
                     )?;
@@ -1147,16 +1174,25 @@ pub(crate) fn lead_turn(
                         .filter(|g| !g.is_empty())
                         .map(str::to_string)
                         .unwrap_or_else(|| title.clone());
-                    // ^ The owner's model for new work chats (`settings.worker_agent`, Work
-                    // lanes), else the conversation's own: the planner need not do the work.
-                    let ws_agent = state.settings.worker_agent.clone().unwrap_or_else(|| {
-                        match target {
-                            LeadTarget::Front => state.settings.default_agent.clone(),
-                            LeadTarget::Companion(id) => state
+                    // ^ The Front may name a favorite for this work (`model`, from the list
+                    // its prompt gives); else the project's or the owner's worker model, else
+                    // an epic's own. The planner need not do the work.
+                    let favorites = owner_favorites();
+                    let named = action
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .and_then(|name| favorites.iter().find(|(n, _)| n == name))
+                        .map(|(_, agent)| agent.clone());
+                    let ws_agent = named.unwrap_or_else(|| match target {
+                        LeadTarget::Companion(id) if state.settings.worker_agent.is_none()
+                            && wsx_core::workstream::roles::of(wsx_core::workstream::roles::Job::Worker).is_none() =>
+                        {
+                            state
                                 .companion(id)
                                 .map(|c| c.agent.clone())
-                                .unwrap_or_else(|| state.settings.default_agent.clone()),
+                                .unwrap_or_else(|| state.settings.default_agent.clone())
                         }
+                        _ => wsx_core::workstream::roles::worker_for(&state),
                     });
                     let created = state.spawn_workstream(
                         target.owner(),
@@ -1179,7 +1215,7 @@ pub(crate) fn lead_turn(
                             let _ = state.route_message_to_workstream(
                                 message_id,
                                 created,
-                                strings(action, "tags"),
+                                work_tags(action),
                                 strings(action, "files"),
                                 finished,
                             );

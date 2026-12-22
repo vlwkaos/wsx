@@ -600,7 +600,7 @@ fn enqueue_agent_routine(
     action: &RoutineAgent,
     payload: Option<&str>,
 ) -> std::result::Result<String, String> {
-    use wsx_core::workstream::{ProjectState, Store};
+    use wsx_core::workstream::Store;
     let name = wsx_core::config::global::GlobalConfig::load()
         .ok()
         .and_then(|(config, _)| {
@@ -631,7 +631,7 @@ fn enqueue_agent_routine(
     let mut state = store
         .load(&project_id)
         .map_err(|error| format!("cannot read workstream state: {error:#}"))?
-        .unwrap_or_else(|| ProjectState::new(project_id.clone(), name.clone()));
+        .unwrap_or_else(|| wsx_core::workstream::roles::new_project(project_id.clone(), name.clone()));
     let mut body = routine.prompt.trim().to_string();
     if let Some(payload) = payload.filter(|payload| !payload.is_empty() && *payload != "null") {
         body.push_str("\n\nEvent payload: ");

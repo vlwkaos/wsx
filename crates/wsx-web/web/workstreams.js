@@ -1519,7 +1519,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
       ${chatsOpen && html`<${ChatsDialog} project=${project} projectName=${projectName} data=${data} target=${activeTarget} companion=${companionId} companions=${companions}
         proposals=${proposals} items=${items} busy=${busy} run=${run}
         onOpen=${openTarget} onOpenCompanion=${openCompanion} onNew=${() => setNewChatOpen(true)} onNewEpic=${() => setEpicOpen(true)} onClose=${() => setChatsOpen(false)} />`}
-      ${newChatOpen && html`<${NewChatDialog} project=${project} defaultAgent=${data.settings?.worker_agent ?? data.settings?.default_agent}
+      ${newChatOpen && html`<${NewChatDialog} project=${project} defaultAgent=${data.worker_default ?? data.settings?.default_agent}
         onClose=${() => setNewChatOpen(false)} onCreated=${onChatCreated} />`}
       ${epicOpen && html`<${EpicDialog} project=${project} defaultAgent=${data.settings?.default_agent}
         onClose=${() => setEpicOpen(false)} onCreated=${(answer) => { if (answer?.state) adopt(answer.state); if (answer?.workstream != null) openCompanion(answer.workstream); }} />`}

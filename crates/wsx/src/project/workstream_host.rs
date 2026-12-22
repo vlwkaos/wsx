@@ -12,6 +12,7 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 use wsx_core::agent::TurnUsage;
 use wsx_core::policy::Role;
+use wsx_core::workstream::roles::Job;
 use wsx_core::workstream::coordinator::{BatchResult, DispatchOutcome};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{
@@ -154,12 +155,12 @@ fn worker_schema() -> Value {
             },
             "status": {
                 "type": "string",
-                "enum": ["done", "blocked"],
-                "description": "blocked only when one question only the owner can answer stops the work."
+                "enum": ["done", "blocked", "advise"],
+                "description": "blocked only when one question only the owner can answer stops the work; advise to ask the advisor model one question and continue with its answer."
             },
             "question": {
                 "type": "string",
-                "description": "The one owner question when status is blocked; empty otherwise."
+                "description": "The one question when status is blocked (for the owner) or advise (for the advisor); empty otherwise."
             },
             "summary": {
                 "type": "string",
@@ -494,6 +495,7 @@ fn normalize_evidence_path(raw: &str, worktree: &Path) -> Option<String> {
 #[derive(Default)]
 struct StructuredResult {
     blocked: Option<String>,
+    advise: Option<String>,
     summary: Option<String>,
     title: Option<String>,
     checks: Vec<CheckResult>,
@@ -646,18 +648,22 @@ fn parse_structured(value: &Value, worktree: &Path) -> StructuredResult {
                 || !handoff.left_open.is_empty()
                 || !handoff.next_steps.is_empty()
         });
-    let blocked = {
-        let question = string_field(Some(value), "question");
-        let status_blocked = string_field(Some(value), "status")
-            .is_some_and(|status| status.eq_ignore_ascii_case("blocked"));
-        match (status_blocked, question) {
-            (_, Some(q)) if !q.trim().is_empty() => Some(q),
-            (true, _) => Some(summary.clone().unwrap_or_else(|| "blocked".into())),
-            _ => None,
-        }
+    let status = string_field(Some(value), "status").unwrap_or_default();
+    let question = string_field(Some(value), "question").filter(|q| !q.trim().is_empty());
+    // ^ A question for the advisor is not one for the owner.
+    let advise = status
+        .eq_ignore_ascii_case("advise")
+        .then(|| question.clone())
+        .flatten();
+    let blocked = match (status.eq_ignore_ascii_case("blocked"), question) {
+        _ if advise.is_some() => None,
+        (_, Some(q)) => Some(q),
+        (true, _) => Some(summary.clone().unwrap_or_else(|| "blocked".into())),
+        _ => None,
     };
     StructuredResult {
         blocked,
+        advise,
         summary,
         title,
         checks,
@@ -881,6 +887,7 @@ struct WorkerTurn {
     skills_picked: Vec<String>,
     host_check_failed: Option<String>,
     blocked: Option<String>,
+    advise: Option<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -928,6 +935,13 @@ fn run_turn(
             skills_picked.join(", ")
         ));
     }
+    if let Some(advisor) = wsx_core::workstream::roles::of(Job::Advisor) {
+        full_instructions.push_str(&format!(
+            "- status advise and question: when a judgment stops you (a design choice, an approach that failed twice), ask the advisor ({}) one question instead of guessing; its answer comes back in this same conversation. At most {} times a batch.\n",
+            advisor.model,
+            wsx_core::workstream::ADVICE_PER_BATCH
+        ));
+    }
     let recorder = progress_recorder(
         store.clone(),
         project_id.to_string(),
@@ -953,7 +967,10 @@ fn run_turn(
     // ^ Host-run checks gate the proposal (docs/tasks.md "Checks"): when the project configures
     // checks, they replace the worker's self-reported ones, and a failure fails the batch with
     // the failing commands named. No configured checks: the self-report stands as evidence.
-    let (host_checks, host_check_failed) = if outcome.is_error || outcome.ends_on_tool {
+    let (host_checks, host_check_failed) = if outcome.is_error
+        || outcome.ends_on_tool
+        || parsed.advise.is_some()
+    {
         (Vec::new(), None)
     } else {
         host_run_checks(
@@ -980,6 +997,7 @@ fn run_turn(
                 )
             });
     let blocked = parsed.blocked.clone();
+    let advise = parsed.advise.clone();
     Ok(WorkerTurn {
         summary: blocked
             .clone()
@@ -1007,6 +1025,7 @@ fn run_turn(
         skills_picked,
         host_check_failed,
         blocked,
+        advise,
     })
 }
 
@@ -1061,6 +1080,58 @@ pub(crate) fn lane_admission(state: &ProjectState, project_path: &Path) -> (usiz
         gate.wait_secs.saturating_mul(1000),
     )
 }
+
+/// One read-only turn of another model in the batch's worktree (the planner, the advisor): a
+/// fresh session, the reviewer's reach (read and recall), its usage in the project's ledger.
+/// What it writes is its answer; it changes no file.
+#[allow(clippy::too_many_arguments)]
+fn consult(
+    project_id: &str,
+    workstream: u64,
+    project_path: &Path,
+    worktree: &Path,
+    base: &str,
+    agent: &wsx_core::workstream::AgentSpec,
+    instructions: &str,
+    prompt: &str,
+    json: bool,
+) -> Result<String> {
+    let env: Vec<(String, std::ffi::OsString)> = Vec::new();
+    let policy = agent::policy(Role::Reviewer, &agent.adapter, &agent.model, &env);
+    let boundary = Boundary::workstream(project_path, worktree, base, policy)?
+        .adapter(&agent.adapter, None)
+        .reach(&agent.adapter, &agent.model, &env);
+    let outcome = adapter_turn(
+        &agent.adapter,
+        &agent.model,
+        &agent.effort,
+        worktree,
+        boundary,
+        None,
+        0,
+        prompt,
+        None,
+        instructions,
+        json,
+        None,
+    )?;
+    let _ = super::turn_support::spend_wait(
+        (
+            project_id,
+            wsx_core::workstream::Conversation::Workstream(workstream),
+        ),
+        &agent.adapter,
+        &agent.model,
+        &outcome.usage,
+        now_ms(),
+    );
+    anyhow::ensure!(!outcome.is_error, "{} failed: {}", agent.model, outcome.text);
+    Ok(outcome.text.trim().chars().take(8_000).collect())
+}
+
+const PLANNER: &str = "You are the planner of one batch of work in this repository worktree. You change no file and run nothing that writes: read the code, and look up what the project already knows with `wsx memory recall \"<question>\"` and `wsx memory search <words>` (its decisions, facts and past episodes), starting from the memory block below. Then write the plan a worker model follows: the goal in one line; the steps in order, each naming the files; the checks that prove it; the risks; and a section \"Knowledge used\" listing the records or briefs you relied on (slug and one line each), so the worker does not look them up again. At most 60 lines. Answer with the plan only.";
+
+const ADVISOR: &str = "You advise a worker model that is stuck in this repository worktree. You change no file. Read what you need, then answer its question in at most 15 lines: the decision, and why. Be concrete (files, functions, commands).";
 
 pub(crate) fn run_batch(
     store: &Store,
@@ -1238,6 +1309,84 @@ pub(crate) fn run_batch(
             prompt.push_str(&context);
         }
     }
+    // ^ The planner (`roles` planner) plans the batch first, unless the Front marked it direct,
+    // the worker is the same model, or an earlier run already planned it. The plan reaches the
+    // worker in its prompt and is shown in the chat.
+    let batch_now = ws.batches.iter().find(|b| b.id == batch_id).cloned();
+    let direct = batch_now.as_ref().is_some_and(|batch| {
+        batch.item_ids.iter().any(|id| {
+            state
+                .item(*id)
+                .is_some_and(|item| item.tags.iter().any(|tag| tag == "direct"))
+        })
+    });
+    let mut plan = batch_now.as_ref().and_then(|batch| batch.plan.clone());
+    let planner = wsx_core::workstream::roles::of(Job::Planner)
+        .filter(|planner| planner.adapter != ws.agent.adapter || planner.model != ws.agent.model);
+    if let (None, false, Some(planner)) = (&plan, direct, planner) {
+        let mut files = ws.files.clone();
+        if let Some(batch) = &batch_now {
+            files.extend(
+                batch
+                    .item_ids
+                    .iter()
+                    .filter_map(|id| state.item(*id))
+                    .flat_map(|item| item.files.iter().cloned()),
+            );
+        }
+        let memory = super::turn_support::memory_context(
+            project_id,
+            project_name,
+            project_path,
+            &files,
+            true,
+        )
+        .unwrap_or_default();
+        let asked = format!("{}\n\n{memory}", batch_now.as_ref().map(|b| b.prompt.as_str()).unwrap_or(""));
+        match consult(project_id, workstream_id, project_path, &worktree, &base, &planner, PLANNER, &asked, json) {
+            Ok(text) if !text.is_empty() => {
+                let by = format!("{}/{}", planner.adapter, planner.model);
+                let finished = now_ms();
+                store.update(project_id, finished, |latest| {
+                    if let Some(batch) = latest
+                        .workstream_mut(workstream_id)
+                        .and_then(|ws| ws.batches.iter_mut().find(|b| b.id == batch_id))
+                    {
+                        batch.plan = Some(text.clone());
+                    }
+                    let id = latest.alloc_id();
+                    latest.messages.push(wsx_core::workstream::Message {
+                        id,
+                        conversation: wsx_core::workstream::Conversation::Workstream(workstream_id),
+                        author: wsx_core::workstream::Author::Worker { workstream: workstream_id },
+                        body: format!("**Plan**\n\n{text}"),
+                        created_ms: finished,
+                        thread: None,
+                        reply_to: None,
+                        kind: wsx_core::workstream::MessageKind::WorkerReply,
+                        state: wsx_core::workstream::MessageState::Answered,
+                        attachments: vec![],
+                        by: Some(by.clone()),
+                        stand_in: false,
+                        from: None,
+                    });
+                    Ok(())
+                })?;
+                plan = Some(text);
+            }
+            // ^ A planner that fails or says nothing leaves the worker to plan for itself.
+            Ok(_) => {}
+            Err(error) => eprintln!("wsx: the planner failed, the worker plans itself: {error:#}"),
+        }
+    }
+    if let Some(plan) = &plan {
+        prompt.push_str(&format!(
+            "\n\nThe planner's plan for this batch (follow it; where the code says otherwise, say why in your summary):\n{plan}\n"
+        ));
+    }
+    let advisor = wsx_core::workstream::roles::of(Job::Advisor);
+    let mut advice_used = batch_now.as_ref().map_or(0, |b| b.advice);
+    let mut refused_advice = false;
     // ^ One verification retry: a failed host check or a missing review-skill read sends the
     // worker back once in the same session with the defect named, instead of failing the batch.
     let review_skills = review_skill_names(project_path);
@@ -1283,6 +1432,53 @@ pub(crate) fn run_batch(
         };
         turn_session = current.session_id.clone();
         turn_cost = current.session_cost_micro_usd;
+        // ^ The worker asked the advisor: the host asks it (read-only, outside the worker's
+        // boundary) and the same conversation continues with the answer, a few times a batch.
+        // ^ Past the cap and one "decide yourself", another question ends the turn as it is.
+        let asks_again = advice_used >= wsx_core::workstream::ADVICE_PER_BATCH && refused_advice;
+        if let (Some(question), false, false) =
+            (current.advise.clone(), current.is_error, asks_again)
+        {
+            let answer = match &advisor {
+                Some(advisor) if advice_used < wsx_core::workstream::ADVICE_PER_BATCH => {
+                    let asked = format!(
+                        "The worker of \"{}\" (goal: {}) asks:\n{question}\n\nThe batch:\n{}",
+                        ws.title,
+                        ws.goal,
+                        prompt.chars().take(6_000).collect::<String>()
+                    );
+                    advice_used += 1;
+                    let used = advice_used;
+                    let _ = store.update(project_id, now_ms(), |latest| {
+                        if let Some(batch) = latest
+                            .workstream_mut(workstream_id)
+                            .and_then(|ws| ws.batches.iter_mut().find(|b| b.id == batch_id))
+                        {
+                            batch.advice = used;
+                        }
+                        latest.notice(
+                            wsx_core::workstream::Conversation::Workstream(workstream_id),
+                            format!("Asked {}: {}", advisor.model, question.chars().take(180).collect::<String>()),
+                            now_ms(),
+                        );
+                        Ok(())
+                    });
+                    match consult(project_id, workstream_id, project_path, &worktree, &base, advisor, ADVISOR, &asked, json) {
+                        Ok(text) => format!("The advisor ({}) answers:\n{text}", advisor.model),
+                        Err(error) => format!("The advisor could not answer ({error:#}): decide yourself."),
+                    }
+                }
+                _ => {
+                    refused_advice = true;
+                    advice_used = advice_used.max(wsx_core::workstream::ADVICE_PER_BATCH);
+                    "No advisor answers in this batch any more: decide yourself.".to_string()
+                }
+            };
+            turn_prompt = format!(
+                "{answer}\n\nContinue in this same conversation and finish with the same structured result."
+            );
+            continue;
+        }
         if current.is_error || current.blocked.is_some() || attempt >= 1 {
             break current;
         }

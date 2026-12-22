@@ -64,6 +64,18 @@ level = 5                # the owner's rating, 1 to 5; a chat started on it keep
 
 A wsx older than these keys refuses a config that has them (`[[agents]]` is read strictly).
 
+`[roles]` names the favorite for each job of a workstream project; an unset one uses its default
+([design](design/unified-workstreams.md) "Roles"):
+
+```toml
+[roles]
+front = "claude-opus"     # a new project's Front
+planner = "claude-opus"   # plans each batch before the worker; unset: no planning turn
+worker = "deepseek-flash" # a new work chat's model unless its project names one; unset: the Front's
+advisor = "claude-opus"   # answers a stuck worker, 3 times a batch at most; unset: none
+stand_in = "sonnet"       # answers you while a model waits on its limit; unset: messages wait
+```
+
 ## Profiles
 
 A profile owns projects and, through them, their lead, chats and tasks. It chooses the agents' Claude account and is a web site's grant ([web client](web-client.md) "Site file"). Groups stay filters inside the active profile.

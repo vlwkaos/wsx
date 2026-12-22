@@ -13,7 +13,7 @@ pub mod lanes;
 pub mod migrate;
 pub mod model;
 pub mod scheduler;
-pub mod stand_in;
+pub mod roles;
 pub mod store;
 
 pub use coordinator::{

@@ -172,10 +172,10 @@ fn plan(
         };
     }
     // ^ A conversation that waits on its account still gets its host when a stand-in can
-    // answer meanwhile (`stand_in::choice`); the host answers with it.
+    // answer meanwhile (`roles::stand_in`); the host answers with it.
     let answers = |wait: Option<&wsx_core::workstream::ContextWait>, agent: &AgentSpec| {
         !waiting(wait, now_ms)
-            || wsx_core::workstream::stand_in::choice(agent, now_ms, false).is_some()
+            || wsx_core::workstream::roles::stand_in(agent, now_ms, false).is_some()
     };
     if front_pending(state) && answers(state.front_context.wait.as_ref(), &state.settings.default_agent) {
         jobs.push(HostJob::Lead);

@@ -2,19 +2,101 @@
 // the harness sign-ins, and every model picker of the Front and its chats lists them in order.
 // Favorites are the global `[[agents]]` entries; `PUT api/models/favorites` saves the whole list.
 import { api, ApiError, messageOf } from "./api.js";
-import { html, Icon, useEffect, useState } from "./lib.js";
+import { html, Icon, useEffect, useRef, useState } from "./lib.js";
 import { can, state } from "./store.js";
-import { confirmDialog } from "./ui.js";
+import { confirmDialog, useOverlay } from "./ui.js";
 
 /** @typedef {import("../web-types/replies").ModelsReply} ModelsReply */
 /** @typedef {import("../web-types/replies").FavoriteModel} FavoriteModel */
 /** @typedef {{ key: string, label: string, adapter: string, model: string, effort: string, level: number | null, tags: string[], hint: string, signed_in: boolean | null }} ModelPick */
 
-export const DEFAULT_TAGS = [["plan", "Smart, for planning and Front"], ["work", "Worker level"], ["fast", "Quick answers"], ["fallback", "Answers when a chat's own model hits a limit"], ["local", "Runs on this Mac"]];
+export const DEFAULT_TAGS = [["plan", "Smart, for planning and Front"], ["work", "Worker level"], ["fast", "Quick answers"], ["local", "Runs on this Mac"]];
+
+// The jobs of a workstream project (`[roles]`, docs/design/unified-workstreams.md "Roles"): the
+// first three are the path a request takes, the last two help along it. `none` is what the job
+// does when no favorite is set.
+const ROLES = [
+  { role: "front", name: "Front", job: "Talks with you and routes work", none: "Each project's own", step: 1 },
+  { role: "planner", name: "Planner", job: "Reads the code and the project's memory, then writes the plan", none: "Off: the worker plans", step: 2 },
+  { role: "worker", name: "Worker", job: "Builds, checks and proposes", none: "Same as the Front", step: 3 },
+  { role: "advisor", name: "Advisor", job: "Answers a stuck worker, at most 3 times a batch", none: "Off" },
+  { role: "stand_in", name: "Stand-in", job: "Answers you while a model waits on its limit", none: "Off: messages wait" },
+];
+
+// A favorite's level as five bars, the owner's own rating (never a benchmark score).
+const Level = ({ level }) => level ? html`
+  <span class="level-bars" role="img" aria-label=${`Level ${level} of 5`} title=${`Level ${level}`}>
+    ${[1, 2, 3, 4, 5].map((at) => html`<span key=${at} data-on=${at <= level ? "" : null}></span>`)}
+  </span>` : null;
+
+// The sheet that picks one role's favorite: the job's own default first, then the favorites.
+function RolePicker({ spec, current, favorites, onPick, onClose }) {
+  const dialog = useRef();
+  const { close, cancel } = useOverlay(dialog, onClose);
+  const pick = async (name) => { await close(); onPick(name); };
+  return html`
+    <dialog class="sheet" ref=${dialog} aria-labelledby="role-title" onCancel=${cancel} onClose=${close}>
+      <div class="dialog-form">
+        <h2 class="sheet-title" id="role-title">${spec.name}</h2>
+        <p class="note">${spec.job}</p>
+        <div class="model-list" role="group" aria-label=${`${spec.name} model`}>
+          <button class="model-option" type="button" aria-pressed=${!current} onClick=${() => pick(null)}>
+            <span class="model-option-top"><span>${spec.none}</span></span>
+          </button>
+          ${favorites.map((favorite) => html`
+            <button key=${favorite.name} class="model-option" type="button" aria-pressed=${current === favorite.name}
+              data-signed-out=${favorite.signed_in === false ? "" : null} onClick=${() => pick(favorite.name)}>
+              <span class="model-option-top"><span>${favorite.name}</span><${Level} level=${favorite.level} /><span class="muted">${favorite.hint}</span></span>
+              <span class="model-option-model">${favorite.adapter}/${favorite.model}${favorite.effort ? ` · ${favorite.effort}` : ""}</span>
+            </button>`)}
+        </div>
+        <div class="actions sheet-actions"><button class="button" type="button" onClick=${() => close()}>Close</button></div>
+      </div>
+    </dialog>`;
+}
+
+// Settings > Models' first section: which favorite does each job. The path a request takes reads
+// top to bottom (Front, Planner, Worker); the helpers sit under it.
+function Roles({ models, act, onSaved }) {
+  const [picking, setPicking] = useState(/** @type {any} */ (null));
+  const [error, setError] = useState("");
+  const roles = models.roles ?? {};
+  const byName = new Map(models.favorites.map((favorite) => [favorite.name, favorite]));
+  const save = async (role, name) => {
+    setError("");
+    try {
+      onSaved(await api("api/models/roles", { method: "PUT", json: { role, name } }));
+    } catch (failure) {
+      setError(messageOf(failure));
+    }
+  };
+  const row = (spec) => {
+    const favorite = roles[spec.role] ? byName.get(roles[spec.role]) : null;
+    const body = html`
+      ${spec.step ? html`<span class="role-step" aria-hidden="true">${spec.step}</span>` : html`<span class="role-step role-helper" aria-hidden="true"><${Icon} name="reply" /></span>`}
+      <span class="role-text"><span class="role-name">${spec.name}</span><span class="role-job">${spec.job}</span></span>
+      <span class="role-model" data-off=${favorite ? null : ""} data-signed-out=${favorite?.signed_in === false ? "" : null}>
+        ${favorite ? html`<span class="role-model-name">${favorite.name}</span><${Level} level=${favorite.level} />` : spec.none}
+      </span>`;
+    return act && models.favorites.length
+      ? html`<li key=${spec.role} data-step=${spec.step ? "" : null}><button class="role-row" type="button" aria-label=${`${spec.name}: ${favorite?.name ?? spec.none}. Change`} onClick=${() => setPicking(spec)}>${body}<${Icon} name="chevron" /></button></li>`
+      : html`<li key=${spec.role} data-step=${spec.step ? "" : null}><div class="role-row">${body}</div></li>`;
+  };
+  return html`
+    <section aria-label="Roles">
+      <h2 class="label">Roles</h2>
+      <ol class="roles">${ROLES.filter((spec) => spec.step).map(row)}</ol>
+      <ul class="roles roles-helpers">${ROLES.filter((spec) => !spec.step).map(row)}</ul>
+      ${models.favorites.length === 0 && html`<p class="option-hint model-line">Add favorites below, then give each job one of them</p>`}
+      ${error && html`<p class="error model-line" role="alert">${error}</p>`}
+      ${picking && html`<${RolePicker} spec=${picking} current=${roles[picking.role] ?? null} favorites=${models.favorites}
+        onPick=${(name) => save(picking.role, name)} onClose=${() => setPicking(null)} />`}
+    </section>`;
+}
 const ADAPTERS = ["claude", "opencode", "pi"];
 // ^ Only a prefill: the level is the owner's own rating.
 export const levelFor = (model) => /opus/i.test(model) ? 5 : /sonnet/i.test(model) ? 4 : 3;
-const EMPTY = /** @type {ModelsReply} */ ({ favorites: [], suggestions: [], harnesses: [] });
+const EMPTY = /** @type {ModelsReply} */ ({ favorites: [], suggestions: [], harnesses: [], roles: { front: null, planner: null, worker: null, advisor: null, stand_in: null } });
 
 // A failed read lists nothing and is no list to save over: `error` says so.
 /** @returns {[ModelsReply | null, (next: ModelsReply) => void, string, () => void]} */
@@ -202,7 +284,7 @@ export function Models() {
   };
   return html`
     ${failed && html`<p class="error model-line" role="alert">${failed}</p>`}
-    <${Harnesses} harnesses=${models.harnesses} act=${can("task_act")} onSignedIn=${reload} />
+    <${Roles} models=${models} act=${act} onSaved=${setModels} />
     <section aria-label="Favorites">
       <h2 class="label">Favorites</h2>
       ${list.length === 0 && html`<p class="option-hint model-line">None yet. Pickers show the suggestions until you add one</p>`}
@@ -237,5 +319,6 @@ export function Models() {
             </div>`)}
         </div>
         <${Custom} busy=${busy} onAdd=${add} />
-      </section>`}`;
+      </section>`}
+    <${Harnesses} harnesses=${models.harnesses} act=${can("task_act")} onSignedIn=${reload} />`;
 }

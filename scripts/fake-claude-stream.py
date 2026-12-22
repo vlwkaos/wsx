@@ -50,6 +50,8 @@ Each user message is a small script of words:
   BIG          a model call of 400k tokens (two lines of one call), past the worker's rotateTokens; none
                in a conversation that opens with handoff notes
   OWNERQ       (worker) a done result whose `question` asks the owner
+  ADVISE       (worker) the first turn asks the advisor (status advise); the turn with its answer finishes;
+               ADVISEALWAYS asks again every turn until the host answers that no advisor is left
   PRSTACK <file>  (worker) first commit <file> as the remote's own work, then name that commit as the
                `base` of the result's pull request (WORK's commit is the task's own)
   THREEQ       (worker) end the turn blocked, the summary three numbered questions on lines of their own
@@ -815,6 +817,13 @@ def main():
         if 'THREEQ' in words:
             summary = 'Three questions for you:\n1. Which type, 15 or 13?\n2. Keep the old name?\n3. Land it as it is?'
         question = 'Which of the two layouts do you want?' if 'OWNERQ' in words else ''
+        # ^ ADVISE: the worker's first turn asks the advisor (status advise); the turn that brings
+        # the answer finishes. ADVISEALWAYS asks every turn until the host says no more.
+        continuing = text.startswith('The advisor') or text.startswith('No advisor')
+        if '--json-schema' in options and (('ADVISE' in words and not continuing)
+                                            or ('ADVISEALWAYS' in words and not text.startswith('No advisor'))):
+            status, question = 'advise', 'Should the parser keep CRLF line ends?'
+            trace({'advise': True, 'session': session})
         pull_request = {'url': 'https://github.com/o/r/pull/33' if pr_base else '', 'base': pr_base}
         if 'BGRESULT' in words:
             emit({'type': 'system', 'subtype': 'background_tasks_changed', 'session_id': session,

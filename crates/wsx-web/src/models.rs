@@ -44,6 +44,27 @@ pub struct ModelsReply {
     /// The presets the owner has not made favorites.
     suggestions: Vec<ModelSuggestion>,
     harnesses: Vec<Harness>,
+    /// The favorite each job runs on (`[roles]`); null: the job's default.
+    roles: RolesReply,
+}
+
+/// `[roles]` by favorite name. ref: docs/design/unified-workstreams.md "Roles"
+#[derive(Serialize, TS)]
+struct RolesReply {
+    front: Option<String>,
+    planner: Option<String>,
+    worker: Option<String>,
+    advisor: Option<String>,
+    stand_in: Option<String>,
+}
+
+/// `PUT api/models/roles`: one job's favorite, or none (`name` null) for the job's default.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleInput {
+    role: String,
+    #[serde(default)]
+    name: Option<String>,
 }
 
 #[derive(Serialize, TS)]
@@ -179,7 +200,20 @@ fn harnesses() -> Vec<Harness> {
     .collect()
 }
 
-fn reply(agents: &[AgentEntry]) -> ModelsReply {
+fn reply(config: &GlobalConfig) -> ModelsReply {
+    let roles = &config.roles;
+    let mut out = reply_agents(&config.agents);
+    out.roles = RolesReply {
+        front: roles.front.clone(),
+        planner: roles.planner.clone(),
+        worker: roles.worker.clone(),
+        advisor: roles.advisor.clone(),
+        stand_in: roles.stand_in.clone(),
+    };
+    out
+}
+
+fn reply_agents(agents: &[AgentEntry]) -> ModelsReply {
     let favorites: Vec<FavoriteModel> = agents
         .iter()
         .filter_map(|agent| {
@@ -220,16 +254,56 @@ fn reply(agents: &[AgentEntry]) -> ModelsReply {
         favorites,
         suggestions,
         harnesses: harnesses(),
+        roles: RolesReply {
+            front: None,
+            planner: None,
+            worker: None,
+            advisor: None,
+            stand_in: None,
+        },
     }
 }
 
 /// `GET api/models`. A config that does not parse lists no favorites; saving them is refused.
 pub fn models() -> ModelsReply {
-    reply(
-        &crate::site::global_config()
-            .map(|config| config.agents)
-            .unwrap_or_default(),
-    )
+    reply(&crate::site::global_config().unwrap_or_default())
+}
+
+/// `PUT api/models/roles`: set or clear one job's favorite. A name that is not a favorite is
+/// refused, so a role always names a model a host can run.
+pub fn save_role(input: RoleInput) -> Outcome<ModelsReply> {
+    let _one = crate::locked(&crate::projects::CONFIG);
+    let mut config: GlobalConfig = crate::site::config_or_fault()?;
+    let name = input.name.map(|name| name.trim().to_string()).filter(|n| !n.is_empty());
+    if let Some(name) = &name {
+        if !config
+            .agents
+            .iter()
+            .any(|agent| &agent.name == name && favorite_pair(agent).is_some())
+        {
+            return Err(Fault::new(400, "role_invalid", format!("{name} is not a favorite")));
+        }
+    }
+    let roles = &mut config.roles;
+    let slot = match input.role.as_str() {
+        "front" => &mut roles.front,
+        "planner" => &mut roles.planner,
+        "worker" => &mut roles.worker,
+        "advisor" => &mut roles.advisor,
+        "stand_in" => &mut roles.stand_in,
+        other => {
+            return Err(Fault::new(
+                400,
+                "role_invalid",
+                format!("{other}: a role is front, planner, worker, advisor or stand_in"),
+            ))
+        }
+    };
+    *slot = name;
+    config
+        .save()
+        .map_err(|error| Fault::new(500, "config_save", format!("{error:#}")))?;
+    Ok(reply(&config))
 }
 
 fn invalid(message: impl Into<String>) -> Fault {
@@ -318,8 +392,21 @@ pub fn save_favorites(expected: &[String], input: Vec<FavoriteInput>) -> Outcome
     agents.extend(fresh);
     validate_agents(&agents).map_err(invalid)?;
     config.agents = agents;
+    // ^ A role whose favorite is gone falls back to its default rather than naming nothing.
+    let names: Vec<String> = config.agents.iter().map(|agent| agent.name.clone()).collect();
+    for slot in [
+        &mut config.roles.front,
+        &mut config.roles.planner,
+        &mut config.roles.worker,
+        &mut config.roles.advisor,
+        &mut config.roles.stand_in,
+    ] {
+        if slot.as_ref().is_some_and(|name| !names.contains(name)) {
+            *slot = None;
+        }
+    }
     config
         .save()
         .map_err(|error| Fault::new(500, "config_save", format!("{error:#}")))?;
-    Ok(reply(&config.agents))
+    Ok(reply(&config))
 }

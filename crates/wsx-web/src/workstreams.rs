@@ -232,6 +232,8 @@ fn state_json(
     // ^ The owner's stop (`wsx project stop`): nothing runs until their next message, so the
     // page shows Stopped instead of a working or waiting state the store still records.
     value["stopped"] = Value::Bool(wsx_core::project_ops::project_stopped(&state.project_id));
+    // ^ The model a new work chat starts on (the project's, the owner's worker role, the Front's).
+    value["worker_default"] = json!(wsx_core::workstream::roles::worker_for(state));
     // ^ Each conversation's context window, so the header shows how full it is (`context.window`).
     let window = |agent: &AgentSpec| {
         provider::for_model(&agent.adapter, &agent.model).map(|p| p.context_window)
@@ -724,7 +726,7 @@ pub fn say(
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
     let _lock = lock(scope)?;
     let mut state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     let (message_id, item) = if let Some(companion) = companion {
         let message = state
             .owner_message_companion(companion, text, reply_to, now)
@@ -784,7 +786,7 @@ pub fn peer_message(
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
     let _lock = lock(scope)?;
     let mut state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     let from_conversation = match (from, from_companion) {
         (_, Some(id)) => {
             if state.companion(id).is_none() {
@@ -905,7 +907,7 @@ pub fn create_workstream(
     let now = now_ms();
     let _lock = lock(scope)?;
     let mut state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     let mut agent = state.settings.default_agent.clone();
     match (
         adapter.map(str::trim).filter(|value| !value.is_empty()),
@@ -988,7 +990,7 @@ pub fn create_companion(
     let now = now_ms();
     let _lock = lock(scope)?;
     let mut state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     let mut agent = state.settings.default_agent.clone();
     match (
         adapter.map(str::trim).filter(|value| !value.is_empty()),
@@ -1062,7 +1064,7 @@ pub fn switch_model(
     let now = now_ms();
     let _lock = lock(scope)?;
     let mut state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     let outcome: SwitchOutcome = if let Some(id) = companion {
         let mut next = state
             .companion(id)
@@ -1134,7 +1136,7 @@ pub fn set_lanes(
     let now = now_ms();
     let _lock = lock(scope)?;
     let mut state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     if let Some(lanes) = lanes {
         if !(1..=wsx_core::workstream::MAX_LANES).contains(&lanes) {
             return Err(Fault::new(
@@ -1832,7 +1834,7 @@ pub fn land(
         eprintln!("wsx web: {note}");
     }
     let state =
-        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
     action(
         app,
         scope,

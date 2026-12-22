@@ -298,7 +298,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             let _lock = store.lock(&project_id)?;
             let mut state = match store.load(&project_id)? {
                 Some(state) => state,
-                None => ProjectState::new(project_id.clone(), _name.clone()),
+                None => wsx_core::workstream::roles::new_project(project_id.clone(), _name.clone()),
             };
             let _ = wsx_core::project_ops::set_project_stopped(&project_id, false);
             let (message, item, target) = if let Some(companion) = companion {
@@ -469,7 +469,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             let _lock = store.lock(&project_id)?;
             let mut state = match store.load(&project_id)? {
                 Some(state) => state,
-                None => ProjectState::new(project_id.clone(), _name.clone()),
+                None => wsx_core::workstream::roles::new_project(project_id.clone(), _name.clone()),
             };
             let mut agent = state.settings.default_agent.clone();
             if let (Some(adapter), Some(model)) = (adapter, model) {

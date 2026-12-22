@@ -1758,3 +1758,47 @@ form.model-edit { padding-inline: var(--space-4); }
 .manager .bar-line .bar-projects { flex: 0 0 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .manager .bar-line .bar-state { flex: 0 0 auto; }
 .manager .bar-line .bar-model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+/* Hook: .roles, .role-row, .level-bars — Settings > Models' Roles (models.js `Roles`): the path a
+   request takes as numbered steps joined by a line, the helpers under it with their icon; each
+   row names its job and the favorite that does it, a tap opens the picker. */
+.roles { list-style: none; margin: 0; padding: 0; }
+.roles > li { position: relative; }
+.roles > li[data-step]:not(:last-child)::after {
+  content: ""; position: absolute; left: calc(var(--space-4) + var(--space-3) - var(--border-width)); top: calc(50% + var(--space-3));
+  bottom: calc(-50% + var(--space-3)); border-left: calc(var(--border-width) * 2) solid var(--color-hairline);
+}
+.roles-helpers { margin-top: var(--space-2); border-top: var(--border-width) solid var(--color-hairline); }
+.role-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-3);
+  width: 100%; min-height: calc(var(--size-control) * 1.25); padding: var(--space-2) var(--space-4);
+  border: 0; background: none; color: var(--color-text); font: inherit; text-align: left;
+}
+button.role-row { cursor: pointer; }
+@media (hover: hover) { button.role-row:hover { background: var(--color-raised); } }
+.role-row > .icon { width: var(--space-4); height: var(--space-4); color: var(--color-muted); }
+.role-step {
+  display: grid; place-items: center; width: calc(var(--space-3) * 2); height: calc(var(--space-3) * 2); border-radius: 50%;
+  background: var(--color-raised); color: var(--color-accent); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums;
+}
+.role-step.role-helper { background: none; color: var(--color-muted); }
+.role-step .icon { width: var(--space-4); height: var(--space-4); }
+.role-text { display: flex; flex-direction: column; min-width: 0; }
+.role-name { font-weight: var(--font-weight-medium); }
+.role-job { font-size: var(--font-size-sm); color: var(--color-muted); }
+.role-model { display: flex; align-items: center; gap: var(--space-2); justify-self: end; max-width: calc(var(--size-rail) * 0.6); font-size: var(--font-size-sm); text-align: right; }
+.role-model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role-model[data-off] { color: var(--color-muted); }
+.role-model[data-signed-out] .role-model-name { color: var(--color-muted); }
+.level-bars { display: inline-flex; align-items: flex-end; gap: calc(var(--space-1) / 2); height: var(--space-3); }
+.level-bars > span { width: calc(var(--space-1) * 0.75); border-radius: 1px; background: var(--color-hairline); }
+.level-bars > span:nth-child(1) { height: 40%; }
+.level-bars > span:nth-child(2) { height: 55%; }
+.level-bars > span:nth-child(3) { height: 70%; }
+.level-bars > span:nth-child(4) { height: 85%; }
+.level-bars > span:nth-child(5) { height: 100%; }
+.level-bars > span[data-on] { background: var(--color-accent); }
+@media (max-width: 599px) {
+  .role-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .role-row > .role-model { grid-column: 2 / 3; justify-self: start; text-align: left; }
+  .role-row > .icon { grid-row: 1; grid-column: 3; }
+}

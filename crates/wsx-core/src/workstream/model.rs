@@ -326,6 +326,20 @@ pub struct Batch {
     /// stop) and its worktree may hold part of the work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub started: bool,
+    /// The planner's plan for this batch (`roles` planner), kept so a batch that runs again
+    /// does not plan again. None: not planned (no planner, or the Front marked it direct).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    /// The advisor's answers this batch used (at most `ADVICE_PER_BATCH`).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub advice: u8,
+}
+
+/// How many questions a worker may ask the advisor in one batch.
+pub const ADVICE_PER_BATCH: u8 = 3;
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

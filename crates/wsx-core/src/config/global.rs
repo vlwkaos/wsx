@@ -269,6 +269,39 @@ pub struct GlobalConfig {
     /// ref: docs/skills.md "Settings"
     #[serde(default, skip_serializing_if = "SkillsConfig::is_default")]
     pub skills: SkillsConfig,
+    /// `[roles]`: which favorite (`[[agents]]` name) does each job of a workstream project.
+    /// ref: docs/design/unified-workstreams.md "Roles"
+    #[serde(default, skip_serializing_if = "Roles::is_empty")]
+    pub roles: Roles,
+}
+
+/// The owner's model for each job, by favorite name (an `[[agents]]` entry). Unset: the job's
+/// default (see each field). ref: docs/design/unified-workstreams.md "Roles"
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Roles {
+    /// A new project's Front; a project keeps its own once it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub front: Option<String>,
+    /// Plans each batch before the worker starts: reads the code and the project's memory,
+    /// writes the plan. Unset: no planning turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub planner: Option<String>,
+    /// A new work chat's model, unless its project names one (Work lanes). Unset: the Front's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// Answers a worker's question when it is stuck, at most three times a batch. Unset: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advisor: Option<String>,
+    /// Answers the owner while a Front's or an epic's model waits on its account. Unset: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stand_in: Option<String>,
+}
+
+impl Roles {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// The `[refresh]` table: how often the TUI reads each source again and how long its loop
@@ -470,6 +503,7 @@ impl Default for GlobalConfig {
             refresh: RefreshConfig::default(),
             chat: ChatConfig::default(),
             skills: SkillsConfig::default(),
+            roles: Roles::default(),
         }
     }
 }
@@ -735,6 +769,8 @@ struct GlobalConfigWire {
     chat: ChatConfig,
     #[serde(default)]
     skills: SkillsConfig,
+    #[serde(default)]
+    roles: Roles,
 }
 
 #[derive(Deserialize)]
@@ -907,6 +943,7 @@ impl<'de> Deserialize<'de> for GlobalConfig {
             refresh: wire.refresh,
             chat: wire.chat,
             skills: wire.skills,
+            roles: wire.roles,
         };
         config.migrate_reserved_names();
         Ok(config)

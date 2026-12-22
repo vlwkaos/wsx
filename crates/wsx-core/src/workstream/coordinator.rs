@@ -681,6 +681,8 @@ impl ProjectState {
                 finished_ms: None,
                 done: false,
                 started: false,
+                plan: None,
+                advice: 0,
             });
             ws.updated_ms = now_ms;
         }

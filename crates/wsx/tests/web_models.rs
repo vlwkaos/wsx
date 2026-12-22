@@ -276,3 +276,56 @@ fn a_picked_level_reaches_new_chats_the_next_chats_model_and_a_switch() {
     );
     assert_eq!(switched["state"]["settings"]["default_agent"]["level"], 4);
 }
+
+#[test]
+fn a_role_names_a_favorite_and_goes_when_its_favorite_goes() {
+    let fixture = Fixture::new();
+    let config = fixture
+        .root
+        .join("home/Library/Application Support/wsx/config-v2.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(SEEDED);
+    fs::write(&config, text).unwrap();
+    let (_server, site) = serve_site(
+        &fixture,
+        "[\"chat\", \"terminal\"]",
+        "\"all\"",
+        ", \"terminal_view\", \"terminal_input\"",
+        "",
+    );
+    let role = |role: &str, name: Value| {
+        let (status, _, body) = site.request(
+            "PUT",
+            "/api/models/roles",
+            Some(&json!({ "role": role, "name": name })),
+        );
+        (status, serde_json::from_str::<Value>(&body).unwrap_or(Value::Null))
+    };
+    let (status, set) = role("planner", json!("claude-opus"));
+    assert_eq!(status, 200, "{set}");
+    assert_eq!(set["roles"]["planner"], "claude-opus");
+    assert_eq!(get(&site)["roles"]["planner"], "claude-opus");
+    let saved = fs::read_to_string(&config).unwrap();
+    assert!(saved.contains("[roles]") && saved.contains("planner = \"claude-opus\""), "{saved}");
+
+    // ^ Only a favorite: a session-only agent or an unknown name is refused, the file unchanged.
+    for (job, name) in [("planner", "shell-only"), ("advisor", "nobody"), ("boss", "claude-opus")] {
+        let before = fs::read(&config).unwrap();
+        let (status, refused) = role(job, json!(name));
+        assert_eq!(status, 400, "{job} {name}: {refused}");
+        assert_eq!(fs::read(&config).unwrap(), before);
+    }
+
+    // ^ The planner's favorite leaves the list: the planner falls back to none.
+    let (status, kept) = put(
+        &site,
+        &["pi-lean", "claude-opus"],
+        json!([{ "name": "pi-lean", "adapter": "pi", "model": "anthropic/claude-sonnet" }]),
+    );
+    assert_eq!(status, 200, "{kept}");
+    assert!(kept["roles"]["planner"].is_null(), "{kept}");
+    assert!(!fs::read_to_string(&config).unwrap().contains("planner ="));
+
+    let (status, cleared) = role("stand_in", Value::Null);
+    assert_eq!(status, 200, "{cleared}");
+}

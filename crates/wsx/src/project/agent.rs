@@ -378,7 +378,7 @@ pub use agent_support::account;
 /// When `account` may be tried again: its usage limit or its failed sign-in on record, the
 /// later of the two. ref: docs/tasks.md "Agents"
 pub fn blocked_until(account: &str, now_ms: u64) -> Option<u64> {
-    wsx_core::workstream::stand_in::blocked_until(account, now_ms)
+    wsx_core::workstream::roles::blocked_until(account, now_ms)
 }
 
 /// Until when `account`'s failed sign-in holds it, if one is on record.
