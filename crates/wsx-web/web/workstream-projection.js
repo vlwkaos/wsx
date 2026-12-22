@@ -1,0 +1,252 @@
+// Pure projection of the unified store into conversation rows: labels, colors, folding and
+// timeline assembly with no rendering, hooks or I/O, so the rules are node-testable
+// (tests/workstream-projection.test.mjs). workstreams.js renders what this returns.
+// ref: docs/design/unified-workstreams.md "Web curation"
+
+// Every project's lead and chat speaker keeps one of the theme's five peer colors by its id, so
+// nearby projects/chats differ; the owner's accent stays the owner's (docs/web-themes.md).
+const PEER_COLORS = 5;
+export const leadColor = (value) => {
+  if (typeof value === "number") return value % PEER_COLORS + 1;
+  let hash = 0;
+  for (const char of String(value ?? "")) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return hash % PEER_COLORS + 1;
+};
+
+export const stateWord = (state) => String(state ?? "").replaceAll("_", " ");
+export const workstreamStateWord = (state) => ({
+  active: "Working",
+  queued: "Queued",
+  waiting_owner: "Waiting for you",
+  idle: "Idle",
+  parked: "Idle",
+}[state] ?? stateWord(state));
+export const workstreamTone = (state) => state === "active" ? "working" : state === "waiting_owner" ? "attention" : null;
+export const proposalStateWord = (state) => ({
+  ready: "Ready",
+  pending_review: "Needs review",
+  landed: "Landed",
+  pr_open: "PR open",
+  failed: "Failed",
+  closed: "Closed",
+}[state] ?? stateWord(state));
+export const placementWord = (placement) => {
+  switch (placement?.kind) {
+    case "in_batch": return `In batch${placement.batch != null ? ` #${placement.batch}` : ""}`;
+    case "backlog": return placement.group ? `Backlog · ${placement.group}` : "Backlog";
+    case "queued": return `Queued${placement.workstream != null ? ` for #${placement.workstream}` : ""}`;
+    case "held": return "Held";
+    default: return stateWord(placement?.kind);
+  }
+};
+
+export const peerLabel = (label) => {
+  const raw = String(label ?? "").trim();
+  if (!raw) return "Another chat";
+  if (raw === "events") return "Background";
+  if (raw === "recap") return "Recap";
+  const [kind, ...rest] = raw.split(":");
+  const name = rest.join(":");
+  const words = { chat: "Chat", "chat-reply": "Reply", manager: "Lead", "manager-reply": "Lead reply" };
+  return name ? `${words[kind] ?? kind} · ${name}` : raw;
+};
+export const authorName = (author, labels, _projectName = "Front") => {
+  switch (author?.kind) {
+    case "owner": return "You";
+    case "lead": return "Front";
+    case "worker": return labels?.get(author.workstream) || `Chat #${author.workstream}`;
+    case "peer": return peerLabel(author.label);
+    case "shared_private": return `Shared from ${labels?.get(author.workstream) ?? `#${author.workstream}`}`;
+    default: return "wsx";
+  }
+};
+/**
+ * @param {number} project
+ * @param {Map<number, string> | null | undefined} labels
+ * @param {any} author
+ * @returns {number | null}
+ */
+export const authorColor = (project, labels, author) => {
+  if (!author || author.kind === "owner") return null;
+  switch (author.kind) {
+    case "lead": return leadColor(project);
+    case "worker": return leadColor(author.workstream);
+    case "peer": {
+      const raw = String(author.label ?? "");
+      if (raw === "Front" || raw === "manager" || raw.startsWith("manager:")) return leadColor(project);
+      const title = raw.startsWith("Chat · ") ? raw.slice(7) : raw;
+      for (const [id, label] of labels ?? []) if (label === title) return leadColor(id);
+      return leadColor(raw || "chat");
+    }
+    default: return null;
+  }
+};
+export const authorKey = (author) => {
+  switch (author?.kind) {
+    case "owner": return "owner";
+    case "lead": return "lead";
+    case "worker": return `worker-${author.workstream}`;
+    case "peer": return `peer-${author.label}`;
+    case "shared_private": return `shared-${author.workstream}`;
+    default: return "wsx";
+  }
+};
+export const modelName = (agent) => !agent?.model ? "" : String(agent.model).split("/").at(-1);
+export const agentWords = (agent) => !agent?.model ? ""
+  : `${modelName(agent)}${agent.effort ? ` ${agent.effort}` : ""}`;
+export const modelShort = (agent) => modelName(agent);
+export const firstLine = (text, limit = 160) => {
+  const line = String(text ?? "").split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? "";
+  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
+};
+export const isOpenProposal = (proposal) => ["ready", "pending_review", "pr_open"].includes(proposal?.state);
+export const needsProposal = (proposal) => ["ready", "pending_review"].includes(proposal?.state);
+export const chatTitle = (ws, latestProposal) => {
+  const title = String(ws?.title ?? "").trim();
+  if (title && !/^Task #\d+$/i.test(title)) return title;
+  const proposalTitle = String(latestProposal?.title ?? "").trim();
+  return proposalTitle || title || `Chat #${ws?.id ?? "?"}`;
+};
+export const latestProposalByWorkstream = (proposals = []) => {
+  const map = new Map();
+  for (const proposal of proposals) {
+    if (!proposal?.title) continue;
+    const current = map.get(proposal.workstream);
+    if (!current || (proposal.id ?? 0) > (current.id ?? 0)) map.set(proposal.workstream, proposal);
+  }
+  return map;
+};
+export const isNoise = (author, kind) => kind === "notice" || author?.kind === "system" || (author?.kind === "peer" && author?.label === "events");
+export const foldText = (text, limit = 900) => {
+  const clean = String(text ?? "").trim();
+  if (clean.length <= limit) return { head: clean, rest: "" };
+  const parts = clean.split(/\n\s*\n/);
+  if (parts.length < 2) return { head: clean, rest: "" };
+  let head = parts[0];
+  let at = 1;
+  while (at < parts.length && head.length < Math.floor(limit / 3)) {
+    head += `\n\n${parts[at]}`;
+    at += 1;
+  }
+  if (head.length >= clean.length) return { head: clean, rest: "" };
+  return { head, rest: parts.slice(at).join("\n\n") };
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RECENT_CHAT_MS = 14 * DAY_MS;
+
+// The chat list's date order helper: a chat is recent when it works, waits, has an open proposal or
+// item, or changed in the last two weeks. Everything else stays in the archive.
+export const isRecentChat = (ws, now, liveIds) => liveIds.has(ws.id)
+  || !["parked"].includes(ws.state)
+  || (ws.updated_ms ?? 0) > now - RECENT_CHAT_MS;
+
+
+const GROUP_MS = 5 * 60_000;
+
+/// Mark first/last in each same-author message run (the grouping `runs` in chat.js applies
+/// to legacy rows): a run continues within GROUP_MS by the same author.
+/** @param {any[]} rows */
+function markRuns(rows) {
+  rows.forEach((row, index) => {
+    if (row.kind !== "message") return;
+    const before = rows[index - 1];
+    row.first = !(before && before.kind === "message" && before.author === row.author && Boolean(before.provisional) === Boolean(row.provisional) && row.at - before.at < GROUP_MS);
+  });
+  /** @type {any} */
+  let next = null;
+  for (let at = rows.length - 1; at >= 0; at--) {
+    const row = rows[at];
+    if (row.kind !== "message") continue;
+    row.last = !(next != null && next.author === row.author && Boolean(next.provisional) === Boolean(row.provisional) && next.message_state === row.message_state && Math.floor(next.at / 60_000) === Math.floor(row.at / 60_000));
+    next = row;
+  }
+  return rows;
+}
+
+/**
+ * Build the open conversation's rows: its messages (activity-folded) interleaved with its
+ * proposal cards, oldest first. `view` is { kind: "front" }, { kind: "workstream", id } or
+ * { kind: "companion", id, title }.
+ */
+export function projectTimeline({ messages, items, proposals, workstreams, labels, projectName, project, view }) {
+  const all = messages ?? [];
+  const byId = new Map(all.map((message) => [message.id, message]));
+  const byItem = new Map();
+  for (const item of items ?? []) for (const id of item.message_ids ?? []) byItem.set(id, item);
+  const chosen = view.kind === "companion"
+    ? all.filter((m) => m.conversation?.kind === "companion" && m.conversation?.id === view.id)
+    : view.kind === "workstream"
+      ? all.filter((m) => m.conversation?.kind === "workstream" && m.conversation?.id === view.id)
+      : all.filter((m) => m.conversation?.kind === "front");
+  const built = chosen.map((message) => {
+    const owner = message.author?.kind === "owner";
+    const item = owner ? byItem.get(message.id) : null;
+    /** @type {string | null} */
+    let status = null;
+    if (owner) {
+      if (item) {
+        const placement = item.placement?.kind;
+        if (placement === "in_batch") status = "Working";
+        else if (placement === "held") status = "Waiting for you";
+        else if (placement === "backlog") status = "In backlog";
+        else if (placement !== "done") status = "Queued";
+      } else if (message.state === "queued") {
+        status = view.kind === "workstream" ? "Queued" : "Waiting";
+      }
+    }
+    const replyToMessage = message.reply_to != null ? byId.get(message.reply_to) : null;
+    const text = message.body ?? "";
+    const folded = owner ? { head: text, rest: "" } : foldText(text, message.author?.kind === "worker" ? 520 : 1400);
+    return {
+      kind: "message",
+      key: `message-${message.id}`,
+      id: message.id,
+      message,
+      original: message,
+      author: authorKey(message.author),
+      name: view.kind === "companion" && message.author?.kind === "lead" ? view.title : authorName(message.author, labels, projectName),
+      role: null,
+      color: authorColor(project, labels, message.author),
+      owner,
+      activity: isNoise(message.author, message.kind),
+      at: message.created_ms,
+      text,
+      head: folded.head,
+      rest: folded.rest,
+      attachments: message.attachments ?? [],
+      reply_to: replyToMessage ?? null,
+      quoteLine: firstLine(replyToMessage?.body ?? ""),
+      speaker: owner ? "owner" : (message.author?.kind === "lead" || message.author?.kind === "worker" ? "manager" : "peer"),
+      lead_error: message.author?.kind === "lead" && String(message.body ?? "").startsWith("I couldn't answer:"),
+      status,
+    };
+  });
+  const owned = view.kind === "companion" ? (workstreams ?? []).filter((ws) => ws.owner_companion === view.id) : null;
+  const proposalRows = (view.kind === "workstream"
+    ? proposals.filter((p) => p.workstream === view.id)
+    : owned
+      ? proposals.filter((p) => owned.some((ws) => ws.id === p.workstream))
+      : []
+  ).map((proposal) => ({
+    kind: "proposal",
+    key: `proposal-${proposal.id}`,
+    id: proposal.id,
+    at: proposal.created_ms,
+    author: `proposal-${proposal.id}`,
+    proposal,
+  }));
+  const sorted = [...built, ...proposalRows].sort((a, b) => a.at - b.at || (a.kind === "message" ? -1 : 1));
+  const rows = [];
+  for (const row of sorted) {
+    if (row.kind === "message" && row.activity) {
+      const last = rows.at(-1);
+      if (last?.kind === "activity") last.items.push(row);
+      else rows.push({ kind: "activity", key: `activity-${row.key}`, at: row.at, author: "activity", items: [row] });
+    } else {
+      rows.push(row);
+    }
+  }
+  markRuns(rows);
+  return { rows, byId };
+}

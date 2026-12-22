@@ -756,10 +756,12 @@ fn pick_skills(runtime: &Path, prompt: &str) -> Vec<String> {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            let Ok(mut text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else {
+            let Ok(text) = std::fs::read_to_string(entry.path().join("SKILL.md")) else {
                 continue;
             };
-            text.truncate(600);
+            // ^ Char-bounded, never byte-truncated: a multibyte (e.g. Korean) skill body
+            // panics on `String::truncate(600)` when byte 600 splits a character.
+            let text: String = text.chars().take(600).collect();
             let score = words(&format!("{name} {text}"))
                 .intersection(&prompt_words)
                 .count();
@@ -1439,6 +1441,24 @@ pub(crate) fn run_batch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pick_skills_tolerates_multibyte_skill_bodies() {
+        let root = std::env::temp_dir().join(format!("wsx-pick-skills-{}", std::process::id()));
+        let dir = root.join("skills-plugin/skills/vet");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!(
+                "---\ndescription: review the diff\n---\n{}",
+                "검증".repeat(400)
+            ),
+        )
+        .unwrap();
+        let picked = pick_skills(&root, "please vet review the diff");
+        assert_eq!(picked, vec!["vet".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn pi_result_block_is_extracted_and_stripped_from_the_human_summary() {

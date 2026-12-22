@@ -1293,30 +1293,22 @@ impl ProjectState {
     /// Change the project lead's default adapter/model. The next fresh lead conversation starts
     /// from the bounded Front transcript; a switched model therefore continues the conversation
     /// without reusing another provider's session cache.
-    pub fn switch_lead_agent(&mut self, mut next: AgentSpec, now_ms: u64) -> Result<SwitchOutcome> {
-        if next.level == 0 {
-            next.level = default_level();
-        }
-        let previous = self.settings.default_agent.clone();
-        // ^ Switching back to the agent the kept session belongs to cancels the handover:
-        // the session is valid again as-is, no checkpoint or renew needed.
-        if self.front_context.handover_pending
-            && self.front_context.handover_from.as_ref() == Some(&next)
-        {
-            self.settings.default_agent = next.clone();
-            self.front_context.handover_pending = false;
-            self.front_context.handover_from = None;
-            self.front_context.last_active_ms = now_ms;
-            return Ok(SwitchOutcome {
-                workstream: None,
-                lead: true,
-                previous,
-                current: next,
-                preserves_cache: true,
-                warning: None,
-                context_action: ContextAction::Keep,
-                context_generation: self.front_context.generation,
-            });
+    /// The shared context half of a lead/companion model switch (the settings/agent field
+    /// itself is the caller's): keep the session when the pair is unchanged or when switching
+    /// back to the agent the kept session belongs to; defer disposal to a bounded checkpoint
+    /// on the next turn when a session exists; clear immediately when none does. Returns
+    /// (action, generation, preserves_cache, cache-bust reason when renewing).
+    fn switch_context(
+        ctx: &mut crate::workstream::model::ContextState,
+        previous: &AgentSpec,
+        next: &AgentSpec,
+        now_ms: u64,
+    ) -> (ContextAction, u32, bool, Option<String>) {
+        ctx.last_active_ms = now_ms;
+        if ctx.handover_pending && ctx.handover_from.as_ref() == Some(next) {
+            ctx.handover_pending = false;
+            ctx.handover_from = None;
+            return (ContextAction::Keep, ctx.generation, true, None);
         }
         let impact = provider::switch_impact(
             &previous.adapter,
@@ -1324,40 +1316,53 @@ impl ProjectState {
             &next.adapter,
             &next.model,
         );
-        self.settings.default_agent = next.clone();
-        let (action, generation) = if impact.preserves_cache {
-            self.front_context.handover_pending = false;
-            self.front_context.handover_from = None;
-            (ContextAction::Keep, self.front_context.generation)
-        } else if self.front_context.session_id.is_some() {
-            // ^ Defer disposal: keep the old session so the next lead turn can checkpoint it
-            // (bounded) on the old agent before renewing. A repeat switch keeps the original.
-            if !self.front_context.handover_pending {
-                self.front_context.handover_from = Some(previous.clone());
-                self.front_context.handover_pending = true;
+        if impact.preserves_cache {
+            ctx.handover_pending = false;
+            ctx.handover_from = None;
+            (ContextAction::Keep, ctx.generation, true, None)
+        } else if ctx.session_id.is_some() {
+            if !ctx.handover_pending {
+                ctx.handover_from = Some(previous.clone());
+                ctx.handover_pending = true;
             }
-            self.front_context.wait = None;
-            (ContextAction::Renew, self.front_context.generation)
+            ctx.wait = None;
+            (
+                ContextAction::Renew,
+                ctx.generation,
+                false,
+                Some(impact.reason),
+            )
         } else {
-            self.front_context.session_id = None;
-            self.front_context.tokens = 0;
-            self.front_context.session_cost_micro_usd = 0;
-            self.front_context.wait = None;
-            self.front_context.generation = self.front_context.generation.saturating_add(1);
-            (ContextAction::Renew, self.front_context.generation)
-        };
-        self.front_context.last_active_ms = now_ms;
+            ctx.session_id = None;
+            ctx.tokens = 0;
+            ctx.session_cost_micro_usd = 0;
+            ctx.wait = None;
+            ctx.generation = ctx.generation.saturating_add(1);
+            (
+                ContextAction::Renew,
+                ctx.generation,
+                false,
+                Some(impact.reason),
+            )
+        }
+    }
+
+    pub fn switch_lead_agent(&mut self, mut next: AgentSpec, now_ms: u64) -> Result<SwitchOutcome> {
+        if next.level == 0 {
+            next.level = default_level();
+        }
+        let previous = self.settings.default_agent.clone();
+        self.settings.default_agent = next.clone();
+        let (action, generation, preserves, reason) =
+            Self::switch_context(&mut self.front_context, &previous, &next, now_ms);
         Ok(SwitchOutcome {
             workstream: None,
             lead: true,
             previous,
             current: next,
-            preserves_cache: impact.preserves_cache,
-            warning: (!impact.preserves_cache).then(|| {
-                format!(
-                    "{}; the next lead turn first checkpoints the old conversation (bounded) into a digest, then starts fresh from digest + recent tail",
-                    impact.reason
-                )
+            preserves_cache: preserves,
+            warning: reason.map(|reason| {
+                format!("{reason}; the next lead turn first checkpoints the old conversation (bounded) into a digest, then starts fresh from digest + recent tail")
             }),
             context_action: action,
             context_generation: generation,
@@ -1372,70 +1377,29 @@ impl ProjectState {
         mut next: AgentSpec,
         now_ms: u64,
     ) -> Result<SwitchOutcome> {
-        let companion = self
-            .companion(id)
-            .ok_or_else(|| anyhow::anyhow!("unknown companion {id}"))?;
         if next.level == 0 {
             next.level = default_level();
         }
-        let previous = companion.agent.clone();
-        if companion.context.handover_pending
-            && companion.context.handover_from.as_ref() == Some(&next)
-        {
-            let companion = self.companion_mut(id).expect("checked");
+        let previous = self
+            .companion(id)
+            .ok_or_else(|| anyhow::anyhow!("unknown companion {id}"))?
+            .agent
+            .clone();
+        let (action, generation, preserves, reason) = {
+            let companion = self.companion_mut(id).expect("checked above");
             companion.agent = next.clone();
-            companion.context.handover_pending = false;
-            companion.context.handover_from = None;
-            companion.context.last_active_ms = now_ms;
+            let outcome = Self::switch_context(&mut companion.context, &previous, &next, now_ms);
             companion.updated_ms = now_ms;
-            return Ok(SwitchOutcome {
-                workstream: None,
-                lead: false,
-                previous,
-                current: next,
-                preserves_cache: true,
-                warning: None,
-                context_action: ContextAction::Keep,
-                context_generation: companion.context.generation,
-            });
-        }
-        let impact = provider::switch_impact(
-            &previous.adapter,
-            &previous.model,
-            &next.adapter,
-            &next.model,
-        );
-        let companion = self.companion_mut(id).expect("checked");
-        companion.agent = next.clone();
-        let (action, generation) = if impact.preserves_cache {
-            companion.context.handover_pending = false;
-            companion.context.handover_from = None;
-            (ContextAction::Keep, companion.context.generation)
-        } else if companion.context.session_id.is_some() {
-            if !companion.context.handover_pending {
-                companion.context.handover_from = Some(previous.clone());
-                companion.context.handover_pending = true;
-            }
-            companion.context.wait = None;
-            (ContextAction::Renew, companion.context.generation)
-        } else {
-            companion.context.session_id = None;
-            companion.context.tokens = 0;
-            companion.context.session_cost_micro_usd = 0;
-            companion.context.wait = None;
-            companion.context.generation = companion.context.generation.saturating_add(1);
-            (ContextAction::Renew, companion.context.generation)
+            outcome
         };
-        companion.context.last_active_ms = now_ms;
-        companion.updated_ms = now_ms;
         Ok(SwitchOutcome {
             workstream: None,
             lead: false,
             previous,
             current: next,
-            preserves_cache: impact.preserves_cache,
-            warning: (!impact.preserves_cache).then(|| {
-                format!("{}; the next turn starts a fresh conversation from this companion's recent transcript and notes", impact.reason)
+            preserves_cache: preserves,
+            warning: reason.map(|reason| {
+                format!("{reason}; the next turn first checkpoints the old conversation (bounded) into a digest, then starts fresh from digest + recent tail + notes")
             }),
             context_action: action,
             context_generation: generation,

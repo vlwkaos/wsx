@@ -35,6 +35,7 @@ fn interaction_recognizers() {
                 "first-read.test.mjs",
                 "snapshot.test.mjs",
                 "file-read.test.mjs",
+                "workstream-projection.test.mjs",
             ]
             .map(|name| tests.join(name)),
         )

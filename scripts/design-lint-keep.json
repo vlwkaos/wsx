@@ -1,29 +1,182 @@
 [
-  {"rule": "gap.interactive", "selector": ".tabbar a", "reason": "The tab pill floats over the scrolling list by design (docs/web-client.md Screens); text that scrolls behind it can end within 4 px of a tab. At rest the list ends above the pill (--tabbar-space)."},
-  {"rule": "gap.interactive", "selector": ".rail a.row-link", "reason": "A rail row runs to the rail's edge and the terminal beside it is drawn edge to edge, with only the rail's hairline between (docs/web-client-terminal.md)."},
-  {"rule": "overlap", "selector": ".tabbar a", "reason": "The tab pill floats over the scrolling list by design (docs/web-client.md Screens); at rest the list ends above the pill (--tabbar-space)."},
-  {"rule": "gap.interactive", "selector": ".row-link", "reason": "The tab pill floats over the scrolling inbox by design (docs/web-client.md Screens): at 375x667 the last row sits behind the pill; the lint names the row's link first, so the `.tabbar a` keep above does not match. At rest the list ends above the pill (--tabbar-space)."},
-  {"rule": "overlap", "selector": ".row-link", "reason": "The tab pill floats over the scrolling inbox by design (docs/web-client.md Screens): at 375x667 the last row sits behind the pill; the lint names the row's link first, so the `.tabbar a` keep above does not match. At rest the list ends above the pill (--tabbar-space)."},
-  {"rule": "overlap", "selector": ".usage-day", "reason": "The tab pill floats over the scrolling Usage page by design (docs/web-client.md Screens): the chart's last day rows run under it at rest at 390x844; the list ends above the pill once scrolled (--tabbar-space)."},
-  {"rule": "overlap", "selector": ".log", "reason": "The log is the chat's own scroll region with no painted box: the lint measures the whole scrolled content, which runs under the top row, not the visible part (capture 390-chat-end.png)."},
-  {"rule": "gap.interactive", "selector": ".panel-state .panel-refresh", "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): the third panel's status row sits behind the pill at 390x844 (CI run 42343508545); the lint names the row's control or text first, so the `.tabbar a` keep above does not match."},
-  {"rule": "overlap", "selector": ".panel-state .panel-refresh", "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): the third panel's status row sits behind the pill at 390x844 (CI run 42343508545); the lint names the row's control or text first, so the `.tabbar a` keep above does not match."},
-  {"rule": "overlap", "selector": ".panel-state-text", "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): the third panel's status row sits behind the pill at 390x844 (CI run 42343508545); the lint names the row's control or text first, so the `.tabbar a` keep above does not match."},
-  {"rule": "overlap", "selector": ".panel-end .panel-value", "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): which gauge row sits behind the pill at 390x844 depends on the machine card's rows above it (CI run 43546680551, Memory 13.6 / 16 GB under Machine); the lint names the value first, so the `.tabbar a` keep above does not match."},
-  {"rule": "target.size", "selector": ".task-chip", "reason": "A task chip (#4, needs you) is a reference inside a sentence of a reply or a status line; a 44 px high chip would break the line (WCAG 2.5.8 inline exception, docs/web-client-tasks.md Project screen). The task's own rows are the 44 px targets."},
-  {"rule": "target.size", "selector": "button.quote", "reason": "A quote is one muted line after an accent edge, the owner's quote look; the tap only jumps to the quoted message, which scrolling reaches too."},
-  {"rule": "slop.nested-cards", "selector": "div.composer-row", "reason": "The composer is one card in both chats: the raised field box inside the bordered pill, like the Home tab bar (docs/web-client-chat.md Composer)."},
-  {"rule": "target.size", "selector": "textarea.composer-field", "reason": "A tap anywhere on the 84 px composer card puts the caret in the field, so the card is the target (docs/web-client.md Chat)."},
-  {"rule": "target.size", "selector": "button.thread-bar", "reason": "A thread's bar is drawn 28 px high like a pill, and its ::after reaches 44 px (app.css .thread-bar::after); the lint measures the drawn box only."},
-  {"rule": "target.size", "selector": "button.bubble-need", "reason": "A Needs you tag under a bubble is drawn 28 px high like a pill, and its ::after reaches 44 px (app.css .bubble-need::after); the lint measures the drawn box only."},
-  {"rule": "target.size", "selector": "button.folder-toggle", "reason": "A folder heading on Home is a small label (one 12 px line with a 4 px gap each side, 24 px of space in the list); its box is 32 px high with padding and a negative margin, so the tap area costs no space, and the heading's z-index puts all 32 px above the rows it overlaps (hit-tested from the page, docs/design/folder-head/built/after-measure.json). 44 px would reach 10 px into the chat rows above and below and take their taps (owner, wsx 7580: the group heading is needlessly big). Capture docs/design/folder-head/built/after-dark.png."},
-  {"rule": "target.size", "selector": "button.pill", "reason": "A pill is drawn 28 px high, smaller than the composer row (36 px), and its ::after reaches 44 px high and past its sides (app.css .pill::after); the lint measures the drawn box only. Capture 390-pills-rest.png."},
-  {"rule": "gap.interactive", "selector": ".log", "reason": "The log is the chat's own scroll region with no painted box: the lint measures the whole content, not the visible part. Behind the Media sheet at 1280x800 its right edge (x 1115) can sit against a tile's text; the sheet covers it (CI run 43036504860, media-sheet-wide)."},
-  {"rule": "gap.interactive", "selector": "button.jump", "reason": "Jump to latest floats over the chat's own scrolling log by design: whatever text scrolls behind it can end within 4 px of it (CI run 44396621032 at 1280x800)."},
-  {"rule": "gap.interactive", "selector": "button.diagram-open", "reason": "A diagram's open button is the last thing of a reply inside the log; the row after it (a task chip line) can start within 4 px of it, as the log's scroll position puts rows in view (CI run 44396621032, page at 390x844)."},
-  {"rule": "target.size", "selector": ".talk-bar > .fold-toggle", "reason": "A talk card's preview toggle is drawn as one 18 px line, and its ::after covers the whole 44 px bar (app.css .talk-bar > .fold-toggle::after); the lint measures the drawn box only."},
-  {"rule": "overlap", "selector": ".talk-bar > .fold-toggle", "reason": "Jump to latest floats over the chat's own scrolling log by design, so a talk card scrolled behind it is under it; the lint names the card's preview toggle first, so the button.jump keep does not match."},
-  {"rule": "overlap", "selector": "button.jump", "reason": "Jump to latest floats over the chat's own scrolling log by design, so a quote line or other text scrolled behind it can be under it (CI run 44413455280 at 1280x800)."},
-  {"rule": "gap.interactive", "selector": "button.quote", "reason": "A quote line of the chat log sits behind the task sheet (a modal that covers it): at 390x844 its right edge can end within 4 px of the sheet's Report fold head, a different layer the lint measures as a neighbour (CI run of task 533, task-sheet-open)."},
-  {"rule": "layout.wide-gap", "selector": ".row-time", "reason": "A Threads row's age ends its first line at the row's edge, as Home's time does, so the ages stand in one column; a short title leaves a gap to it on a wide screen (docs/web-client-tasks.md Project screen)."}
+  {
+    "rule": "gap.interactive",
+    "selector": ".tabbar a",
+    "reason": "The tab pill floats over the scrolling list by design (docs/web-client.md Screens); text that scrolls behind it can end within 4 px of a tab. At rest the list ends above the pill (--tabbar-space)."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": ".rail a.row-link",
+    "reason": "A rail row runs to the rail's edge and the terminal beside it is drawn edge to edge, with only the rail's hairline between (docs/web-client-terminal.md)."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".tabbar a",
+    "reason": "The tab pill floats over the scrolling list by design (docs/web-client.md Screens); at rest the list ends above the pill (--tabbar-space)."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": ".row-link",
+    "reason": "The tab pill floats over the scrolling inbox by design (docs/web-client.md Screens): at 375x667 the last row sits behind the pill; the lint names the row's link first, so the `.tabbar a` keep above does not match. At rest the list ends above the pill (--tabbar-space)."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".row-link",
+    "reason": "The tab pill floats over the scrolling inbox by design (docs/web-client.md Screens): at 375x667 the last row sits behind the pill; the lint names the row's link first, so the `.tabbar a` keep above does not match. At rest the list ends above the pill (--tabbar-space)."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".usage-day",
+    "reason": "The tab pill floats over the scrolling Usage page by design (docs/web-client.md Screens): the chart's last day rows run under it at rest at 390x844; the list ends above the pill once scrolled (--tabbar-space)."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".log",
+    "reason": "The log is the chat's own scroll region with no painted box: the lint measures the whole scrolled content, which runs under the top row, not the visible part (capture 390-chat-end.png)."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": ".panel-state .panel-refresh",
+    "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): the third panel's status row sits behind the pill at 390x844 (CI run 42343508545); the lint names the row's control or text first, so the `.tabbar a` keep above does not match."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".panel-state .panel-refresh",
+    "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): the third panel's status row sits behind the pill at 390x844 (CI run 42343508545); the lint names the row's control or text first, so the `.tabbar a` keep above does not match."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".panel-state-text",
+    "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): the third panel's status row sits behind the pill at 390x844 (CI run 42343508545); the lint names the row's control or text first, so the `.tabbar a` keep above does not match."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".panel-end .panel-value",
+    "reason": "The tab pill floats over the scrolling Machine screen by design (docs/web-client.md Screens): which gauge row sits behind the pill at 390x844 depends on the machine card's rows above it (CI run 43546680551, Memory 13.6 / 16 GB under Machine); the lint names the value first, so the `.tabbar a` keep above does not match."
+  },
+  {
+    "rule": "target.size",
+    "selector": ".task-chip",
+    "reason": "A task chip (#4, needs you) is a reference inside a sentence of a reply or a status line; a 44 px high chip would break the line (WCAG 2.5.8 inline exception, docs/web-client-tasks.md Project screen). The task's own rows are the 44 px targets."
+  },
+  {
+    "rule": "target.size",
+    "selector": "button.quote",
+    "reason": "A quote is one muted line after an accent edge, the owner's quote look; the tap only jumps to the quoted message, which scrolling reaches too."
+  },
+  {
+    "rule": "slop.nested-cards",
+    "selector": "div.composer-row",
+    "reason": "The composer is one card in both chats: the raised field box inside the bordered pill, like the Home tab bar (docs/web-client-chat.md Composer)."
+  },
+  {
+    "rule": "target.size",
+    "selector": "textarea.composer-field",
+    "reason": "A tap anywhere on the 84 px composer card puts the caret in the field, so the card is the target (docs/web-client.md Chat)."
+  },
+  {
+    "rule": "target.size",
+    "selector": "button.thread-bar",
+    "reason": "A thread's bar is drawn 28 px high like a pill, and its ::after reaches 44 px (app.css .thread-bar::after); the lint measures the drawn box only."
+  },
+  {
+    "rule": "target.size",
+    "selector": "button.bubble-need",
+    "reason": "A Needs you tag under a bubble is drawn 28 px high like a pill, and its ::after reaches 44 px (app.css .bubble-need::after); the lint measures the drawn box only."
+  },
+  {
+    "rule": "target.size",
+    "selector": "button.folder-toggle",
+    "reason": "A folder heading on Home is a small label (one 12 px line with a 4 px gap each side, 24 px of space in the list); its box is 32 px high with padding and a negative margin, so the tap area costs no space, and the heading's z-index puts all 32 px above the rows it overlaps (hit-tested from the page, docs/design/folder-head/built/after-measure.json). 44 px would reach 10 px into the chat rows above and below and take their taps (owner, wsx 7580: the group heading is needlessly big). Capture docs/design/folder-head/built/after-dark.png."
+  },
+  {
+    "rule": "target.size",
+    "selector": "button.pill",
+    "reason": "A pill is drawn 28 px high, smaller than the composer row (36 px), and its ::after reaches 44 px high and past its sides (app.css .pill::after); the lint measures the drawn box only. Capture 390-pills-rest.png."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": ".log",
+    "reason": "The log is the chat's own scroll region with no painted box: the lint measures the whole content, not the visible part. Behind the Media sheet at 1280x800 its right edge (x 1115) can sit against a tile's text; the sheet covers it (CI run 43036504860, media-sheet-wide)."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": "button.jump",
+    "reason": "Jump to latest floats over the chat's own scrolling log by design: whatever text scrolls behind it can end within 4 px of it (CI run 44396621032 at 1280x800)."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": "button.diagram-open",
+    "reason": "A diagram's open button is the last thing of a reply inside the log; the row after it (a task chip line) can start within 4 px of it, as the log's scroll position puts rows in view (CI run 44396621032, page at 390x844)."
+  },
+  {
+    "rule": "target.size",
+    "selector": ".talk-bar > .fold-toggle",
+    "reason": "A talk card's preview toggle is drawn as one 18 px line, and its ::after covers the whole 44 px bar (app.css .talk-bar > .fold-toggle::after); the lint measures the drawn box only."
+  },
+  {
+    "rule": "overlap",
+    "selector": ".talk-bar > .fold-toggle",
+    "reason": "Jump to latest floats over the chat's own scrolling log by design, so a talk card scrolled behind it is under it; the lint names the card's preview toggle first, so the button.jump keep does not match."
+  },
+  {
+    "rule": "overlap",
+    "selector": "button.jump",
+    "reason": "Jump to latest floats over the chat's own scrolling log by design, so a quote line or other text scrolled behind it can be under it (CI run 44413455280 at 1280x800)."
+  },
+  {
+    "rule": "gap.interactive",
+    "selector": "button.quote",
+    "reason": "A quote line of the chat log sits behind the task sheet (a modal that covers it): at 390x844 its right edge can end within 4 px of the sheet's Report fold head, a different layer the lint measures as a neighbour (CI run of task 533, task-sheet-open)."
+  },
+  {
+    "rule": "layout.wide-gap",
+    "selector": ".row-time",
+    "reason": "A Threads row's age ends its first line at the row's edge, as Home's time does, so the ages stand in one column; a short title leaves a gap to it on a wide screen (docs/web-client-tasks.md Project screen)."
+  },
+  {
+    "rule": "layout.wide-gap",
+    "selector": ".composer-send",
+    "reason": "Send is the composer's primary action at the right edge under the thumb (MOBILE.md bottom-bar rule); the field owns the full row above attach/pills, so the row gap is the field, not dead space."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".row-head",
+    "reason": "A Home row's head reserves 32px at the right for its trays and time column (shared row geometry of the chat design system, docs/design/workstream-front capture)."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".rail-name",
+    "reason": "The wide rail header's right inset clears the rail edge for its tabs row; shared wide-layout chrome spacing, not content spacing."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".rail-tabs a",
+    "reason": "The rail tabs' 6px row gap is the shared segmented control's internal leading (docs/web-client.md Screens), not layout spacing between objects."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".log",
+    "reason": "The log's 64px bottom padding clears the floating composer card at rest (shared chat geometry, app.css .log padding-bottom)."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".markdown ul",
+    "reason": "Prose list indent is type geometry shared with the legacy chat bubbles (app.css .markdown), not layout spacing introduced here."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": "button.quote",
+    "reason": "A quote chip's internal right padding is the shared bubble geometry of the chat design system (app.css button.quote)."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".composer",
+    "reason": "The composer card's 7px top padding is the shared ComposerBox geometry (chat.js/app.css), one card in both chats."
+  },
+  {
+    "rule": "spacing.scale",
+    "selector": ".bubble-actions button",
+    "reason": "Bubble action rows wrap with a 6px row gap, the shared bubble-actions geometry (app.css), not page layout spacing."
+  }
 ]

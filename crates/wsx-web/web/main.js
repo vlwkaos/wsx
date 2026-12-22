@@ -60,6 +60,10 @@ function followViewport() {
   viewport.addEventListener("scroll", changed);
   window.addEventListener("resize", changed);
   window.addEventListener("pageshow", changed);
+  // ^ A route change unmounts the field that had typing: re-evaluate at once, or the pin
+  // stays at keyboard height with half the screen empty on the next screen.
+  window.addEventListener("popstate", changed);
+  window.addEventListener("hashchange", changed);
   document.addEventListener("visibilitychange", changed);
   document.addEventListener("focusin", changed);
   document.addEventListener("focusout", settle);

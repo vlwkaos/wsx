@@ -22,6 +22,11 @@ const FILES: &[(&str, &str, &str)] = &[
     ),
     ("main.js", JS, include_str!("../web/main.js")),
     ("workstreams.js", JS, include_str!("../web/workstreams.js")),
+    (
+        "workstream-projection.js",
+        JS,
+        include_str!("../web/workstream-projection.js"),
+    ),
     ("lib.js", JS, include_str!("../web/lib.js")),
     ("store.js", JS, include_str!("../web/store.js")),
     ("api.js", JS, include_str!("../web/api.js")),
