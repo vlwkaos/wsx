@@ -1347,12 +1347,13 @@ fn the_planner_plans_the_batch_and_the_advisor_answers_the_stuck_worker_in_its_o
     assert!(state
         .messages
         .iter()
-        .any(|m| m.body.starts_with("**Plan**") && m.by.as_deref() == Some("claude/plan-model")));
+        .any(|m| m.kind == wsx_core::workstream::MessageKind::Plan
+            && m.by.as_deref() == Some("claude/plan-model")));
     assert_ne!(state.proposals[0].state, wsx_core::workstream::ProposalState::Failed);
 }
 
 #[test]
-fn a_worker_that_keeps_asking_gets_three_answers_then_decides_itself() {
+fn a_worker_that_keeps_asking_gets_three_answers_then_its_question_goes_to_the_owner() {
     let env = Env::new();
     roles_config(&env, "advisor = \"advisor\"\n");
     let (store, project_id) = one_chat(&env, "fix the parser ADVISEALWAYS");
@@ -1362,6 +1363,11 @@ fn a_worker_that_keeps_asking_gets_three_answers_then_decides_itself() {
     let batch = &state.workstreams[0].batches[0];
     assert!(batch.done, "the batch ends");
     assert_eq!(batch.advice, wsx_core::workstream::ADVICE_PER_BATCH);
+    // ^ Not a done result with no checks: the question waits for the owner.
+    assert_eq!(
+        state.workstreams[0].state,
+        wsx_core::workstream::WorkstreamState::WaitingOwner
+    );
     assert!(batch.plan.is_none(), "no planner role, no plan");
     let told = env
         .trace()
@@ -1370,4 +1376,21 @@ fn a_worker_that_keeps_asking_gets_three_answers_then_decides_itself() {
         .filter(|text| text.starts_with("No advisor answers"))
         .count();
     assert_eq!(told, 1);
+}
+
+#[test]
+fn a_planner_that_writes_files_is_undone_and_its_plan_not_used() {
+    let env = Env::new();
+    roles_config(&env, "planner = \"planner\"\n");
+    let (store, project_id) = one_chat(&env, "fix the parser PLANWRITE");
+    let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let state = store.load(&project_id).unwrap().unwrap();
+    let worktree = state.workstreams[0].worktree.clone().expect("the chat's worktree");
+    assert!(!worktree.join("planner-was-here").exists(), "the planner's file stayed");
+    assert!(state.workstreams[0].batches[0].plan.is_none());
+    assert!(state
+        .messages
+        .iter()
+        .any(|m| m.body.starts_with("The planner did not plan")));
 }

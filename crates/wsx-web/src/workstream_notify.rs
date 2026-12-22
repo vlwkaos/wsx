@@ -130,7 +130,9 @@ impl Watch {
         // ^ One push per conversation: its newest reply, which takes an older one's place.
         let mut replied: HashSet<String> = HashSet::new();
         for message in state.messages.iter().rev().filter(|m| m.id > seen.message) {
-            if !matches!(message.author, Author::Lead | Author::Worker { .. }) {
+            if !matches!(message.author, Author::Lead | Author::Worker { .. })
+                || message.kind == wsx_core::workstream::MessageKind::Plan
+            {
                 continue;
             }
             let (place, name, private) = conversation(scope, state, &message.conversation);

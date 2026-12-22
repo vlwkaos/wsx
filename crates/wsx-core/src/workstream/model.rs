@@ -58,6 +58,8 @@ pub enum MessageKind {
     /// A system line the owner must see where it happened, never folded: wsx stopped a turn
     /// (a stop, a model switch) or a conversation waits on its account.
     Alert,
+    /// The planner's plan for a batch (`roles` planner), in the work chat: shown, never pushed.
+    Plan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -67,13 +67,22 @@ pub fn of_in(config: &GlobalConfig, job: Job) -> Option<AgentSpec> {
         .and_then(spec)
 }
 
+/// Whether `agent`'s account waits on a limit or a failed sign-in now.
+pub fn waits(agent: &AgentSpec, now_ms: u64) -> bool {
+    blocked_until(&agent::account(&agent.adapter, &agent.model), now_ms).is_some()
+}
+
 /// The stand-in that answers for `waiting` now, if any: the stand-in role's model when it is
-/// another model, waits on nothing and (`local_only`, a private conversation's) runs on this Mac.
-pub fn stand_in(waiting: &AgentSpec, now_ms: u64, local_only: bool) -> Option<AgentSpec> {
-    of(Job::StandIn).filter(|agent| {
-        !(agent.adapter == waiting.adapter && agent.model == waiting.model)
-            && (!local_only || crate::provider::is_local(&agent.adapter, &agent.model))
-            && blocked_until(&agent::account(&agent.adapter, &agent.model), now_ms).is_none()
+/// another model and waits on nothing. (A Front or an epic is never private.)
+pub fn stand_in(waiting: &AgentSpec, now_ms: u64) -> Option<AgentSpec> {
+    let (config, _) = GlobalConfig::load().ok()?;
+    stand_in_in(&config, waiting, now_ms)
+}
+
+pub fn stand_in_in(config: &GlobalConfig, waiting: &AgentSpec, now_ms: u64) -> Option<AgentSpec> {
+    of_in(config, Job::StandIn).filter(|agent| {
+        let same = agent.adapter == waiting.adapter && agent.model == waiting.model;
+        !same && !waits(agent, now_ms)
     })
 }
 
@@ -89,10 +98,15 @@ pub fn new_project(project_id: impl Into<String>, name: impl Into<String>) -> su
 /// The model a new work chat of this project starts on: the project's own choice (Work lanes),
 /// else the owner's worker role, else the Front's.
 pub fn worker_for(state: &super::ProjectState) -> AgentSpec {
+    worker_or(state, &state.settings.default_agent)
+}
+
+/// `worker_for` with another last resort (an epic's own model for its work).
+pub fn worker_or(state: &super::ProjectState, otherwise: &AgentSpec) -> AgentSpec {
     state
         .settings
         .worker_agent
         .clone()
         .or_else(|| of(Job::Worker))
-        .unwrap_or_else(|| state.settings.default_agent.clone())
+        .unwrap_or_else(|| otherwise.clone())
 }

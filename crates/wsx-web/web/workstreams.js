@@ -8,6 +8,7 @@ import { Back, MoreMenu, PrivateMark, toast, useOverlay } from "./ui.js";
 import { Markdown } from "./markdown.js";
 import { Attachments, ComposerBox, Frame, JumpButton, Suggestions, grow, useDraft, useListKeys, useRecent } from "./chat.js";
 import { Quote, useReply } from "./reply.js";
+import { FindBar, FindButton } from "./find.js";
 import { useKey } from "./interact.js";
 import { ManageModels, ModelOptions, pickBody, pickedKey, pickerOptions, useModels } from "./models.js";
 import {
@@ -1241,7 +1242,10 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const activeWorkstream = workstreams.find((ws) => ws.state === "active") ?? null;
   const relative = useMemo(() => relativeFor(project), [project]);
   const place = `workstream-${project}-${activeTarget ?? "front"}`;
-  const { log, away, unread, since, scrolled, toEnd } = useFollowEnd(place, ready);
+  const { log, node: logNode, away, unread, since, scrolled, toEnd, reveal } = useFollowEnd(place, ready);
+  // ^ Find in this chat (find.js): every row is drawn while it is open, and a typed query reads
+  // the conversation's whole history.
+  const [finding, setFinding] = useState(false);
   const replyTo = (line, id) => {
     if (id == null) return;
     setReply({ id: Number(id), line: line || "" });
@@ -1271,7 +1275,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   }, [ready, data, activeTarget, companionId, companionTitle, ownedWorkstreams, labels, proposals, projectName, project]);
 
   const firstNew = since == null ? null : timeline.rows.find((row) => row.kind === "message" && !row.owner && row.at > since);
-  const [recent, earlier] = useRecent(place, timeline.rows, firstNew, { keyOf: (row) => row.key, away });
+  const [recent, earlier] = useRecent(place, timeline.rows, firstNew, { keyOf: (row) => row.key, all: finding, away });
 
   // ^ From the Front a work chat or epic opens as a new entry, so Back returns to the Front;
   // between work chats it replaces the entry, so Back still leads to the Front, not each chat.
@@ -1465,6 +1469,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
           </span>
         </button>
         <div class="bar-tools">
+          <${FindButton} open=${finding} onClick=${() => setFinding(!finding)} />
           <button class="icon-button" type="button" aria-label="Chats" title="Chats" onClick=${() => setChatsOpen(true)}><${Icon} name="streams" /></button>
           <${MoreMenu}>
             <button role="menuitem" type="button" onClick=${() => setNewChatOpen(true)}>New work chat</button>
@@ -1476,6 +1481,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
         </div>
       </header>
       <div class="chat">
+        ${finding && html`<${FindBar} log=${logNode} reveal=${reveal} onClose=${() => setFinding(false)}
+          onQuery=${(query) => { if (query && (data?.messages_more ?? 0) > 0) setLimit((now) => now + data.messages_more); }} />`}
         <div class="log-wrap">
           <div class="log" ref=${logRef} onScroll=${scrolled} role="log"
             aria-label=${`Conversation with ${companionTitle ?? selectedLabel}`} tabindex="0">
@@ -1576,14 +1583,31 @@ function ProjectRow({ summary, project, now }) {
                 ${queue > 0 && html`<span class="tray" data-kind="queue" role="img" aria-label=${plural(queue, "open queue item")}><${Icon} name="inbox" /><span class="tray-count">${queue}</span></span>`}
               </span>`}
             ${lastAt > 0 && html`<span class="time">${ago(now - lastAt)}</span>`}
-            <span class="row-more" role="button" tabindex="0" title="New epic" aria-label=${`New epic in ${name}`}
-              onClick=${(event) => { event.preventDefault(); location.hash = `#/w/${project.id}/epic`; }}
-              onKeyDown=${(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); location.hash = `#/w/${project.id}/epic`; } }}><${Icon} name="plus" /></span>
           </span>
           <span class="row-context">${preview}</span>
         </span>
       </a>
     </li>`;
+}
+
+// Home's +: a project to talk in. Its Front opens; a project without one starts it there.
+function NewChatSheet({ projects, onClose }) {
+  const dialog = useRef();
+  const { close, cancel } = useOverlay(dialog, onClose);
+  const open = async (id) => { await close(); location.hash = `#/w/${id}`; };
+  return html`
+    <dialog class="sheet" ref=${dialog} aria-labelledby="home-new-title" onCancel=${cancel} onClose=${close}>
+      <div class="dialog-form">
+        <h2 class="sheet-title" id="home-new-title">New chat</h2>
+        <p class="note">Pick a project. Its Front opens, where you can also make a work chat or an epic.</p>
+        <ul class="chat-list" aria-label="Projects">
+          ${projects.map((project) => html`
+            <${ListRow} key=${project.id} rowKey=${`new-${project.id}`} icon="streams" label=${project.name}
+              context=${project.path ?? ""} openLabel=${`Talk in ${project.name}`} onClick=${() => open(project.id)} />`)}
+        </ul>
+        <div class="actions sheet-actions"><button class="button" type="button" onClick=${() => close()}>Close</button></div>
+      </div>
+    </dialog>`;
 }
 
 /** Unified Home: one project row each, in the chat list's two-line row design. */
@@ -1633,9 +1657,12 @@ export function WorkstreamHome({ rail }) {
   for (const project of store.projects) {
     if (known.has(project.id)) ordered.push({ project, summary: null });
   }
-  // ^ Home lists only projects whose Front has actually been opened (a persisted state);
-  // a merely registered project has no chat to show yet.
-  const frontOrdered = summaries == null ? ordered : ordered.filter((entry) => entry.summary?.front === true);
+  // ^ Home lists only projects that hold a conversation (a message, a chat or work under way);
+  // a registered project with none is one tap away under +.
+  const talked = (summary) => summary?.front === true
+    && (summary.last_message != null || (summary.workstreams ?? 0) > 0 || summary.active != null);
+  const frontOrdered = summaries == null ? ordered : ordered.filter((entry) => talked(entry.summary));
+  const [newChat, setNewChat] = useState(false);
   const recent = frontOrdered.filter((entry) => !quiet(entry.summary));
   const older = frontOrdered.filter((entry) => quiet(entry.summary));
   const rows = recent.length ? recent : frontOrdered;
@@ -1646,7 +1673,7 @@ export function WorkstreamHome({ rail }) {
   else if (!store.loaded) body = html`<${Loading} />`;
   else if (!store.projects.length) body = html`<p class="empty">wsx manages no project that this site may reach.</p>`;
   else if (summaries == null && !failure) body = html`<${Loading} />`;
-  else if (summaries != null && rows.length === 0) body = html`<p class="empty">No project Fronts opened yet. Open a project to start its Front.</p>`;
+  else if (summaries != null && rows.length === 0) body = html`<p class="empty">No conversations yet. Start one with +.</p>`;
   else body = html`
     <ul class="rows home-rows list" ref=${list} aria-label="Projects">
       ${rows.map(({ project, summary }) => html`<${ProjectRow} key=${project.id} project=${project} summary=${summary} now=${now} />`)}
@@ -1661,10 +1688,14 @@ export function WorkstreamHome({ rail }) {
         </ul>`}`}`;
   return html`
     <div class="page">
-      <div class="home-top">${!rail && html`<h1 class="title">Home</h1>`}</div>
+      <div class="home-top">
+        ${!rail && html`<h1 class="title">Home</h1>`}
+        ${can("task_act") && store.projects.length > 0 && html`<button class="icon-button new-chat" type="button" onClick=${() => setNewChat(true)} aria-label="New chat" title="New chat"><${Icon} name="plus" /></button>`}
+      </div>
       <div class="scroll">
         ${failure && html`<p class="error empty" role="alert">${failure}</p>`}
         ${body}
       </div>
+      ${newChat && html`<${NewChatSheet} projects=${store.projects} onClose=${() => setNewChat(false)} />`}
     </div>`;
 }

@@ -104,9 +104,9 @@ const post = (id, text, attachments) => api(`api/chat/${id}/send`, {
   method: "POST", json: { text, attachments: attachments.map((item) => item.hash) },
 });
 
-// Copy a message's text, so a message the agent never took is not lost (docs/web-client-chat.md "Queue and Stop").
-// `icon`: a copy icon where the row has little room.
-function CopyText({ text, label, icon = false }) {
+// Copy a message's text, so a message the agent never took is not lost (docs/web-client-chat.md
+// "Queue and Stop"): an icon, whose name says when it copied.
+function CopyText({ text, label }) {
   const [said, setSaid] = useState("");
   const copy = async () => {
     try {
@@ -117,11 +117,8 @@ function CopyText({ text, label, icon = false }) {
     }
     setTimeout(() => setSaid(""), 2000);
   };
-  if (icon) {
-    return html`<button class="icon-button" type="button" aria-label=${said || label} title=${said || "Copy"} aria-live="polite" onClick=${copy}>
-      <${Icon} name=${said === "Copied" ? "pass" : said ? "fail" : "copy"} /></button>`;
-  }
-  return html`<button class="link-action" type="button" aria-label=${label} aria-live="polite" onClick=${copy}>${said || "Copy"}</button>`;
+  return html`<button class="icon-button" type="button" aria-label=${said || label} title=${said || "Copy"} aria-live="polite" onClick=${copy}>
+    <${Icon} name=${said === "Copied" ? "pass" : said ? "fail" : "copy"} /></button>`;
 }
 
 // wsxd's reason without its code: "editor_unavailable: Claude input editor is not visibly
@@ -922,7 +919,8 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
             attrs=${{ "data-kind": "user", "data-pending": "", "data-key": `sent-${queued.id}`, "data-quote": queued.quote ?? null }}
             after=${html`<div class="bubble-actions">
               ${queued.text && html`<${CopyText} text=${queued.text} label="Copy the sent message" />`}
-              ${can("chat_send") && html`<button class="link-action" type="button" onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/retry`, { method: "POST", json: {} }))}>Send again</button>`}
+              ${can("chat_send") && html`<button class="icon-button" type="button" title="Send again" aria-label="Send the message again"
+                onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/retry`, { method: "POST", json: {} }))}><${Icon} name="retry" /></button>`}
             </div>`}>
             <div class="bubble-body">${queued.text && html`<${Quoted} text=${queued.text} />`}</div>
             <${Attachments} files=${queued.attachments} />
@@ -948,7 +946,7 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
               ${steers && !queued.failed && html`<button class="icon-button" type="button" title="Send now"
                 aria-label=${`Send now, Claude takes it at its next step: ${queued.text.slice(0, 40)}`}
                 onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/steer`, { method: "POST", json: {} }))}><${Icon} name="send" /></button>`}
-              ${queued.text && html`<${CopyText} icon text=${queued.text} label=${`Copy waiting message: ${queued.text.slice(0, 40)}`} />`}
+              ${queued.text && html`<${CopyText} text=${queued.text} label=${`Copy waiting message: ${queued.text.slice(0, 40)}`} />`}
               ${queued.failed && html`<button class="icon-button" type="button" title="Send again"
                 aria-label=${`Send again: ${queued.text.slice(0, 40)}`} onClick=${() => act(() => api(`api/chat/${id}/queue/${queued.id}/retry`, { method: "POST", json: {} }))}><${Icon} name="retry" /></button>`}
               <button class="icon-button" type="button" title="Remove" aria-label=${`Remove waiting message: ${queued.text.slice(0, 40)}`}

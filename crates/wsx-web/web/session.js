@@ -64,7 +64,9 @@ export function Session({ id, tab }) {
         <div class="bar-title">
           <span class="bar-name"><span class="bar-label">${session.label}</span></span>
           <span class="bar-line">
-            <span class="bar-state" data-tone=${status.tone}>${status.key === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${status.word}</span>
+            ${status.key === "working"
+              ? html`<span class="bar-state" data-tone=${status.tone} title=${status.word}><span class="visually-hidden">${status.word}</span><span class="typing-dots" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span></span>`
+              : html`<span class="bar-state" data-tone=${status.tone}>${status.word}</span>`}
             ${session.agent?.provider && html`<span class="bar-model" title="Harness">${session.agent.provider}</span>`}
             ${model?.model && html`<span class="bar-model" title="Model">${model.model}</span>`}
             ${model?.tokens && html`<span class="bar-model" title=${`Context: ${model.tokens.toLocaleString()} tokens${model.window ? ` of ${model.window.toLocaleString()}` : ""}`}>${contextWords(model.tokens, model.window)}</span>`}

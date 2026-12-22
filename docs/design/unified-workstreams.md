@@ -229,10 +229,11 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
 
 ## Web curation
 
-- **Home** shows one two-line row per project *whose Front has been opened* (a persisted
-  unified state exists) with its preview, trays and time; registered-but-unopened projects
-  are not listed as chats. Each row carries a + button opening that Front with the New epic
-  dialog open. Projects quiet for 14 days with nothing open fold behind a button.
+- **Home** shows one two-line row per project *that holds a conversation* (a Front message, a
+  chat or work under way) with its preview, trays and time; a registered project without one is
+  not listed. The + in Home's top row opens New chat: a list of the projects, each opening its
+  Front (where work chats and epics are made). Projects quiet for 14 days with nothing open fold
+  behind a button.
 - **Chats vs Front**: the project screen opens Front; each created chat is a separate workstream
   with its own title, goal, model and context. Companions (epics) the owner opened appear in
   their own Epics section — a project with none shows none — and open a synchronous companion

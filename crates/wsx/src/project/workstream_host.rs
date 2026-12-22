@@ -935,7 +935,7 @@ fn run_turn(
             skills_picked.join(", ")
         ));
     }
-    if let Some(advisor) = wsx_core::workstream::roles::of(Job::Advisor) {
+    if let Some(advisor) = usable_helper(ws, Job::Advisor) {
         full_instructions.push_str(&format!(
             "- status advise and question: when a judgment stops you (a design choice, an approach that failed twice), ask the advisor ({}) one question instead of guessing; its answer comes back in this same conversation. At most {} times a batch.\n",
             advisor.model,
@@ -1081,6 +1081,26 @@ pub(crate) fn lane_admission(state: &ProjectState, project_path: &Path) -> (usiz
     )
 }
 
+/// The planner or advisor this workstream may use now: the role's model, unless it is the
+/// worker's own, waits on its account, or is remote while the workstream is private (its code
+/// reaches only models on this Mac).
+fn usable_helper(ws: &Workstream, job: Job) -> Option<wsx_core::workstream::AgentSpec> {
+    wsx_core::workstream::roles::of(job).filter(|agent| {
+        (agent.adapter != ws.agent.adapter || agent.model != ws.agent.model)
+            && !wsx_core::workstream::roles::waits(agent, now_ms())
+            && (ws.privacy != wsx_core::workstream::Privacy::Private
+                || wsx_core::provider::is_local(&agent.adapter, &agent.model))
+    })
+}
+
+/// The worktree's commit and its uncommitted files, to see what a read-only turn changed.
+fn tree_state(worktree: &Path) -> (Option<String>, Option<String>) {
+    (
+        git_output(worktree, &["rev-parse", "HEAD"]),
+        git_output(worktree, &["status", "--porcelain"]),
+    )
+}
+
 /// One read-only turn of another model in the batch's worktree (the planner, the advisor): a
 /// fresh session, the reviewer's reach (read and recall), its usage in the project's ledger.
 /// What it writes is its answer; it changes no file.
@@ -1101,6 +1121,7 @@ fn consult(
     let boundary = Boundary::workstream(project_path, worktree, base, policy)?
         .adapter(&agent.adapter, None)
         .reach(&agent.adapter, &agent.model, &env);
+    let before = tree_state(worktree);
     let outcome = adapter_turn(
         &agent.adapter,
         &agent.model,
@@ -1125,6 +1146,17 @@ fn consult(
         &outcome.usage,
         now_ms(),
     );
+    // ^ It may only read: what it changed goes. A tree it found clean is put back as it was; on
+    // a tree that held the worker's own work nothing is undone and the turn is refused instead.
+    let after = tree_state(worktree);
+    if after != before {
+        let clean = before.1.as_deref().is_some_and(|status| status.trim().is_empty());
+        if let (true, Some(head)) = (clean, &before.0) {
+            let _ = git_output(worktree, &["reset", "-q", "--hard", head]);
+            let _ = git_output(worktree, &["clean", "-q", "-fd"]);
+        }
+        anyhow::bail!("{} changed files while it may only read; its answer is not used", agent.model);
+    }
     anyhow::ensure!(!outcome.is_error, "{} failed: {}", agent.model, outcome.text);
     Ok(outcome.text.trim().chars().take(8_000).collect())
 }
@@ -1321,8 +1353,7 @@ pub(crate) fn run_batch(
         })
     });
     let mut plan = batch_now.as_ref().and_then(|batch| batch.plan.clone());
-    let planner = wsx_core::workstream::roles::of(Job::Planner)
-        .filter(|planner| planner.adapter != ws.agent.adapter || planner.model != ws.agent.model);
+    let planner = usable_helper(&ws, Job::Planner);
     if let (None, false, Some(planner)) = (&plan, direct, planner) {
         let mut files = ws.files.clone();
         if let Some(batch) = &batch_now {
@@ -1359,11 +1390,11 @@ pub(crate) fn run_batch(
                         id,
                         conversation: wsx_core::workstream::Conversation::Workstream(workstream_id),
                         author: wsx_core::workstream::Author::Worker { workstream: workstream_id },
-                        body: format!("**Plan**\n\n{text}"),
+                        body: text.clone(),
                         created_ms: finished,
                         thread: None,
                         reply_to: None,
-                        kind: wsx_core::workstream::MessageKind::WorkerReply,
+                        kind: wsx_core::workstream::MessageKind::Plan,
                         state: wsx_core::workstream::MessageState::Answered,
                         attachments: vec![],
                         by: Some(by.clone()),
@@ -1376,7 +1407,17 @@ pub(crate) fn run_batch(
             }
             // ^ A planner that fails or says nothing leaves the worker to plan for itself.
             Ok(_) => {}
-            Err(error) => eprintln!("wsx: the planner failed, the worker plans itself: {error:#}"),
+            Err(error) => {
+                let said = format!("The planner did not plan ({error:#}); the worker plans this batch.");
+                store.update(project_id, now_ms(), |latest| {
+                    latest.notice(
+                        wsx_core::workstream::Conversation::Workstream(workstream_id),
+                        said.chars().take(300).collect(),
+                        now_ms(),
+                    );
+                    Ok(())
+                })?;
+            }
         }
     }
     if let Some(plan) = &plan {
@@ -1384,7 +1425,7 @@ pub(crate) fn run_batch(
             "\n\nThe planner's plan for this batch (follow it; where the code says otherwise, say why in your summary):\n{plan}\n"
         ));
     }
-    let advisor = wsx_core::workstream::roles::of(Job::Advisor);
+    let advisor = usable_helper(&ws, Job::Advisor);
     let mut advice_used = batch_now.as_ref().map_or(0, |b| b.advice);
     let mut refused_advice = false;
     // ^ One verification retry: a failed host check or a missing review-skill read sends the
@@ -1449,7 +1490,7 @@ pub(crate) fn run_batch(
                     );
                     advice_used += 1;
                     let used = advice_used;
-                    let _ = store.update(project_id, now_ms(), |latest| {
+                    store.update(project_id, now_ms(), |latest| {
                         if let Some(batch) = latest
                             .workstream_mut(workstream_id)
                             .and_then(|ws| ws.batches.iter_mut().find(|b| b.id == batch_id))
@@ -1462,7 +1503,7 @@ pub(crate) fn run_batch(
                             now_ms(),
                         );
                         Ok(())
-                    });
+                    })?;
                     match consult(project_id, workstream_id, project_path, &worktree, &base, advisor, ADVISOR, &asked, json) {
                         Ok(text) => format!("The advisor ({}) answers:\n{text}", advisor.model),
                         Err(error) => format!("The advisor could not answer ({error:#}): decide yourself."),
@@ -1478,6 +1519,14 @@ pub(crate) fn run_batch(
                 "{answer}\n\nContinue in this same conversation and finish with the same structured result."
             );
             continue;
+        }
+        // ^ Asked again past the advisor's answers: the owner is the one left to answer it.
+        let mut current = current;
+        if asks_again {
+            if let Some(question) = current.advise.take() {
+                current.summary = question.clone();
+                current.blocked = Some(question);
+            }
         }
         if current.is_error || current.blocked.is_some() || attempt >= 1 {
             break current;

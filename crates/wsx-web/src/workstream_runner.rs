@@ -173,9 +173,20 @@ fn plan(
     }
     // ^ A conversation that waits on its account still gets its host when a stand-in can
     // answer meanwhile (`roles::stand_in`); the host answers with it.
+    // ^ The owner's config is read once, and only when a conversation waits.
+    let config = std::cell::OnceCell::new();
     let answers = |wait: Option<&wsx_core::workstream::ContextWait>, agent: &AgentSpec| {
         !waiting(wait, now_ms)
-            || wsx_core::workstream::roles::stand_in(agent, now_ms, false).is_some()
+            || config
+                .get_or_init(|| {
+                    wsx_core::config::global::GlobalConfig::load()
+                        .map(|(config, _)| config)
+                        .ok()
+                })
+                .as_ref()
+                .is_some_and(|config| {
+                    wsx_core::workstream::roles::stand_in_in(config, agent, now_ms).is_some()
+                })
     };
     if front_pending(state) && answers(state.front_context.wait.as_ref(), &state.settings.default_agent) {
         jobs.push(HostJob::Lead);

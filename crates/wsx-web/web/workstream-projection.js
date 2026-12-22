@@ -229,6 +229,8 @@ export function projectTimeline({ messages, items, proposals, workstreams, label
       }
       // ^ A stopped project runs nothing: what would wait or work says so.
       if (stopped && status && status !== "In backlog") status = "Stopped";
+    } else if (message.kind === "plan") {
+      status = "Plan";
     }
     const replyToMessage = message.reply_to != null ? byId.get(message.reply_to) : null;
     const text = message.body ?? "";

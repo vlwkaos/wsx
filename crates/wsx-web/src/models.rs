@@ -279,7 +279,7 @@ pub fn save_role(input: RoleInput) -> Outcome<ModelsReply> {
         if !config
             .agents
             .iter()
-            .any(|agent| &agent.name == name && favorite_pair(agent).is_some())
+            .any(|agent| &agent.name == name && wsx_core::workstream::roles::spec(agent).is_some())
         {
             return Err(Fault::new(400, "role_invalid", format!("{name} is not a favorite")));
         }

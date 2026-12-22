@@ -704,7 +704,7 @@ pub(crate) fn lead_turn(
                 Ok(())
             })?;
         }
-        if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, now, false) {
+        if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, now) {
             let lead_folder = lead_folder(store, target)?;
             return stand_in_turn(
                 store,
@@ -1034,7 +1034,7 @@ pub(crate) fn lead_turn(
                 Ok(())
             })?;
             // ^ The limit came in this turn: a stand-in answers now rather than at the next scan.
-            if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, finished, false)
+            if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, finished)
             {
                 return stand_in_turn(
                     store,
@@ -1183,17 +1183,15 @@ pub(crate) fn lead_turn(
                         .and_then(Value::as_str)
                         .and_then(|name| favorites.iter().find(|(n, _)| n == name))
                         .map(|(_, agent)| agent.clone());
-                    let ws_agent = named.unwrap_or_else(|| match target {
-                        LeadTarget::Companion(id) if state.settings.worker_agent.is_none()
-                            && wsx_core::workstream::roles::of(wsx_core::workstream::roles::Job::Worker).is_none() =>
-                        {
-                            state
-                                .companion(id)
-                                .map(|c| c.agent.clone())
-                                .unwrap_or_else(|| state.settings.default_agent.clone())
-                        }
-                        _ => wsx_core::workstream::roles::worker_for(&state),
-                    });
+                    let own = match target {
+                        LeadTarget::Front => state.settings.default_agent.clone(),
+                        LeadTarget::Companion(id) => state
+                            .companion(id)
+                            .map(|c| c.agent.clone())
+                            .unwrap_or_else(|| state.settings.default_agent.clone()),
+                    };
+                    let ws_agent = named
+                        .unwrap_or_else(|| wsx_core::workstream::roles::worker_or(&state, &own));
                     let created = state.spawn_workstream(
                         target.owner(),
                         title,
