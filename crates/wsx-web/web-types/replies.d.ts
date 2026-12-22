@@ -56,6 +56,7 @@ export type Done = { ok: boolean, };
 export type Empty = Record<symbol, never>;
 export type Entry = { name: string, directory: boolean, };
 export type ExchangeView = { id: AgentExchangeId, pane_id: PaneId, session_id: SessionId, round: number, state: AgentExchangeState, evidence: AgentExchangeEvidence, delivery: string, access: AgentExchangeAccess, active: boolean, failure: string | null, updated_unix_ms: number, };
+export type FavoriteModel = { name: string, adapter: string, model: string, effort: string | null, tags: Array<string>, level: number | null, hint: string, signed_in: boolean | null, };
 export type FileList = { path: string, entries: Array<Entry>, truncated: boolean, };
 export type FileRead = { path: string, text: string, } | { path: string, binary: boolean, size: number, too_long: boolean, kind: Kind | null, };
 export type FileSaved = { saved: boolean, };
@@ -64,6 +65,7 @@ export type Folder = { path: string, name: string, git: boolean, branch: string 
  * The name of the project that already has this folder.
  */
 added: string | null, };
+export type Harness = { adapter: string, label: string, signed_in: boolean | null, sign_in: string, };
 export type HarnessLoginReply = { state: string, code?: string, url?: string, error?: string, };
 export type HistoryChanged = { session_id: number, };
 export type Item = { "kind": "gauge", label: string, used: Num, total: Num, unit: string | null, level: Level | null, } | { "kind": "stat", label: string, value: string, note: string | null, level: Level | null, } | { "kind": "table", columns: Array<string>, rows: Array<Array<string>>, links?: Array<Link>, } | { "kind": "list", items: Array<string>, level: Level | null, links?: Array<Link>, } | { "kind": "cards", title: string | null, items: Array<Card>, };
@@ -109,6 +111,12 @@ project: string | null, path: string | null,
  * A project's switch; none for Global.
  */
 sessions: boolean | null, names: Array<NameView>, };
+export type ModelSuggestion = { name: string, label: string, adapter: string, model: string, hint: string, signed_in: boolean | null, };
+export type ModelsReply = { favorites: Array<FavoriteModel>, 
+/**
+ * The presets the owner has not made favorites.
+ */
+suggestions: Array<ModelSuggestion>, harnesses: Array<Harness>, };
 export type NameView = { name: string, 
 /**
  * A project's name that Global has too.
@@ -251,8 +259,6 @@ activity: string | null, id: SessionId, label: string, project: ProjectRef, work
 conversation?: boolean | null, };
 export type WorkstreamActionReply = { project: number, project_id: string, state: unknown, message: number | null, item: number | null, proposal: number | null, workstream: number | null, warning: string | null, };
 export type WorkstreamLastMessage = { author: unknown, body: string, created_ms: number, };
-export type WorkstreamModelOption = { label: string, adapter: string, model: string, hint: string, };
-export type WorkstreamModelsReply = { presets: Array<WorkstreamModelOption>, configured: Array<WorkstreamModelOption>, };
 export type WorkstreamProjectSummary = { 
 /**
  * Whether this project has an opened Front (a persisted unified state), as opposed to

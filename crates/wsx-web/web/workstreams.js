@@ -9,6 +9,7 @@ import { Markdown } from "./markdown.js";
 import { Attachments, ComposerBox, Frame, JumpButton, Suggestions, grow, useDraft, useListKeys, useRecent } from "./chat.js";
 import { Quote, useReply } from "./reply.js";
 import { useKey } from "./interact.js";
+import { ManageModels, ModelOptions, pickBody, pickedKey, pickerOptions, useModels } from "./models.js";
 import {
   agentWords, authorName, chatTitle, firstLine, foldText,
   isOpenProposal, isRecentChat, latestProposalByWorkstream, leadColor, modelShort, needsProposal,
@@ -375,26 +376,11 @@ function ProposalSheet({ proposal, busy, labels, project, onClose, onAction }) {
     </dialog>`;
 }
 
-// A compact model chooser shared by New chat and the model sheet: the presets, configured agents
-// and an optional custom adapter/model pair.
+// The model chooser of New chat and New epic: the owner's favorites (models.js), else the suggestions.
 function ModelChoice({ models, value, onChange }) {
-  const options = [
-    ...(models?.presets ?? []),
-    ...(models?.configured ?? []),
-  ];
-  const picked = value?.adapter && value?.model ? `${value.adapter}/${value.model}` : "";
-  return html`
-    <div class="model-list" role="group" aria-label="Model">
-      ${options.map((option) => {
-        const key = `${option.adapter}/${option.model}`;
-        return html`
-          <button key=${key} class="model-option" type="button" aria-pressed=${picked === key}
-            onClick=${() => onChange({ adapter: option.adapter, model: option.model, effort: value?.effort ?? "" })}>
-            <span class="model-option-top"><span>${option.label}</span><span class="muted">${option.hint}</span></span>
-            <span class="model-option-model">${key}</span>
-          </button>`;
-      })}
-    </div>`;
+  const options = pickerOptions(models);
+  return html`<${ModelOptions} options=${options} picked=${value?.key ?? pickedKey(options, value)}
+    onPick=${(option) => onChange({ key: option.key, effort: "", ...pickBody(option) })} />`;
 }
 
 function CustomModelFields({ value, onChange }) {
@@ -418,16 +404,13 @@ function NewChatDialog({ project, defaultAgent, onClose, onCreated }) {
   const dialog = useRef();
   const field = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
-  const [models, setModels] = useState(/** @type {any} */ (null));
+  const [models] = useModels();
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
-  const [choice, setChoice] = useState(/** @type {{ adapter?: string, model?: string, effort?: string }} */ (defaultAgent ? { adapter: defaultAgent.adapter, model: defaultAgent.model, effort: defaultAgent.effort ?? "" } : {}));
+  const [choice, setChoice] = useState(/** @type {{ key?: string, adapter?: string, model?: string, effort?: string, level?: number }} */ (defaultAgent ? { adapter: defaultAgent.adapter, model: defaultAgent.model, effort: defaultAgent.effort ?? "" } : {}));
   const [custom, setCustom] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    api(`api/workstreams/${project}/models`).then((answer) => setModels(answer), () => setModels({ presets: [], configured: [] }));
-  }, [project]);
   useEffect(() => { field.current?.focus(); }, []);
   const submit = async (event) => {
     event.preventDefault();
@@ -449,7 +432,7 @@ function NewChatDialog({ project, defaultAgent, onClose, onCreated }) {
         json: {
           title: title.trim(),
           goal: goal.trim(),
-          ...(picked ? { adapter: picked.adapter, model: picked.model, ...(picked.effort ? { effort: picked.effort } : {}) } : {}),
+          ...(picked ? { adapter: picked.adapter, model: picked.model, ...(picked.effort ? { effort: picked.effort } : {}), ...(!custom && picked.level ? { level: picked.level } : {}) } : {}),
         },
       });
       await close();
@@ -475,6 +458,7 @@ function NewChatDialog({ project, defaultAgent, onClose, onCreated }) {
         <span class="field-label">Model</span>
         <p class="note">Default: ${agentWords(defaultAgent) || "project model"}</p>
         <${ModelChoice} models=${models} value=${choice} onChange=${setChoice} />
+        <${ManageModels} close=${close} />
         <label class="check-row">
           <input type="checkbox" checked=${custom} onChange=${(event) => setCustom(event.target.checked)} />
           <span>Use a custom adapter and model</span>
@@ -493,16 +477,13 @@ function EpicDialog({ project, defaultAgent, onClose, onCreated }) {
   const dialog = useRef();
   const field = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
-  const [models, setModels] = useState(/** @type {any} */ (null));
+  const [models] = useModels();
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
-  const [choice, setChoice] = useState(/** @type {{ adapter?: string, model?: string, effort?: string }} */ (defaultAgent ? { adapter: defaultAgent.adapter, model: defaultAgent.model, effort: defaultAgent.effort ?? "" } : {}));
+  const [choice, setChoice] = useState(/** @type {{ key?: string, adapter?: string, model?: string, effort?: string, level?: number }} */ (defaultAgent ? { adapter: defaultAgent.adapter, model: defaultAgent.model, effort: defaultAgent.effort ?? "" } : {}));
   const [custom, setCustom] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    api(`api/workstreams/${project}/models`).then((answer) => setModels(answer), () => setModels({ presets: [], configured: [] }));
-  }, [project]);
   useEffect(() => { field.current?.focus(); }, []);
   const submit = async (event) => {
     event.preventDefault();
@@ -524,7 +505,7 @@ function EpicDialog({ project, defaultAgent, onClose, onCreated }) {
         json: {
           title: title.trim(),
           goal: goal.trim(),
-          ...(picked ? { adapter: picked.adapter, model: picked.model, ...(picked.effort ? { effort: picked.effort } : {}) } : {}),
+          ...(picked ? { adapter: picked.adapter, model: picked.model, ...(picked.effort ? { effort: picked.effort } : {}), ...(!custom && picked.level ? { level: picked.level } : {}) } : {}),
         },
       });
       await close();
@@ -550,6 +531,7 @@ function EpicDialog({ project, defaultAgent, onClose, onCreated }) {
         <span class="field-label">Model</span>
         <p class="note">Default: ${agentWords(defaultAgent) || "project model"}</p>
         <${ModelChoice} models=${models} value=${choice} onChange=${setChoice} />
+        <${ManageModels} close=${close} />
         <label class="check-row">
           <input type="checkbox" checked=${custom} onChange=${(event) => setCustom(event.target.checked)} />
           <span>Use a custom adapter and model</span>
@@ -571,14 +553,10 @@ function ChatInfo({ project, settings, running, queued, title, agent, context, f
   const dialog = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
   const [lanes, setLanes] = useState(settings?.lanes ?? 2);
-  const [models, setModels] = useState(/** @type {any} */ (null));
+  const [models] = useModels();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    api(`api/workstreams/${project}/models`).then((answer) => setModels(answer), () => setModels({ presets: [], configured: [] }));
-  }, [project]);
   const worker = settings?.worker_agent ?? null;
-  const picked = worker ? `${worker.adapter}/${worker.model}` : "";
   const apply = async (body) => {
     setBusy(true);
     setError("");
@@ -597,7 +575,7 @@ function ChatInfo({ project, settings, running, queued, title, agent, context, f
     setLanes(next);
     apply({ lanes: next });
   };
-  const options = [...(models?.presets ?? []), ...(models?.configured ?? [])];
+  const options = pickerOptions(models);
   return html`
     <dialog class="sheet" ref=${dialog} aria-labelledby="lanes-title" onCancel=${cancel} onClose=${close}>
       <div class="dialog-form">
@@ -622,21 +600,14 @@ function ChatInfo({ project, settings, running, queued, title, agent, context, f
       </div>
       ${running > lanes && html`<p class="note">${plural(running - lanes, "running chat")} finish${running - lanes === 1 ? "es" : ""} first; queued work waits for a free lane.</p>`}
       <h3 class="lanes-head">Next new chat's model</h3>
-      <div class="model-list" role="group" aria-label="Next new chat's model">
+      <${ModelOptions} label="Next new chat's model" options=${options} picked=${worker ? pickedKey(options, worker) : ""} disabled=${busy}
+        onPick=${(option) => apply({ worker: pickBody(option) })}>
         <button class="model-option" type="button" aria-pressed=${!worker} disabled=${busy} onClick=${() => apply({ worker: { adapter: "" } })}>
           <span class="model-option-top"><span>Same as Front</span></span>
           <span class="model-option-model">${agentWords(settings?.default_agent) || "Front's model"}</span>
         </button>
-        ${options.map((option) => {
-          const key = `${option.adapter}/${option.model}`;
-          return html`
-            <button key=${key} class="model-option" type="button" aria-pressed=${picked === key} disabled=${busy}
-              onClick=${() => apply({ worker: { adapter: option.adapter, model: option.model } })}>
-              <span class="model-option-top"><span>${option.label}</span><span class="muted">${option.hint}</span></span>
-              <span class="model-option-model">${key}</span>
-            </button>`;
-        })}
-      </div>`}
+      </${ModelOptions}>
+      <${ManageModels} close=${close} />`}
       ${error && html`<p class="error" role="alert">${error}</p>`}
       <div class="actions"><button class="button" type="button" onClick=${() => close()}>Done</button></div>
       </div>
@@ -646,34 +617,11 @@ function ChatInfo({ project, settings, running, queued, title, agent, context, f
 function ModelDialog({ project, target, companion = null, current, onClose, onApplied }) {
   const dialog = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
-  const [models, setModels] = useState(/** @type {any} */ (null));
-  const [choice, setChoice] = useState(/** @type {{ adapter?: string, model?: string, effort?: string }} */ ({ adapter: current?.adapter ?? "", model: current?.model ?? "", effort: current?.effort ?? "" }));
+  const [models] = useModels();
+  const [choice, setChoice] = useState(/** @type {{ adapter?: string, model?: string, effort?: string, level?: number }} */ ({ adapter: current?.adapter ?? "", model: current?.model ?? "", effort: current?.effort ?? "" }));
   const [custom, setCustom] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useEffect(() => {
-    api(`api/workstreams/${project}/models`).then((answer) => setModels(answer), () => setModels({ presets: [], configured: [] }));
-  }, [project]);
-  const [login, setLogin] = useState(/** @type {any} */ (null));
-  useEffect(() => {
-    if (login?.state !== "waiting") return undefined;
-    const timer = setInterval(() => {
-      api("api/harness/login/opencode").then((answer) => {
-        setLogin(answer);
-        if (answer?.state === "done") {
-          api(`api/workstreams/${project}/models`).then((m) => setModels(m), () => {});
-        }
-      }, () => {});
-    }, 2000);
-    return () => clearInterval(timer);
-  }, [login?.state, project]);
-  const startLogin = async () => {
-    try {
-      setLogin(await api("api/harness/login/opencode", { method: "POST" }));
-    } catch (failure) {
-      setError(messageOf(failure));
-    }
-  };
   const apply = async (next) => {
     if (!next?.adapter || !next?.model) {
       setError("A model needs both adapter and model.");
@@ -691,6 +639,7 @@ function ModelDialog({ project, target, companion = null, current, onClose, onAp
           adapter: next.adapter,
           model: next.model,
           ...(next.effort ? { effort: next.effort } : {}),
+          ...(next.level ? { level: next.level } : {}),
           view: target ?? undefined,
         },
       });
@@ -701,30 +650,14 @@ function ModelDialog({ project, target, companion = null, current, onClose, onAp
       setBusy(false);
     }
   };
-  const picked = `${current?.adapter ?? ""}/${current?.model ?? ""}`;
-  const options = [...(models?.presets ?? []), ...(models?.configured ?? [])];
+  const options = pickerOptions(models);
   return html`
     <dialog class="sheet" ref=${dialog} aria-labelledby="model-title" onCancel=${cancel} onClose=${close}>
       <div class="dialog-form">
       <h2 class="sheet-title" id="model-title">Model</h2>
       <p class="note">${target != null ? "This chat only." : companion != null ? "This epic only." : "The Front, and new chats unless Work lanes names another model."}</p>
-      <div class="model-list" role="group" aria-label="Model presets">
-        ${options.map((option) => {
-          const key = `${option.adapter}/${option.model}`;
-          return html`
-            <button key=${key} class="model-option" type="button" aria-pressed=${picked === key} disabled=${busy}
-              onClick=${() => apply({ adapter: option.adapter, model: option.model, effort: current?.effort ?? "" })}>
-              <span class="model-option-top"><span>${option.label}</span><span class="muted">${option.hint}</span></span>
-              <span class="model-option-model">${key}</span>
-            </button>`;
-        })}
-      </div>
-      <div class="note">Sign-in: OpenCode can sign in here; Pi signs in with /login in a terminal (wsx picks it up); Claude signs in under its config dir in a terminal.</div>
-      ${login?.state === "waiting" && html`<p class="note">Open ${login.url ? html`<a href=${login.url} target="_blank" rel="noreferrer">${login.url}</a>` : "the OpenCode link"}${login.code ? html` and enter <b>${login.code}</b>` : ""}, then wait here…</p>`}
-      ${login?.state === "done" && html`<p class="note">Signed in to OpenCode.</p>`}
-      ${login?.state === "failed" && html`<p class="error" role="alert">${login.error ?? "Sign-in failed."}</p>`}
-      ${login?.state !== "waiting" && html`<div class="actions"><button class="button button-sm" type="button" onClick=${startLogin}>Sign in to OpenCode</button></div>`}
-      ${login?.state === "waiting" && html`<div class="actions"><button class="button button-sm" type="button" onClick=${async () => { try { setLogin(await api("api/harness/login/opencode/cancel", { method: "POST" })); } catch {} }}>Cancel sign-in</button></div>`}
+      <${ModelOptions} options=${options} picked=${pickedKey(options, current)} disabled=${busy} onPick=${(option) => apply(pickBody(option))} />
+      <${ManageModels} close=${close} />
       <label class="check-row">
         <input type="checkbox" checked=${custom} onChange=${(event) => setCustom(event.target.checked)} />
         <span>Use a custom adapter and model</span>

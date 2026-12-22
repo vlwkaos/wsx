@@ -2297,6 +2297,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "toml",
  "wsx-core",
  "wsx-mermaid",
  "wsx-web",

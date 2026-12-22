@@ -90,6 +90,18 @@ pub fn serve(fixture: &Fixture) -> (Server, Site) {
 
 /// `serve` with more capabilities (`, "x"`) and more of the site file.
 pub fn serve_with(fixture: &Fixture, capabilities: &str, more: &str) -> (Server, Site) {
+    let projects = format!("[{:?}]", fixture.root.join("project").to_str().unwrap());
+    serve_site(fixture, "[\"chat\"]", &projects, capabilities, more)
+}
+
+/// `serve_with` showing `panels` and granted `projects` (`"all"` or a TOML list of paths).
+pub fn serve_site(
+    fixture: &Fixture,
+    panels: &str,
+    projects: &str,
+    capabilities: &str,
+    more: &str,
+) -> (Server, Site) {
     let port = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -100,9 +112,8 @@ pub fn serve_with(fixture: &Fixture, capabilities: &str, more: &str) -> (Server,
         &file,
         format!(
             "id = \"narrow\"\nname = \"narrow\"\nport = {port}\n\
-             public_origin = \"http://127.0.0.1:{port}\"\npanels = [\"chat\"]\n[access]\n\
-             projects = [{:?}]\ncapabilities = [\"task_view\", \"task_act\"{capabilities}]\n{more}",
-            fixture.root.join("project").to_str().unwrap()
+             public_origin = \"http://127.0.0.1:{port}\"\npanels = {panels}\n[access]\n\
+             projects = {projects}\ncapabilities = [\"task_view\", \"task_act\"{capabilities}]\n{more}",
         ),
     )
     .unwrap();
