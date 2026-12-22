@@ -1991,6 +1991,13 @@ mod tests {
                         path: "log.txt".into(),
                         caption: "log".into(),
                     }],
+                    checks: vec![CheckResult {
+                        command: "cargo test".into(),
+                        exit: Some(0),
+                        timed_out: false,
+                        output: format!("{}tail of the log", "x".repeat(5_000)),
+                        ms: 1,
+                    }],
                     ..BatchResult::default()
                 },
                 20,
@@ -2000,6 +2007,13 @@ mod tests {
             .land_proposal(completion.proposal, LandTarget::Main, None, 30)
             .unwrap();
         state.maintain(2_000);
+        let check = &state.proposal(completion.proposal).unwrap().checks[0];
+        assert_eq!(check.output.chars().count(), 1_000);
+        assert!(check.output.ends_with("tail of the log"));
+        assert_eq!(
+            (check.command.as_str(), check.exit),
+            ("cargo test", Some(0))
+        );
         assert_eq!(state.workstream(ws).unwrap().state, WorkstreamState::Parked);
         let proposal = state.proposal(completion.proposal).unwrap();
         assert!(proposal.evidence.is_empty());

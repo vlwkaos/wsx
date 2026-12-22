@@ -16,6 +16,8 @@ import {
 } from "./workstream-projection.js";
 
 const DRAFTS_KEY = "wsx-workstream-drafts";
+// ^ As `MESSAGE_WINDOW` in workstreams.rs: the newest messages a reply carries at first.
+const MESSAGE_WINDOW = 200;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const QUIET_PROJECT_MS = 14 * DAY_MS;
 const relativeFor = (project) => (href) => {
@@ -699,16 +701,29 @@ function RoutineRows({ routines, busy, onAct }) {
   });
 }
 
-function ChatsDialog({ projectName, data, target, companion = null, companions = [], proposals, items, onOpen, onOpenCompanion, onNew, onNewEpic, onClose, run, busy }) {
+function ChatsDialog({ project, projectName, data, target, companion = null, companions = [], proposals, items, onOpen, onOpenCompanion, onNew, onNewEpic, onClose, run, busy }) {
   const dialog = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
   const [query, setQuery] = useState("");
   const [showArchive, setShowArchive] = useState(false);
   const [routing, setRouting] = useState(/** @type {number | null} */ (null));
   const now = Date.now();
-  const latest = latestProposalByWorkstream(proposals);
+  // ^ A poll lists the newest parked chats only; the archive and search read all of them once.
+  const [every, setEvery] = useState(/** @type {any} */ (null));
+  const wantsAll = (showArchive || query.trim() !== "") && (data.parked_more ?? 0) > 0;
+  useEffect(() => {
+    if (!wantsAll || every) return;
+    let live = true;
+    api(`api/workstreams/${project}`, { query: { chats: "all", limit: 1 } }).then(
+      (answer) => { if (live) setEvery(/** @type {any} */ (answer).state); },
+      (error) => { if (live) toast(messageOf(error), { failure: true }); },
+    );
+    return () => { live = false; };
+  }, [wantsAll]);
+  const source = every ?? data;
+  const latest = latestProposalByWorkstream(every ? every.proposals ?? [] : proposals);
   const titleOf = (ws) => chatTitle(ws, latest.get(ws.id));
-  const workstreams = (data.workstreams ?? []).slice().sort((a, b) => (b.updated_ms ?? 0) - (a.updated_ms ?? 0));
+  const workstreams = (source.workstreams ?? []).slice().sort((a, b) => (b.updated_ms ?? 0) - (a.updated_ms ?? 0));
   const liveIds = new Set();
   for (const item of items) {
     const placement = item.placement;
@@ -721,6 +736,7 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
   })();
   const recentIds = new Set(recent.map((ws) => ws.id));
   const archive = workstreams.filter((ws) => !recentIds.has(ws.id));
+  const archived = archive.length + (every ? 0 : data.parked_more ?? 0);
   const search = query.trim().toLowerCase();
   const matches = search
     ? workstreams.filter((ws) => `${titleOf(ws)} ${ws.id} ${ws.state} ${ws.goal ?? ""}`.toLowerCase().includes(search)).slice(0, 30)
@@ -778,12 +794,12 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
                 openLabel="Open Front" onClick=${async () => { await close(); onOpen(null); }} />
               ${shown.map(row)}
             </ul>
-            ${archive.length > 0 && html`
+            ${archived > 0 && html`
               <button class="link-action chats-archive-toggle" type="button" aria-expanded=${showArchive} onClick=${() => setShowArchive(!showArchive)}>
-                ${showArchive ? "Hide archived" : `Show archived · ${archive.length}`}
+                ${showArchive ? "Hide archived" : `Show archived · ${archived}`}
               </button>
               ${showArchive && html`
-                <p class="note">Type in search to find any of the ${archive.length} older chats.</p>
+                <p class="note">Type in search to find any of the ${archived} older chats.</p>
                 <ul class="chat-list" aria-label="Archived chats">
                   ${archive.slice(0, 30).map(row)}
                 </ul>`}`}
@@ -1076,16 +1092,29 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const companionId = companion ?? null;
   const viewKey = `${project}/${companionId != null ? `companion-${companionId}` : target ?? "front"}`;
 
+  // ^ The server answers `unchanged` while the `rev` sent back still holds, so a quiet poll parses
+  // and draws nothing; a reply taken from anywhere else drops it. `limit`: how many of the
+  // conversation's newest messages to fetch (Show earlier raises it).
+  const rev = useRef(/** @type {string | null} */ (null));
+  const [limit, setLimit] = useState(MESSAGE_WINDOW);
+  const adopt = (state) => { rev.current = null; setData(state); setLoadedKey(viewKey); };
+  useEffect(() => { setLimit(MESSAGE_WINDOW); }, [viewKey]);
   useEffect(() => {
     let live = true;
     let timer;
+    rev.current = null;
+    let state = /** @type {any} */ (null);
     const tick = async () => {
       try {
-        const answer = await api(`api/workstreams/${project}`, target != null ? { query: { workstream: target } } : companionId != null ? { query: { companion: companionId } } : {});
+        const view = target != null ? { workstream: target } : companionId != null ? { companion: companionId } : {};
+        const answer = /** @type {any} */ (await api(`api/workstreams/${project}`, { query: { ...view, limit, ...(rev.current ? { rev: rev.current } : {}) } }));
         if (!live) return;
-        const state = /** @type {any} */ (answer.state);
-        setData(state);
-        setLoadedKey(viewKey);
+        if (!answer.unchanged || !state) {
+          state = /** @type {any} */ (answer.state);
+          rev.current = answer.rev ?? null;
+          setData(state);
+          setLoadedKey(viewKey);
+        }
         setFailure("");
         const active = state.active != null
           || (state.workstreams ?? []).some((ws) => ws.state === "active")
@@ -1099,7 +1128,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     };
     tick();
     return () => { live = false; clearTimeout(timer); };
-  }, [project, target, companionId]);
+  }, [project, target, companionId, limit]);
 
   useEffect(() => {
     let live = true;
@@ -1208,10 +1237,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     try {
       const payload = { ...(activeTarget != null ? { view: activeTarget } : {}), ...(companionId != null ? { companion_view: companionId } : {}), ...body };
       const answer = /** @type {any} */ (await api(/** @type {any} */ (`api/workstreams/${project}/${path}`), { method: "POST", json: payload }));
-      if (answer?.state) {
-        setData(answer.state);
-        setLoadedKey(viewKey);
-      }
+      if (answer?.state) adopt(answer.state);
       return answer;
     } catch (error) {
       const message = messageOf(error);
@@ -1228,10 +1254,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   };
 
   const onModelApplied = (answer) => {
-    if (answer?.state) {
-      setData(answer.state);
-      setLoadedKey(viewKey);
-    }
+    if (answer?.state) adopt(answer.state);
     const companionAgent = companionId != null ? answer?.state?.companions?.find((c) => c.id === companionId)?.agent : null;
     const model = companionAgent
       ? `${companionAgent.adapter ?? ""}/${companionAgent.model ?? ""}`
@@ -1243,10 +1266,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   };
 
   const onChatCreated = (answer) => {
-    if (answer?.state) {
-      setData(answer.state);
-      setLoadedKey(viewKey);
-    }
+    if (answer?.state) adopt(answer.state);
     if (answer?.workstream != null) openTarget(answer.workstream);
   };
 
@@ -1359,7 +1379,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     <${WorkstreamComposer} key=${viewKey} project=${project} target=${activeTarget} companion=${companionId} chats=${chats} skills=${skills.list} skillsNote=${skills.note}
       onSkillsRetry=${skills.failed ? loadSkills : null}
       pills=${pills} tray=${reservoir} reply=${reply} onUnquote=${() => setReply(null)}
-      onSent=${(answer) => { if (answer?.state) { setData(answer.state); setLoadedKey(viewKey); } toEnd(); }} />`;
+      onSent=${(answer) => { if (answer?.state) adopt(answer.state); toEnd(); }} />`;
 
   return html`
     <div class="page manager">
@@ -1395,7 +1415,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
                 : companionId != null
                   ? "Talk it through here. Work it spawns runs in its own chats below."
                   : "No messages yet. Send a message, or make a chat for a separate goal."}</p>`}
-            ${earlier}
+            ${earlier || (data.messages_more > 0 && html`
+              <button class="link-action log-earlier" type="button" onClick=${() => setLimit((now) => now + MESSAGE_WINDOW)}>Show ${Math.min(data.messages_more, MESSAGE_WINDOW)} earlier</button>`)}
             ${rowNodes}
             ${(workingHere || selectedWaitLine) && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
               line=${selectedWaitLine || latestProgress || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
@@ -1423,13 +1444,13 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
         ${composer}
       </div>
       ${menu}
-      ${chatsOpen && html`<${ChatsDialog} projectName=${projectName} data=${data} target=${activeTarget} companion=${companionId} companions=${companions}
+      ${chatsOpen && html`<${ChatsDialog} project=${project} projectName=${projectName} data=${data} target=${activeTarget} companion=${companionId} companions=${companions}
         proposals=${proposals} items=${items} busy=${busy} run=${run}
         onOpen=${openTarget} onOpenCompanion=${openCompanion} onNew=${() => setNewChatOpen(true)} onNewEpic=${() => setEpicOpen(true)} onClose=${() => setChatsOpen(false)} />`}
       ${newChatOpen && html`<${NewChatDialog} project=${project} defaultAgent=${data.settings?.default_agent}
         onClose=${() => setNewChatOpen(false)} onCreated=${onChatCreated} />`}
       ${epicOpen && html`<${EpicDialog} project=${project} defaultAgent=${data.settings?.default_agent}
-        onClose=${() => setEpicOpen(false)} onCreated=${(answer) => { if (answer?.state) { setData(answer.state); setLoadedKey(viewKey); } if (answer?.workstream != null) openCompanion(answer.workstream); }} />`}
+        onClose=${() => setEpicOpen(false)} onCreated=${(answer) => { if (answer?.state) adopt(answer.state); if (answer?.workstream != null) openCompanion(answer.workstream); }} />`}
       ${modelOpen && html`<${ModelDialog} project=${project} target=${activeTarget} companion=${companionId} current=${modelAgent}
         onClose=${() => setModelOpen(false)} onApplied=${onModelApplied} />`}
       ${opened && html`<${ProposalSheet} key=${opened.id} proposal=${opened} busy=${busy} labels=${labels} project=${project}

@@ -2500,6 +2500,12 @@ async fn ws_projects(
 struct WsOverviewQuery {
     workstream: Option<u64>,
     companion: Option<u64>,
+    /// The `rev` of the page's last reply: unchanged state answers without it.
+    rev: Option<String>,
+    /// How many of the conversation's newest messages to send (Show earlier raises it).
+    limit: Option<usize>,
+    /// `all`: every parked chat, for the chat list's archive and search.
+    chats: Option<String>,
 }
 
 async fn ws_overview(
@@ -2510,7 +2516,15 @@ async fn ws_overview(
 ) -> Outcome<Json<crate::workstreams::WorkstreamStateReply>> {
     tasks_allowed(&app, false)?;
     with_scope(&app, project, |scope| {
-        crate::workstreams::overview(&app, scope, query.workstream, query.companion)
+        crate::workstreams::overview(
+            &app,
+            scope,
+            query.workstream,
+            query.companion,
+            query.rev.as_deref(),
+            query.limit,
+            query.chats.as_deref() == Some("all"),
+        )
     })
     .map(Json)
 }

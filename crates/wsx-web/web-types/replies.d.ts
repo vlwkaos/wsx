@@ -226,7 +226,16 @@ export type WorkstreamProjectsReply = { projects: Array<WorkstreamProjectSummary
 export type WorkstreamRoutineRow = { name: string, enabled: boolean, trigger: string, running: boolean, next_run_epoch: number | null, agent: boolean, workstream: number | null, last_status: string | null, last_exit: number | null, last_finished_epoch: number | null, };
 export type WorkstreamRoutinesReply = { routines: Array<WorkstreamRoutineRow>, counts: Counts, error: string | null, };
 export type WorkstreamSkillsReply = { skills: Array<SkillOption>, };
-export type WorkstreamStateReply = { project: number, name: string, project_id: string, state: unknown, };
+export type WorkstreamStateReply = { project: number, name: string, project_id: string, 
+/**
+ * `null` when `unchanged`.
+ */
+state: unknown, 
+/**
+ * What this reply was made from: the page sends it back as `rev`, and while nothing changed
+ * the answer is `unchanged` with no state, so a poll costs neither side a parse.
+ */
+rev: string, unchanged: boolean, };
 export type WorktreeId = number;
 export type WorktreeLoss = { branch: string, sessions: number, dirty: Array<string>, dirty_total: number, unmerged: number, lost: string, };
 export type WorktreeRemoved = { removed: number, branch_deleted: boolean, };

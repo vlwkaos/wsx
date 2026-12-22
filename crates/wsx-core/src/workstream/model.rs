@@ -737,6 +737,14 @@ impl ProjectState {
                 proposal.evidence.clear();
                 proposal.evidence_pruned = true;
             }
+            // ^ Expired evidence takes the checks' output with it, all but its end: the command
+            // and exit stay. Kept whole, landed proposals' check logs were most of a project's
+            // store, which every page poll reads.
+            if proposal.evidence_pruned {
+                for check in &mut proposal.checks {
+                    check.output = output_tail(&check.output, CHECK_OUTPUT_KEPT);
+                }
+            }
         }
         const MAX_MESSAGES: usize = 2_000;
         if self.messages.len() > MAX_MESSAGES {
@@ -766,6 +774,18 @@ impl ProjectState {
             });
         }
     }
+}
+
+/// How much of a check's output stays after its proposal's evidence expired, in chars.
+const CHECK_OUTPUT_KEPT: usize = 1_000;
+
+/// The last `keep` chars of `output`, unchanged when it is no longer.
+fn output_tail(output: &str, keep: usize) -> String {
+    let count = output.chars().count();
+    if count <= keep {
+        return output.to_string();
+    }
+    output.chars().skip(count - keep).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

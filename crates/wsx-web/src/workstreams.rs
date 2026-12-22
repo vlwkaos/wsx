@@ -7,7 +7,9 @@ use crate::site::Access;
 use crate::App;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
 use ts_rs::TS;
 use wsx_core::config::global::GlobalConfig;
 use wsx_core::provider;
@@ -73,8 +75,13 @@ pub struct WorkstreamStateReply {
     pub project: u64,
     pub name: String,
     pub project_id: String,
+    /// `null` when `unchanged`.
     #[ts(type = "unknown")]
     pub state: Value,
+    /// What this reply was made from: the page sends it back as `rev`, and while nothing changed
+    /// the answer is `unchanged` with no state, so a poll costs neither side a parse.
+    pub rev: String,
+    pub unchanged: bool,
 }
 
 #[derive(Clone, Serialize, TS)]
@@ -173,6 +180,55 @@ fn load(scope: &Scope) -> Outcome<Option<ProjectState>> {
     store()?.load(&scope.store).map_err(internal)
 }
 
+/// The newest messages of the open conversation a reply carries; the page asks for more with
+/// `limit` (Show earlier), and `messages_more` says how many are left.
+pub const MESSAGE_WINDOW: usize = 200;
+
+/// How many parked chats a reply lists without `chats=all`, the newest first.
+const PARKED_SHOWN: usize = 30;
+
+type Stamp = (Option<std::time::SystemTime>, u64);
+type ReadStates = Mutex<HashMap<String, (Stamp, Arc<ProjectState>)>>;
+
+/// A project's state as last read, while its file keeps its time and size, and that file's
+/// stamp as text. Home and every open page poll it, and a long-lived project's file is
+/// megabytes; one entry per project, replaced when the file changes.
+fn load_shared(scope: &Scope) -> Outcome<(Option<Arc<ProjectState>>, String)> {
+    static READ: OnceLock<ReadStates> = OnceLock::new();
+    let store = store()?;
+    let path = store.project_path(&scope.store).map_err(internal)?;
+    let stamp: Stamp = match std::fs::metadata(&path) {
+        Ok(meta) => (meta.modified().ok(), meta.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((None, "none".into()))
+        }
+        Err(error) => return Err(internal(error.into())),
+    };
+    let nanos = stamp
+        .0
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    let rev = format!("{nanos}-{}", stamp.1);
+    let read = READ.get_or_init(Default::default);
+    if let Some((kept, state)) = read
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&scope.store)
+    {
+        if *kept == stamp {
+            return Ok((Some(Arc::clone(state)), rev));
+        }
+    }
+    let Some(state) = store.load(&scope.store).map_err(internal)? else {
+        return Ok((None, "none".into()));
+    };
+    let state = Arc::new(state);
+    read.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(scope.store.clone(), (stamp, Arc::clone(&state)));
+    Ok((Some(state), rev))
+}
+
 fn save(store: &Store, state: &mut ProjectState, now: u64) -> Outcome<()> {
     store.save(state, now).map_err(internal)
 }
@@ -195,6 +251,8 @@ fn state_json(
     state: &ProjectState,
     target: Option<u64>,
     companion: Option<u64>,
+    limit: usize,
+    all_chats: bool,
 ) -> Outcome<Value> {
     let mut value = serde_json::to_value(state)
         .map_err(|error| Fault::new(500, "workstream_store", error.to_string()))?;
@@ -256,6 +314,9 @@ fn state_json(
                 (None, None) => kind == Some("front"),
             }
         });
+        let more = messages.len().saturating_sub(limit);
+        messages.drain(..more);
+        value["messages_more"] = json!(more);
     }
     if let Some(workstreams) = value.get_mut("workstreams").and_then(Value::as_array_mut) {
         for workstream in workstreams {
@@ -264,6 +325,30 @@ fn state_json(
             };
             object.remove("handoff");
             object.remove("proposals");
+            // ^ A parked chat that is not open is a row of the chat list: its name, state, agent
+            // and time, and a short goal for the list's search.
+            let id = object.get("id").and_then(Value::as_u64);
+            let parked = object.get("state").and_then(Value::as_str) == Some("parked");
+            let owned = companion.is_some()
+                && object.get("owner_companion").and_then(Value::as_u64) == companion;
+            if parked && id != target && !owned {
+                const ROW: &[&str] = &[
+                    "id",
+                    "title",
+                    "goal",
+                    "state",
+                    "privacy",
+                    "agent",
+                    "owner_companion",
+                    "created_ms",
+                    "updated_ms",
+                ];
+                object.retain(|key, _| ROW.contains(&key.as_str()));
+                if let Some(goal) = object.get_mut("goal") {
+                    *goal = json!(truncate_chars(goal.as_str().unwrap_or(""), 160));
+                }
+                continue;
+            }
             if let Some(batches) = object.get_mut("batches").and_then(Value::as_array_mut) {
                 for batch in batches {
                     if let Some(batch) = batch.as_object_mut() {
@@ -273,8 +358,47 @@ fn state_json(
             }
         }
     }
+    // ^ The chat list shows the newest parked chats; the rest come with `chats=all` (its archive
+    // and search), not on every poll.
+    if !all_chats {
+        if let Some(workstreams) = value.get_mut("workstreams").and_then(Value::as_array_mut) {
+            let mut parked: Vec<(u64, u64)> = workstreams
+                .iter()
+                .filter(|ws| ws.get("state").and_then(Value::as_str) == Some("parked"))
+                .filter(|ws| ws.get("id").and_then(Value::as_u64) != target)
+                .filter(|ws| {
+                    companion.is_none()
+                        || ws.get("owner_companion").and_then(Value::as_u64) != companion
+                })
+                .filter_map(|ws| {
+                    let id = ws.get("id").and_then(Value::as_u64)?;
+                    Some((
+                        ws.get("updated_ms").and_then(Value::as_u64).unwrap_or(0),
+                        id,
+                    ))
+                })
+                .collect();
+            parked.sort_unstable_by(|a, b| b.cmp(a));
+            let gone: std::collections::HashSet<u64> = parked
+                .iter()
+                .skip(PARKED_SHOWN)
+                .map(|(_, id)| *id)
+                .collect();
+            workstreams
+                .retain(|ws| !gone.contains(&ws.get("id").and_then(Value::as_u64).unwrap_or(0)));
+            value["parked_more"] = json!(gone.len());
+        }
+    }
+    // ^ Of a chat's closed proposals that are not open here only the newest goes: it names the
+    // chat in the list (`chatTitle`).
+    let mut newest: HashMap<u64, u64> = HashMap::new();
+    for proposal in &state.proposals {
+        let id = newest.entry(proposal.workstream).or_insert(proposal.id);
+        *id = (*id).max(proposal.id);
+    }
+    let mut dropped: std::collections::HashSet<u64> = Default::default();
     if let Some(proposals) = value.get_mut("proposals").and_then(Value::as_array_mut) {
-        for proposal in proposals {
+        for proposal in proposals.iter_mut() {
             if let Some(evidence) = proposal.get_mut("evidence").and_then(Value::as_array_mut) {
                 for item in evidence {
                     let Some(path) = item.get("path").and_then(Value::as_str) else {
@@ -321,6 +445,14 @@ fn state_json(
                     ];
                     object.retain(|key, _| KEEP.contains(&key.as_str()));
                 }
+                let id = proposal.get("id").and_then(Value::as_u64).unwrap_or(0);
+                let chat = proposal
+                    .get("workstream")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if newest.get(&chat) != Some(&id) {
+                    dropped.insert(id);
+                }
                 continue;
             }
             if let Some(checks) = proposal.get_mut("checks").and_then(Value::as_array_mut) {
@@ -345,6 +477,9 @@ fn state_json(
                 }
             }
         }
+        proposals.retain(|proposal| {
+            !dropped.contains(&proposal.get("id").and_then(Value::as_u64).unwrap_or(0))
+        });
     }
     Ok(value)
 }
@@ -420,10 +555,14 @@ pub fn summaries(app: &App) -> Outcome<Vec<WorkstreamProjectSummary>> {
     let snapshot = chat::snapshot(&app.client)?;
     let mut summaries = Vec::new();
     for project in scopes(&snapshot, &app.site.access) {
-        let loaded = load(&project)?;
+        let (loaded, _) = load_shared(&project)?;
         let front = loaded.is_some();
-        let state = loaded
-            .unwrap_or_else(|| ProjectState::new(project.store.clone(), project.name.clone()));
+        let state = loaded.unwrap_or_else(|| {
+            Arc::new(ProjectState::new(
+                project.store.clone(),
+                project.name.clone(),
+            ))
+        });
         summaries.push(project_summary(&project, &state, front));
     }
     // Chat-like Home order: newest activity first, then by name.
@@ -477,17 +616,37 @@ pub fn overview(
     scope: &Scope,
     workstream: Option<u64>,
     companion: Option<u64>,
+    rev: Option<&str>,
+    limit: Option<usize>,
+    all_chats: bool,
 ) -> Outcome<WorkstreamStateReply> {
-    let state = load(scope)?;
-    let state = match state {
-        Some(state) => state,
-        None => ProjectState::new(scope.store.clone(), scope.name.clone()),
+    let (state, file) = load_shared(scope)?;
+    let limit = limit.unwrap_or(MESSAGE_WINDOW).clamp(1, 100_000);
+    let stopped = wsx_core::project_ops::project_stopped(&scope.store);
+    // ^ Everything the reply depends on: the file, the stop, the window and the view.
+    let current = format!(
+        "{file}:{}:{limit}:{}:{}:{}",
+        u8::from(stopped),
+        u8::from(all_chats),
+        workstream.map_or(String::new(), |id| id.to_string()),
+        companion.map_or(String::new(), |id| id.to_string()),
+    );
+    let unchanged = rev == Some(current.as_str());
+    let state = if unchanged {
+        Value::Null
+    } else {
+        let state = state.unwrap_or_else(|| {
+            Arc::new(ProjectState::new(scope.store.clone(), scope.name.clone()))
+        });
+        state_json(app, &state, workstream, companion, limit, all_chats)?
     };
     Ok(WorkstreamStateReply {
         project: scope.project,
         name: scope.name.clone(),
         project_id: scope.store.clone(),
-        state: state_json(app, &state, workstream, companion)?,
+        state,
+        rev: current,
+        unchanged,
     })
 }
 
@@ -505,7 +664,7 @@ fn action(
     Ok(WorkstreamActionReply {
         project: scope.project,
         project_id: scope.store.clone(),
-        state: state_json(app, &state, view, companion_view)?,
+        state: state_json(app, &state, view, companion_view, MESSAGE_WINDOW, false)?,
         message,
         item,
         proposal,

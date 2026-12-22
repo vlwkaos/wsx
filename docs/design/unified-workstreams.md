@@ -194,8 +194,14 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
   checks, files, evidence images/videos and knowledge. The open chat shows a typing bubble with
   elapsed time while a batch works and a replying link while another chat works from Front.
 - **Payload and rendering**: the preview trims archived chat bodies, proposal summaries and
-  check output, and scopes messages/proposals to the open conversation; the page caches rows by
-  signature so polls only redraw changed rows. Idle polls wait longer than active ones.
+  check output, and scopes messages/proposals to the open conversation; it carries the newest
+  200 messages (`limit`, raised by Show earlier; `messages_more` counts the rest), the 30 newest
+  parked chats as list rows (`parked_more`; `chats=all` for the chat list's archive and search)
+  and, of a chat's closed proposals, the newest. The server keeps each project's last read
+  state while its file is unchanged, and a poll that sends back the reply's `rev` gets
+  `unchanged` with no state while the file, the stop, the window and the view are the same
+  (`crates/wsx/tests/web_workstream_poll.rs`). The page caches rows by signature so polls only
+  redraw changed rows. Idle polls wait longer than active ones.
 - **Worker workflow**: batch instructions follow context → plan → build → focused checks →
   review → knowledge, include the owner's configured workflow steps, and ask for a short
   `What changed` / `Verification` / `Left open` summary.
@@ -240,7 +246,9 @@ unmerged branch). Failed proposals keep their worktree for inspection/retry; dir
 are left untouched. Parked workstreams that stay lose their profiles' build-output folders
 (`tasks.profiles[].output`) in the same sweep. Evidence bytes already live in the evidence
 store, so removal never loses proposal attachments. Recorded skills-read and host check logs
-live with the proposal/runtime, not in the worktree.
+live with the proposal/runtime, not in the worktree. When a closed proposal's evidence expires
+(`evidence_ttl_ms`, 7 days) its checks keep their command and exit and the last 1,000
+characters of their output.
 
 ## Providers
 
