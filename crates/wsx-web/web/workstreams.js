@@ -1457,7 +1457,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
         <button class="bar-title bar-info" type="button" title="Chat info: model, context and lanes" onClick=${() => setLanesOpen(true)}>
           <span class="bar-name"><span class="bar-label">${companionTitle ? `${projectName} · ${companionTitle}` : headerTitle(projectName, selected)}</span>${selected?.privacy === "private" && html`<${PrivateMark} />`}</span>
           <span class="bar-line">
-            <span class="bar-projects" data-peer=${leadColor(selected ? selected.id : project)}><span class="lead-name">${selected ? selectedLabel : companionTitle ?? "Front"}</span></span>
+            ${!atFront && html`<span class="bar-projects" data-peer=${leadColor(selected ? selected.id : companionId ?? project)}><span class="lead-name">${selected ? selectedLabel : companionTitle}</span></span>`}
             ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
             <span class="bar-model">${modelShort(modelAgent) || "Model"}</span>
             ${contextWords && html`<span class="bar-model">${contextWords}</span>`}
