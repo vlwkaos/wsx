@@ -115,10 +115,15 @@ impl Install {
         command
             .args(args)
             .current_dir(&self.project)
-            .env_remove("WSX_TASK_BROKER")
-            .env_remove("WSX_TASK_ACTOR")
-            .env_remove("ASCHED_ROOT")
-            .env_remove("WSX_HOME");
+            .env_remove("ASCHED_ROOT");
+        // ^ Every inherited `WSX_*`: a run from a wsx pane carries the owner's `WSX_SOCKET`, and
+        // the `WSX_HOME` case sets none, so `daemon stop --force` would stop the owner's wsxd.
+        for (name, _) in std::env::vars_os() {
+            let name = name.to_string_lossy().into_owned();
+            if name.starts_with("WSX_") {
+                command.env_remove(name);
+            }
+        }
         if let Some(root) = &self.asched_env {
             command.env("ASCHED_ROOT", root);
         }
