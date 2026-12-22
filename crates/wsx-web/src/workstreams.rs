@@ -31,6 +31,12 @@ const MODEL_PRESETS: &[(&str, &str, &str, &str)] = &[
         "opencode-go/deepseek-v4.1-flash",
         "OpenCode Go",
     ),
+    (
+        "Muse Ember 1.1",
+        "opencode",
+        "opencode-go/muse-ember-1.1",
+        "OpenCode Go",
+    ),
     ("Claude Opus", "claude", "opus", "Claude"),
     ("Claude Sonnet", "claude", "sonnet", "Claude"),
 ];

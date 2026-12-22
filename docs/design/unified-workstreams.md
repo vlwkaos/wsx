@@ -181,8 +181,9 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
   keep their preserved numbers. The header shows the short model name and keeps the full
   adapter/model/effort in its title and the model sheet.
 - **Model**: the project Front model is the default for new chats and can be changed with the
-  model sheet's presets — including `opencode` `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
-  1214 on OpenCode Go) and Claude models — configured agents, or a custom adapter/model/effort.
+  model sheet's presets — including the `opencode` presets `opencode-go/deepseek-v4.1-flash`
+  (DeepSeek V4.1 Flash 1214) and `opencode-go/muse-ember-1.1` (Muse Ember 1.1) on OpenCode Go,
+  and Claude models — configured agents, or a custom adapter/model/effort.
   A per-chat change applies only to that chat and preserves the cache when the pair is unchanged.
 - **Routines**: a Routines pill appears only when the project has routines and lists schedule,
   last run, target and enable/run-now actions from wsxd's scheduler.
@@ -253,7 +254,8 @@ subscription login with `opencode --standalone auth export opencode` (or an expl
 Pi's own provider catalog and `x-opencode-session` header remain available for custom Pi agents;
 wsx passes the key only to agents whose provider names it and keeps each launch's models/auth
 isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
-1214) as an `opencode` adapter preset alongside Claude models, plus configured agents and custom
+1214) and `opencode-go/muse-ember-1.1` (Muse Ember 1.1) as `opencode` adapter presets alongside
+Claude models, plus configured agents and custom
 pairs. Preset and configured hints carry the harness sign-in state found on this machine
 (environment key, credential file, or OpenCode database), so a missing login is visible in
 the picker before a turn fails on it. OpenCode sign-in itself happens in the page (device
