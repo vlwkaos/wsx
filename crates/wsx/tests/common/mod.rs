@@ -258,6 +258,13 @@ impl Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = self.wsx(&["daemon", "stop", "--force"]);
+        // ^ A web server's runner starts turns that outlive it (they finish across a restart);
+        // a test's end stops every process that runs from its folder.
+        let root = self.root.to_string_lossy().into_owned().into_bytes();
+        wsx_core::process::stop_found(
+            |argv, _| argv.iter().any(|arg| arg.windows(root.len()).any(|w| w == root.as_slice())),
+            std::time::Duration::from_secs(1),
+        );
         let _ = fs::remove_dir_all(&self.root);
     }
 }

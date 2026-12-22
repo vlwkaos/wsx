@@ -181,6 +181,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 bail!("pass exactly one of --workstream <id>, --companion <id> or --lead");
             }
             let now = now_ms();
+            let _lock = store.lock(&project_id)?;
             let mut state = load_existing(&store, &project_id, &_name)?;
             let outcome = if lead {
                 let mut next = state.settings.default_agent.clone();
@@ -294,6 +295,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             tags,
         } => {
             let now = now_ms();
+            let _lock = store.lock(&project_id)?;
             let mut state = match store.load(&project_id)? {
                 Some(state) => state,
                 None => ProjectState::new(project_id.clone(), _name.clone()),
@@ -329,6 +331,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
         }
         super::WorkstreamCmd::Dispatch => {
             let now = now_ms();
+            let _lock = store.lock(&project_id)?;
             let mut state = load_existing(&store, &project_id, &_name)?;
             let (lane_limit, hard_max, wait_ms) =
                 crate::project::workstream_host::lane_admission(&state, &path);
@@ -367,6 +370,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             failed,
         } => {
             let now = now_ms();
+            let _lock = store.lock(&project_id)?;
             let mut state = load_existing(&store, &project_id, &_name)?;
             let completion = state.complete_batch(
                 batch,
@@ -462,6 +466,7 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 bail!("pass both --adapter and --model, or neither");
             }
             let now = now_ms();
+            let _lock = store.lock(&project_id)?;
             let mut state = match store.load(&project_id)? {
                 Some(state) => state,
                 None => ProjectState::new(project_id.clone(), _name.clone()),
@@ -518,11 +523,13 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 bail!("pass exactly one of --accept or --reject");
             }
             let now = now_ms();
+            let _lock = store.lock(&project_id)?;
             let mut state = load_existing(&store, &project_id, &_name)?;
             let proposal = state.review_proposal(proposal, level, accept, now)?;
             let closed_ws = (proposal.state == wsx_core::workstream::ProposalState::Closed)
                 .then_some(proposal.workstream);
             store.save(&mut state, now)?;
+            drop(_lock);
             if let Some(ws) = closed_ws {
                 if let Ok(Some(note)) = wsx_core::workstream::land::cleanup_worktree(
                     &store,

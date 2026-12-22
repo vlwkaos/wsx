@@ -1694,6 +1694,22 @@ a.panel-tile .panel-tile-title { color: var(--color-accent); text-decoration: un
 .activity-list { display: flex; flex-direction: column; gap: var(--space-1); padding-inline-start: var(--space-4); }
 .activity-list .status-line, .activity-single .status-line { padding-inline: 0; }
 .activity-single { max-width: var(--size-prose); padding-inline: var(--space-1); }
+/* An exchange with another chat (workstreams.js `ExchangeCard`): that chat's name in its color on
+   a bar at the start, at most three lines until a tap opens the rest (docs/design/unified-workstreams.md "Web curation"). */
+.exchange-row { display: flex; flex-direction: column; gap: var(--space-1); align-self: stretch; max-width: var(--size-prose); }
+.exchange {
+  display: flex; flex-direction: column; gap: var(--space-1); min-height: var(--size-control); padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--color-hairline); border-inline-start: calc(var(--border-width) * 3) solid var(--speaker, var(--color-hairline));
+  border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); font: inherit; text-align: start; cursor: pointer;
+}
+.exchange-who { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--speaker, var(--color-muted)); }
+.exchange-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
+.exchange-words.exchange-open { display: block; white-space: normal; }
+@media (hover: hover) { .exchange:hover { background: var(--color-raised); } }
+/* A turn wsx stopped (a stop, a model switch): one line where it happened, in the attention color. */
+.alert-line { display: flex; align-items: center; gap: var(--space-1); color: var(--color-attention); }
+.alert-line .icon { flex: 0 0 auto; width: var(--space-4); height: var(--space-4); }
+.limit-line > .link-action { margin-inline-start: auto; }
 .typing-dots { display: inline-flex; align-items: center; gap: var(--space-1); }
 .composer > .mention-bar { margin: 0 var(--space-2) var(--space-1); padding-left: var(--space-2); }
 .chat-list { list-style: none; margin: 0; padding: 0 var(--space-4); }

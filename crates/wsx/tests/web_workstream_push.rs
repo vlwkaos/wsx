@@ -71,6 +71,9 @@ fn lead_reply(store: &Store, project_id: &str, body: &str) {
         kind: MessageKind::Chat,
         state: MessageState::Answered,
         attachments: vec![],
+        by: None,
+        stand_in: false,
+        from: None,
     });
     store.save(&mut state, 2).unwrap();
 }

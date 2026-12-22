@@ -404,6 +404,7 @@ fn record_lead_error(
     target: LeadTarget,
 ) -> Result<()> {
     let now = now_ms();
+    let _lock = store.lock(project_id)?;
     let mut state = store
         .load(project_id)?
         .context("workstream state disappeared")?;
@@ -432,6 +433,9 @@ fn record_lead_error(
         kind: MessageKind::Chat,
         state: MessageState::Answered,
         attachments: vec![],
+        by: None,
+        stand_in: false,
+        from: None,
     });
     store.save(&mut state, now)?;
     Ok(())
@@ -460,6 +464,20 @@ pub(crate) fn lead_turn(
         }
         return Ok(());
     }
+    // ^ One host per conversation: a second one (a restarted runner, a CLI `lead` beside the
+    // web's) leaves the turn to the first.
+    let lease_name = match target {
+        LeadTarget::Front => "front".to_string(),
+        LeadTarget::Companion(id) => format!("epic-{id}"),
+    };
+    let Some(_lease) = store.try_lease(project_id, &lease_name)? else {
+        if json {
+            crate::runtime_util::print_json(&json!({"processed": 0, "actions": [], "running": true}))?;
+        } else {
+            println!("another host answers this conversation now");
+        }
+        return Ok(());
+    };
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
@@ -510,13 +528,16 @@ pub(crate) fn lead_turn(
             .context("companion disappeared")?,
     };
     if let Some(wait) = super::turn_support::preflight_wait(&agent.adapter, &agent.model, now) {
-        ctx_mut(&mut state, target).wait = Some(wait.clone());
-        for id in &pending_ids {
-            if let Some(message) = state.messages.iter_mut().find(|message| message.id == *id) {
-                message.state = MessageState::Queued;
+        store.update(project_id, now, |latest| {
+            ctx_mut(latest, target).wait = Some(wait.clone());
+            for id in &pending_ids {
+                if let Some(message) = latest.messages.iter_mut().find(|message| message.id == *id)
+                {
+                    message.state = MessageState::Queued;
+                }
             }
-        }
-        store.save(&mut state, now)?;
+            Ok(())
+        })?;
         print_lead_waiting(json, &wait)?;
         return Ok(());
     }
@@ -593,7 +614,11 @@ pub(crate) fn lead_turn(
             .clone()
             .unwrap_or_else(|| agent.clone());
         let ctx_now = ctx_of(&state, target);
-        let worth_checkpoint = ctx_now.tokens <= 150_000;
+        // ^ An old model that waits on its limit or sign-in cannot write the digest: renew from
+        // the last digest and the recent tail at once instead of trying it.
+        let worth_checkpoint = ctx_now.tokens <= 150_000
+            && super::turn_support::preflight_wait(&old_agent.adapter, &old_agent.model, now)
+                .is_none();
         let old_session_id = ctx_now.session_id.clone();
         let old_cost = ctx_now.session_cost_micro_usd;
         if worth_checkpoint {
@@ -741,12 +766,27 @@ pub(crate) fn lead_turn(
     // Mark the pending messages as being handled before starting the long agent turn, so the
     // page shows working and a concurrent poll cannot queue them again. Reload after the turn
     // before applying its result so user actions, new messages and model switches are kept.
-    for id in &pending_ids {
-        if let Some(message) = state.messages.iter_mut().find(|message| message.id == *id) {
-            message.state = MessageState::Delivered;
+    // ^ Into the state as it is now: this host's context changes (a renewal, a switch handover,
+    // a checkpoint digest) and the claim. A model switched meanwhile ends this turn unstarted.
+    let ctx_here = ctx_of(&state, target).clone();
+    let started = store.update(project_id, now, |latest| {
+        if latest.agent_of(target.conversation()) != Some(&agent) {
+            return Ok(false);
         }
+        *ctx_mut(latest, target) = ctx_here;
+        for id in &pending_ids {
+            if let Some(message) = latest.messages.iter_mut().find(|message| message.id == *id) {
+                message.state = MessageState::Delivered;
+            }
+        }
+        Ok(true)
+    })?;
+    if !started {
+        if json {
+            crate::runtime_util::print_json(&json!({"processed": 0, "actions": [], "switched": true}))?;
+        }
+        return Ok(());
     }
-    store.save(&mut state, now)?;
     let recorder = super::workstream_host::progress_recorder(
         store.clone(),
         project_id.to_string(),
@@ -786,19 +826,19 @@ pub(crate) fn lead_turn(
         });
     if outcome.is_error {
         if let Some(wait) = wait {
-            let mut latest = store.load(project_id)?.with_context(|| {
-                format!("no workstream state for {project_name}; run the cutover first")
-            })?;
-            for id in &pending_ids {
-                if let Some(message) = latest.messages.iter_mut().find(|message| message.id == *id)
-                {
-                    message.state = MessageState::Queued;
+            store.update(project_id, finished, |latest| {
+                for id in &pending_ids {
+                    if let Some(message) =
+                        latest.messages.iter_mut().find(|message| message.id == *id)
+                    {
+                        message.state = MessageState::Queued;
+                    }
                 }
-            }
-            let ctx = ctx_mut(&mut latest, target);
-            ctx.wait = Some(wait.clone());
-            ctx.last_active_ms = finished;
-            store.save(&mut latest, finished)?;
+                let ctx = ctx_mut(latest, target);
+                ctx.wait = Some(wait.clone());
+                ctx.last_active_ms = finished;
+                Ok(())
+            })?;
             print_lead_waiting(json, &wait)?;
             return Ok(());
         }
@@ -812,9 +852,36 @@ pub(crate) fn lead_turn(
     } else {
         answer
     };
+    let _lock = store.lock(project_id)?;
     let mut state = store
         .load(project_id)?
         .context("workstream state disappeared")?;
+    // ^ The owner switched the model while this turn ran: its answer and actions are the old
+    // model's, so they are dropped and the messages wait for the new one.
+    if let Some(now_agent) = state
+        .agent_of(target.conversation())
+        .filter(|now_agent| **now_agent != agent)
+        .cloned()
+    {
+        for id in &pending_ids {
+            if let Some(message) = state.messages.iter_mut().find(|m| m.id == *id) {
+                message.state = MessageState::Queued;
+            }
+        }
+        state.alert(
+            target.conversation(),
+            format!(
+                "Model switched to {}: the answer {} was writing is dropped; {} answers instead.",
+                now_agent.model, agent.model, now_agent.model
+            ),
+            finished,
+        );
+        store.save(&mut state, finished)?;
+        if json {
+            crate::runtime_util::print_json(&json!({"processed": 0, "actions": [], "switched": true}))?;
+        }
+        return Ok(());
+    }
     let mut used_messages = HashSet::new();
     let mut applied = Vec::new();
     for action in &actions {
@@ -900,13 +967,17 @@ pub(crate) fn lead_turn(
                         .filter(|g| !g.is_empty())
                         .map(str::to_string)
                         .unwrap_or_else(|| title.clone());
-                    let ws_agent = match target {
-                        LeadTarget::Front => state.settings.default_agent.clone(),
-                        LeadTarget::Companion(id) => state
-                            .companion(id)
-                            .map(|c| c.agent.clone())
-                            .unwrap_or_else(|| state.settings.default_agent.clone()),
-                    };
+                    // ^ The owner's model for new work chats (`settings.worker_agent`, Work
+                    // lanes), else the conversation's own: the planner need not do the work.
+                    let ws_agent = state.settings.worker_agent.clone().unwrap_or_else(|| {
+                        match target {
+                            LeadTarget::Front => state.settings.default_agent.clone(),
+                            LeadTarget::Companion(id) => state
+                                .companion(id)
+                                .map(|c| c.agent.clone())
+                                .unwrap_or_else(|| state.settings.default_agent.clone()),
+                        }
+                    });
                     let created = state.spawn_workstream(
                         target.owner(),
                         title,
@@ -992,6 +1063,9 @@ pub(crate) fn lead_turn(
         kind: MessageKind::Chat,
         state: MessageState::Answered,
         attachments: vec![],
+        by: Some(format!("{}/{}", agent.adapter, agent.model)),
+        stand_in: false,
+        from: None,
     });
     {
         let ctx = ctx_mut(&mut state, target);
@@ -1056,6 +1130,9 @@ mod tests {
             kind: MessageKind::Chat,
             state: MessageState::Answered,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
         });
         let next = state.owner_message_front("what did I say?", None, None, 3);
         let waiting = vec![state.message(next).expect("pending message").clone()];

@@ -53,7 +53,11 @@ pub enum MessageKind {
     WorkerReply,
     Peer,
     SharedOut,
+    /// A quiet system line, folded into the activity row (progress).
     Notice,
+    /// A system line the owner must see where it happened, never folded: wsx stopped a turn
+    /// (a stop, a model switch) or a conversation waits on its account.
+    Alert,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +83,19 @@ pub struct Message {
     pub state: MessageState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
+    /// The agent that wrote a Front, epic or chat reply (`adapter/model`), so a reply says
+    /// which model answered across switches. None: an owner, peer or system message, or a
+    /// reply written before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Written by a stand-in while the conversation's own model waited on a usage limit or a
+    /// sign-in (`coordinator_host::stand_in_turn`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stand_in: bool,
+    /// The conversation a peer message came from (another chat, an epic, the Front), so both
+    /// ends draw the exchange by that chat's current name and color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Conversation>,
 }
 
 /// Where a queued item currently lives. Backlog items own no process and no worktree.
@@ -241,6 +258,22 @@ pub struct ContextWait {
     pub until_ms: u64,
     #[serde(default)]
     pub reason: String,
+    /// What the conversation waits for, so the page offers the way out that fits (another
+    /// model for a limit, a sign-in for a failed one).
+    #[serde(default)]
+    pub kind: WaitKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitKind {
+    /// The account's usage limit; it resets at `until_ms`.
+    #[default]
+    Limit,
+    /// The harness's sign-in failed; retried at `until_ms`, or at once after a new sign-in.
+    SignIn,
+    /// The account's daily budget in wsx is spent; it resets at midnight.
+    Budget,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +321,14 @@ pub struct Batch {
     pub finished_ms: Option<u64>,
     #[serde(default)]
     pub done: bool,
+    /// How many times a host started this batch. Above one, the batch was stopped before it
+    /// finished (a restart, a model switch, a stop) and its worktree may hold part of the work.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub runs: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -692,6 +733,52 @@ impl ProjectState {
 
     pub fn proposal_mut(&mut self, id: ObjectId) -> Option<&mut Proposal> {
         self.proposals.iter_mut().find(|proposal| proposal.id == id)
+    }
+
+    /// The agent a conversation runs on now: the Front's, an epic's or a work chat's.
+    pub fn agent_of(&self, conversation: Conversation) -> Option<&AgentSpec> {
+        match conversation {
+            Conversation::Front => Some(&self.settings.default_agent),
+            Conversation::Companion(id) => self.companion(id).map(|c| &c.agent),
+            Conversation::Workstream(id) => self.workstream(id).map(|ws| &ws.agent),
+        }
+    }
+
+    /// A quiet system line in a conversation, folded into its activity row (progress).
+    pub fn notice(&mut self, conversation: Conversation, body: String, now_ms: u64) -> ObjectId {
+        self.system_line(conversation, body, MessageKind::Notice, now_ms)
+    }
+
+    /// A system line the owner sees where it happened (`MessageKind::Alert`): a turn wsx
+    /// stopped, and why.
+    pub fn alert(&mut self, conversation: Conversation, body: String, now_ms: u64) -> ObjectId {
+        self.system_line(conversation, body, MessageKind::Alert, now_ms)
+    }
+
+    fn system_line(
+        &mut self,
+        conversation: Conversation,
+        body: String,
+        kind: MessageKind,
+        now_ms: u64,
+    ) -> ObjectId {
+        let id = self.alloc_id();
+        self.messages.push(Message {
+            id,
+            conversation,
+            author: Author::System,
+            body,
+            created_ms: now_ms,
+            thread: None,
+            reply_to: None,
+            kind,
+            state: MessageState::Answered,
+            attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
+        });
+        id
     }
 
     pub fn message(&self, id: ObjectId) -> Option<&Message> {

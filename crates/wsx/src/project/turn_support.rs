@@ -14,7 +14,7 @@ use std::process::Command;
 use wsx_core::agent::{LimitSource, TurnUsage};
 use wsx_core::memory::start::{self as memory_start, Start};
 use wsx_core::usage::Role;
-use wsx_core::workstream::{ContextWait, Conversation};
+use wsx_core::workstream::{ContextWait, Conversation, WaitKind};
 
 /// The OpenCode Zen/Go credential from the owner's `opencode` CLI login. The CLI stores an OAuth
 /// device credential in its own database; `opencode auth export opencode` is the official way to
@@ -88,9 +88,17 @@ pub(crate) fn opencode_key() -> Option<String> {
 pub(crate) fn preflight_wait(adapter: &str, model: &str, now: u64) -> Option<ContextWait> {
     let account = agent::account(adapter, model);
     let until_ms = agent::blocked_until(&account, now)?;
+    let sign_in = agent::sign_in_failed_until(&account, now) == Some(until_ms);
     Some(ContextWait {
         until_ms,
-        reason: format!("{account}: usage limit or sign-in wait; resumes automatically"),
+        reason: match sign_in {
+            true => format!("{account}: sign-in failed; retries automatically"),
+            false => format!("{account}: usage limit; resumes automatically"),
+        },
+        kind: match sign_in {
+            true => WaitKind::SignIn,
+            false => WaitKind::Limit,
+        },
     })
 }
 
@@ -130,7 +138,11 @@ pub(crate) fn turn_wait(
                 window.replace('_', " ")
             ),
         };
-        return Some(ContextWait { until_ms, reason });
+        return Some(ContextWait {
+            until_ms,
+            reason,
+            kind: WaitKind::Limit,
+        });
     }
     if outcome.is_error && agent::auth_failed(&outcome.text) {
         let account = agent::account(adapter, model);
@@ -138,6 +150,7 @@ pub(crate) fn turn_wait(
         return Some(ContextWait {
             until_ms,
             reason: format!("{account}: sign-in failed; retries automatically"),
+            kind: WaitKind::SignIn,
         });
     }
     None
@@ -194,6 +207,7 @@ pub(crate) fn spend_wait(
         until_ms: limit.until_ms,
         reason: warning
             .unwrap_or_else(|| format!("{account}: daily budget reached; resumes automatically")),
+        kind: WaitKind::Budget,
     })
 }
 

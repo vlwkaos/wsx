@@ -110,6 +110,7 @@ pub fn land(
         )?;
         landed_commit = Some(head);
     }
+    let _lock = store.lock(project_id)?;
     let mut state = store
         .load(project_id)?
         .context("workstream state disappeared")?;
@@ -181,7 +182,7 @@ pub fn cleanup_worktree(
     workstream_id: u64,
     now_ms: u64,
 ) -> Result<Option<String>> {
-    let mut state = match store.load(project_id)? {
+    let state = match store.load(project_id)? {
         Some(state) => state,
         None => return Ok(None),
     };
@@ -217,14 +218,18 @@ pub fn cleanup_worktree(
             branch_note = format!(" and deleted merged branch {branch}");
         }
     }
-    if let Some(ws) = state.workstream_mut(workstream_id) {
-        ws.worktree = None;
-        if !branch_note.is_empty() {
-            ws.branch = None;
+    // ^ git ran without the lock; the cleared fields go into the state as it is now.
+    let deleted = !branch_note.is_empty();
+    store.update(project_id, now_ms, |state| {
+        if let Some(ws) = state.workstream_mut(workstream_id) {
+            ws.worktree = None;
+            if deleted {
+                ws.branch = None;
+            }
+            ws.updated_ms = now_ms;
         }
-        ws.updated_ms = now_ms;
-    }
-    store.save(&mut state, now_ms)?;
+        Ok(())
+    })?;
     note.push_str(&branch_note);
     Ok(Some(note))
 }

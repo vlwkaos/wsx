@@ -294,27 +294,14 @@ pub(crate) fn progress_recorder(
         *slot = std::time::Instant::now();
         drop(slot);
         let now = now_ms();
-        let Ok(Some(mut state)) = store.load(&project_id) else {
-            return;
-        };
         let body: String = text.chars().take(200).collect();
         if body.trim().is_empty() {
             return;
         }
-        let id = state.alloc_id();
-        state.messages.push(wsx_core::workstream::Message {
-            id,
-            conversation,
-            author: wsx_core::workstream::Author::System,
-            body,
-            created_ms: now,
-            thread: None,
-            reply_to: None,
-            kind: wsx_core::workstream::MessageKind::Notice,
-            state: wsx_core::workstream::MessageState::Answered,
-            attachments: vec![],
+        let _ = store.update(&project_id, now, |state| {
+            state.notice(conversation, body, now);
+            Ok(())
         });
-        let _ = store.save(&mut state, now);
     }
 }
 
@@ -1044,19 +1031,17 @@ fn complete_failed_batch(
     message: &str,
 ) -> Result<()> {
     let now = now_ms();
-    let mut state = store
-        .load(project_id)?
-        .context("workstream state disappeared while the worker was running")?;
-    state.complete_batch(
-        batch_id,
-        BatchResult {
-            failed: Some(message.to_string()),
-            ..BatchResult::default()
-        },
-        now,
-    )?;
-    store.save(&mut state, now)?;
-    Ok(())
+    store.update(project_id, now, |state| {
+        state.complete_batch(
+            batch_id,
+            BatchResult {
+                failed: Some(message.to_string()),
+                ..BatchResult::default()
+            },
+            now,
+        )?;
+        Ok(())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1095,6 +1080,7 @@ pub(crate) fn run_batch(
         }
         return Ok(());
     }
+    let lock = store.lock(project_id)?;
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
@@ -1146,6 +1132,19 @@ pub(crate) fn run_batch(
             }
         }
     };
+    // ^ One host per batch: a second one (a restarted runner, a CLI run beside the web's)
+    // leaves it to the first.
+    let Some(_lease) = store.try_lease(project_id, &format!("batch-{batch_id}"))? else {
+        drop(lock);
+        if json {
+            crate::runtime_util::print_json(
+                &json!({"started": false, "outcome": "Running", "batch": batch_id}),
+            )?;
+        } else {
+            println!("batch {batch_id} already runs in another host");
+        }
+        return Ok(());
+    };
     let ws_before = state
         .workstream(workstream_id)
         .cloned()
@@ -1178,10 +1177,30 @@ pub(crate) fn run_batch(
         )?;
         return Ok(());
     }
+    let earlier_runs = state
+        .workstream_mut(workstream_id)
+        .and_then(|ws| ws.batches.iter_mut().find(|b| b.id == batch_id))
+        .map(|b| {
+            b.runs = b.runs.saturating_add(1);
+            b.runs - 1
+        })
+        .unwrap_or(0);
+    store.save(&mut state, now)?;
+    drop(lock);
+    // ^ git runs without the lock; the worktree fields go into the state as it is now.
     let (worktree, branch, base) =
         match ensure_worktree(project_path, &mut state, workstream_id, now) {
             Ok(values) => {
-                store.save(&mut state, now)?;
+                let (path, branch, base) = values.clone();
+                store.update(project_id, now, |latest| {
+                    if let Some(ws) = latest.workstream_mut(workstream_id) {
+                        ws.worktree = Some(path);
+                        ws.branch = Some(branch);
+                        ws.base = Some(base);
+                        ws.updated_ms = now;
+                    }
+                    Ok(())
+                })?;
                 values
             }
             Err(error) => {
@@ -1195,6 +1214,11 @@ pub(crate) fn run_batch(
         .cloned()
         .context("workstream disappeared")?;
     let mut prompt = prompt;
+    if earlier_runs > 0 {
+        prompt = format!(
+            "This batch was started before and stopped before it finished (a restart, a stop or a model switch). The worktree may already hold part of the work: read `git status` and `git log {base}..HEAD` first and continue from there.\n\n{prompt}"
+        );
+    }
     if ws.context.session_id.is_none() {
         let mut files = ws.files.clone();
         if let Some(batch) = ws.batches.iter().find(|batch| batch.id == batch_id) {
@@ -1291,14 +1315,13 @@ pub(crate) fn run_batch(
     if turn.is_error {
         if let Some(wait) = &turn.wait {
             let finished = now_ms();
-            let mut latest = store.load(project_id)?.with_context(|| {
-                format!("no workstream state for {project_name}; run the cutover first")
+            store.update(project_id, finished, |latest| {
+                if let Some(ws) = latest.workstream_mut(workstream_id) {
+                    ws.context.wait = Some(wait.clone());
+                    ws.updated_ms = finished;
+                }
+                Ok(())
             })?;
-            if let Some(ws) = latest.workstream_mut(workstream_id) {
-                ws.context.wait = Some(wait.clone());
-                ws.updated_ms = finished;
-            }
-            store.save(&mut latest, finished)?;
             print_waiting(
                 json,
                 wait,
@@ -1346,9 +1369,35 @@ pub(crate) fn run_batch(
     }
     // Reload before recording the result: a user action or model switch during the long worker
     // turn is newer than the snapshot this host loaded before dispatch.
+    let lock = store.lock(project_id)?;
     let mut state = store.load(project_id)?.with_context(|| {
         format!("no workstream state for {project_name}; run the cutover first")
     })?;
+    // ^ The owner switched this chat's model during the turn: the old model's result is not
+    // recorded (its session belongs to the old model). The batch stays open and runs again on
+    // the new model, which finds this attempt's commits in the worktree.
+    let switched_to = state
+        .workstream(workstream_id)
+        .map(|now_ws| &now_ws.agent)
+        .filter(|agent| **agent != ws_before.agent)
+        .cloned();
+    if let Some(agent) = switched_to {
+        state.alert(
+            wsx_core::workstream::Conversation::Workstream(workstream_id),
+            format!(
+                "Model switched to {}: this run on {} is not used; the batch runs again on {}.",
+                agent.model, ws_before.agent.model, agent.model
+            ),
+            now_ms(),
+        );
+        store.save(&mut state, now_ms())?;
+        if json {
+            crate::runtime_util::print_json(
+                &json!({"started": true, "outcome": "Switched", "batch": batch_id}),
+            )?;
+        }
+        return Ok(());
+    }
     let batch_failed = failed.is_some();
     let completion = state.complete_batch(
         batch_id,
@@ -1389,6 +1438,7 @@ pub(crate) fn run_batch(
         }
     }
     store.save(&mut state, now_ms())?;
+    drop(lock);
     // ^ Count this batch's skill uses in the project store (picks and reads; a failed batch
     // that read a skill counts a failed use). Owner skills are not counted by the store.
     {

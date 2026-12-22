@@ -180,6 +180,11 @@ fn load(scope: &Scope) -> Outcome<Option<ProjectState>> {
     store()?.load(&scope.store).map_err(internal)
 }
 
+/// The project's write lock, taken before a load that ends in a save (`Store::lock`).
+fn lock(scope: &Scope) -> Outcome<wsx_core::workstream::StateLock> {
+    store()?.lock(&scope.store).map_err(internal)
+}
+
 /// The newest messages of the open conversation a reply carries; the page asks for more with
 /// `limit` (Show earlier), and `messages_more` says how many are left.
 pub const MESSAGE_WINDOW: usize = 200;
@@ -280,7 +285,29 @@ fn state_json(
             context["window"] = json!(window(&companion.agent));
         }
     }
-    // Messages store attachment hashes; the web contract wants the media entries to draw them.
+    if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
+        // ^ The open conversation's messages, and the peer messages it sent elsewhere (`from`),
+        // so an exchange shows at both ends.
+        let open = |conversation: Option<&Value>| {
+            let kind = conversation
+                .and_then(|c| c.get("kind"))
+                .and_then(Value::as_str);
+            let id = conversation
+                .and_then(|c| c.get("id"))
+                .and_then(Value::as_u64);
+            match (target, companion) {
+                (_, Some(want)) => kind == Some("companion") && id == Some(want),
+                (Some(want), None) => kind == Some("workstream") && id == Some(want),
+                (None, None) => kind == Some("front"),
+            }
+        };
+        messages.retain(|message| open(message.get("conversation")) || open(message.get("from")));
+        let more = messages.len().saturating_sub(limit);
+        messages.drain(..more);
+        value["messages_more"] = json!(more);
+    }
+    // Messages store attachment hashes; the web contract wants the media entries to draw them
+    // (only the window the reply carries).
     if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
         for message in messages {
             let Some(hashes) = message.get("attachments").and_then(Value::as_array) else {
@@ -310,34 +337,6 @@ fn state_json(
             }
             message["attachments"] = Value::Array(files);
         }
-    }
-    if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
-        messages.retain(|message| {
-            let conversation = message.get("conversation");
-            let kind = conversation
-                .and_then(|c| c.get("kind"))
-                .and_then(Value::as_str);
-            match (target, companion) {
-                (_, Some(id)) => {
-                    kind == Some("companion")
-                        && conversation
-                            .and_then(|c| c.get("id"))
-                            .and_then(Value::as_u64)
-                            == Some(id)
-                }
-                (Some(id), None) => {
-                    kind == Some("workstream")
-                        && conversation
-                            .and_then(|c| c.get("id"))
-                            .and_then(Value::as_u64)
-                            == Some(id)
-                }
-                (None, None) => kind == Some("front"),
-            }
-        });
-        let more = messages.len().saturating_sub(limit);
-        messages.drain(..more);
-        value["messages_more"] = json!(more);
     }
     if let Some(workstreams) = value.get_mut("workstreams").and_then(Value::as_array_mut) {
         for workstream in workstreams {
@@ -755,6 +754,7 @@ pub fn say(
     let store = store()?;
     let now = now_ms();
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
+    let _lock = lock(scope)?;
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let (message_id, item) = if let Some(companion) = companion {
@@ -813,6 +813,7 @@ pub fn peer_message(
     let store = store()?;
     let now = now_ms();
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
+    let _lock = lock(scope)?;
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let from_conversation = match (from, from_companion) {
@@ -931,6 +932,7 @@ pub fn create_workstream(
     }
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let mut agent = state.settings.default_agent.clone();
@@ -1008,6 +1010,7 @@ pub fn create_companion(
     }
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let mut agent = state.settings.default_agent.clone();
@@ -1077,6 +1080,7 @@ pub fn switch_model(
     let requested = empty_agent(adapter, model, effort, level)?;
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     let outcome: SwitchOutcome = if let Some(id) = companion {
@@ -1147,6 +1151,7 @@ pub fn set_lanes(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
     if let Some(lanes) = lanes {
@@ -1655,6 +1660,7 @@ pub fn retry_proposal(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state = load(scope)?.ok_or_else(|| {
         Fault::new(
             409,
@@ -1726,6 +1732,7 @@ pub fn retry_lead_message(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state = load(scope)?.ok_or_else(|| {
         Fault::new(
             409,
@@ -1783,6 +1790,7 @@ pub fn route_item(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state = load(scope)?.ok_or_else(|| {
         Fault::new(
             409,
@@ -1816,6 +1824,7 @@ pub fn backlog_item(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state = load(scope)?.ok_or_else(|| {
         Fault::new(
             409,
@@ -1850,6 +1859,7 @@ pub fn pin_item(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state = load(scope)?.ok_or_else(|| {
         Fault::new(
             409,
@@ -1944,6 +1954,7 @@ pub fn review(
 ) -> Outcome<WorkstreamActionReply> {
     let store = store()?;
     let now = now_ms();
+    let _lock = lock(scope)?;
     let mut state = load(scope)?.ok_or_else(|| {
         Fault::new(
             409,
@@ -1956,6 +1967,7 @@ pub fn review(
         .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
     let closed_ws = (reviewed.state == ProposalState::Closed).then_some(reviewed.workstream);
     save(&store, &mut state, now)?;
+    drop(_lock);
     if let Some(ws) = closed_ws {
         if let Err(error) =
             wsx_core::workstream::land::cleanup_worktree(&store, &scope.store, &scope.path, ws, now)

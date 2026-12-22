@@ -9,8 +9,8 @@ const msg = (id, conversation, author, body, extra = {}) => ({
 });
 const FRONT = { kind: "front" };
 
-test("the coordinator speaker is Front, never a second lead word", () => {
-  assert.equal(authorName({ kind: "lead" }, new Map(), "wsx"), "Front");
+test("a speaker is named by its chat, never by a role word", () => {
+  assert.equal(authorName({ kind: "lead" }, new Map(), "wsx"), "wsx");
   assert.equal(authorName({ kind: "owner" }, new Map(), "wsx"), "You");
   assert.equal(authorName({ kind: "worker", workstream: 7 }, new Map([[7, "Billing"]]), "wsx"), "Billing");
 });
@@ -27,7 +27,7 @@ test("front view keeps only Front messages and flags failed replies", () => {
   });
   assert.deepEqual(rows.map((r) => r.id), [1, 2]);
   assert.equal(rows[0].status, "Waiting");
-  assert.equal(rows[1].name, "Front");
+  assert.equal(rows[1].name, "wsx");
   assert.equal(rows[1].lead_error, true);
 });
 
@@ -78,4 +78,52 @@ test("system notices fold into one activity row", () => {
   assert.equal(rows[0].kind, "activity");
   assert.equal(rows[0].items.length, 2);
   assert.equal(rows[1].text, "done");
+});
+
+test("a reply is named by the model that wrote it, and a switch starts a new run", () => {
+  const { rows } = projectTimeline({
+    messages: [
+      msg(1, FRONT, { kind: "lead" }, "first", { by: "claude/opus" }),
+      msg(2, FRONT, { kind: "lead" }, "second", { by: "opencode/opencode-go/muse-ember-1.1" }),
+      msg(3, FRONT, { kind: "lead" }, "third", { by: "opencode/opencode-go/muse-ember-1.1", stand_in: true }),
+    ],
+    items: [], proposals: [], workstreams: [], labels: new Map(),
+    projectName: "wsx", project: 1, view: FRONT,
+  });
+  assert.deepEqual(rows.map((r) => r.name), ["opus", "muse-ember-1.1", "muse-ember-1.1 · stand-in"]);
+  assert.deepEqual(rows.map((r) => r.first), [true, true, true]);
+});
+
+test("an exchange shows at both ends, named and colored by the other chat", () => {
+  const labels = new Map([[9, "Billing"]]);
+  const sent = msg(5, { kind: "workstream", id: 9 }, { kind: "peer", label: "Front" }, "please check the totals", { kind: "peer", from: FRONT });
+  const base = { items: [], proposals: [], workstreams: [{ id: 9, title: "Billing" }], labels, projectName: "wsx", project: 1, messages: [sent] };
+  const atChat = projectTimeline({ ...base, view: { kind: "workstream", id: 9 } }).rows;
+  assert.equal(atChat[0].kind, "exchange");
+  assert.equal(atChat[0].out, false);
+  assert.equal(atChat[0].name, "wsx");
+  const atFront = projectTimeline({ ...base, view: FRONT }).rows;
+  assert.equal(atFront[0].kind, "exchange");
+  assert.equal(atFront[0].out, true);
+  assert.equal(atFront[0].name, "Billing");
+  assert.notEqual(atFront[0].color, atChat[0].color);
+});
+
+test("a legacy peer label keeps only the sending chat's name", () => {
+  const { rows } = projectTimeline({
+    messages: [msg(1, FRONT, { kind: "peer", label: "manager:pizzahouse" }, "hi", { kind: "peer" })],
+    items: [], proposals: [], workstreams: [], labels: new Map(), projectName: "wsx", project: 1, view: FRONT,
+  });
+  assert.equal(rows[0].name, "pizzahouse");
+});
+
+test("a stopped turn is its own line, never folded into activity", () => {
+  const { rows } = projectTimeline({
+    messages: [
+      msg(1, FRONT, { kind: "system" }, "progress", { kind: "notice" }),
+      msg(2, FRONT, { kind: "system" }, "Model switched from opus to sonnet (it answers instead): stopped the answer in progress.", { kind: "alert" }),
+    ],
+    items: [], proposals: [], workstreams: [], labels: new Map(), projectName: "wsx", project: 1, view: FRONT,
+  });
+  assert.deepEqual(rows.map((r) => r.kind), ["activity", "alert"]);
 });

@@ -40,20 +40,22 @@ export const placementWord = (placement) => {
   }
 };
 
+// A peer label stored before `from` was kept: the sending chat's name alone, without the old
+// model's role words ("manager:pizzahouse", "chat-reply:wsx", "Chat · Billing").
 export const peerLabel = (label) => {
   const raw = String(label ?? "").trim();
   if (!raw) return "Another chat";
   if (raw === "events") return "Background";
   if (raw === "recap") return "Recap";
+  if (raw.startsWith("Chat · ")) return raw.slice(7);
   const [kind, ...rest] = raw.split(":");
   const name = rest.join(":");
-  const words = { chat: "Chat", "chat-reply": "Reply", manager: "Lead", "manager-reply": "Lead reply" };
-  return name ? `${words[kind] ?? kind} · ${name}` : raw;
+  return ["chat", "chat-reply", "manager", "manager-reply"].includes(kind) && name ? name : raw;
 };
-export const authorName = (author, labels, _projectName = "Front") => {
+export const authorName = (author, labels, projectName = "Front") => {
   switch (author?.kind) {
     case "owner": return "You";
-    case "lead": return "Front";
+    case "lead": return projectName;
     case "worker": return labels?.get(author.workstream) || `Chat #${author.workstream}`;
     case "peer": return peerLabel(author.label);
     case "shared_private": return `Shared from ${labels?.get(author.workstream) ?? `#${author.workstream}`}`;
@@ -92,6 +94,8 @@ export const authorKey = (author) => {
   }
 };
 export const modelName = (agent) => !agent?.model ? "" : String(agent.model).split("/").at(-1);
+// The model a reply records (`by`, "adapter/model") as its short name.
+export const byModel = (by) => !by ? "" : String(by).split("/").at(-1);
 export const agentWords = (agent) => !agent?.model ? ""
   : `${modelName(agent)}${agent.effort ? ` ${agent.effort}` : ""}`;
 export const modelShort = (agent) => modelName(agent);
@@ -116,7 +120,8 @@ export const latestProposalByWorkstream = (proposals = []) => {
   }
   return map;
 };
-export const isNoise = (author, kind) => kind === "notice" || author?.kind === "system" || (author?.kind === "peer" && author?.label === "events");
+export const isNoise = (author, kind) => kind !== "alert" && (kind === "notice" || author?.kind === "system" || (author?.kind === "peer" && author?.label === "events"));
+const sameConversation = (a, b) => Boolean(a && b) && a.kind === b.kind && (a.kind === "front" || a.id === b.id);
 export const foldText = (text, limit = 900) => {
   const clean = String(text ?? "").trim();
   if (clean.length <= limit) return { head: clean, rest: "" };
@@ -191,16 +196,22 @@ export function activityLine(items) {
   return last ? stepWords(last.text) ?? firstLine(last.text ?? "") : "";
 }
 
-export function projectTimeline({ messages, items, proposals, workstreams, labels, projectName, project, view, stopped = false }) {
+// `companions`: the project's epics, so an exchange with one is named by its title.
+export function projectTimeline({ messages, items, proposals, workstreams, labels, projectName, project, view, stopped = false, companions = [] }) {
   const all = messages ?? [];
+  const here = view.kind === "front" ? { kind: "front" } : { kind: view.kind, id: view.id };
+  // ^ A chat's name and color wherever it speaks: the Front by its project, an epic by its
+  // title, a work chat by its label.
+  const chatName = (conversation) => conversation?.kind === "front" ? projectName
+    : conversation?.kind === "companion" ? (companions.find((c) => c.id === conversation.id)?.title
+      ?? (view.kind === "companion" && view.id === conversation.id ? view.title : null) ?? `Epic #${conversation.id}`)
+      : labels?.get(conversation?.id) ?? `Chat #${conversation?.id}`;
+  const chatColor = (conversation) => conversation?.kind === "front" ? leadColor(project) : leadColor(conversation?.id ?? 0);
   const byId = new Map(all.map((message) => [message.id, message]));
   const byItem = new Map();
   for (const item of items ?? []) for (const id of item.message_ids ?? []) byItem.set(id, item);
-  const chosen = view.kind === "companion"
-    ? all.filter((m) => m.conversation?.kind === "companion" && m.conversation?.id === view.id)
-    : view.kind === "workstream"
-      ? all.filter((m) => m.conversation?.kind === "workstream" && m.conversation?.id === view.id)
-      : all.filter((m) => m.conversation?.kind === "front");
+  // ^ This conversation's messages, and the peer messages it sent to another chat.
+  const chosen = all.filter((m) => sameConversation(m.conversation, here) || (m.kind === "peer" && sameConversation(m.from, here)));
   const built = chosen.map((message) => {
     const owner = message.author?.kind === "owner";
     const item = owner ? byItem.get(message.id) : null;
@@ -221,6 +232,21 @@ export function projectTimeline({ messages, items, proposals, workstreams, label
     }
     const replyToMessage = message.reply_to != null ? byId.get(message.reply_to) : null;
     const text = message.body ?? "";
+    if (message.kind === "alert") {
+      return { kind: "alert", key: `alert-${message.id}`, id: message.id, message, at: message.created_ms, author: "alert", text };
+    }
+    // ^ An exchange with another chat: named and colored by that chat, at both ends.
+    if (message.author?.kind === "peer" && message.author?.label !== "events" && message.author?.label !== "recap") {
+      const out = !sameConversation(message.conversation, here);
+      const other = out ? message.conversation : message.from;
+      return {
+        kind: "exchange", key: `exchange-${message.id}`, id: message.id, message, at: message.created_ms,
+        author: `exchange-${message.id}`, out, text,
+        name: other ? chatName(other) : peerLabel(message.author?.label),
+        color: other ? chatColor(other) : leadColor(peerLabel(message.author?.label)),
+        attachments: message.attachments ?? [],
+      };
+    }
     const folded = owner ? { head: text, rest: "" } : foldText(text, message.author?.kind === "worker" ? 520 : 1400);
     return {
       kind: "message",
@@ -228,8 +254,13 @@ export function projectTimeline({ messages, items, proposals, workstreams, label
       id: message.id,
       message,
       original: message,
-      author: authorKey(message.author),
-      name: view.kind === "companion" && message.author?.kind === "lead" ? view.title : authorName(message.author, labels, projectName),
+      // ^ A run of one author breaks where the model changes, so a switch shows its new name.
+      author: `${authorKey(message.author)}${message.by ? `:${message.by}:${message.stand_in ? 1 : 0}` : ""}`,
+      // ^ This conversation's own agent is named by the model that wrote the reply (which
+      // also shows a switch); a reply from before `by` was kept, by the chat's name.
+      name: (message.author?.kind === "lead" || message.author?.kind === "worker") && sameConversation(message.conversation, here)
+        ? (byModel(message.by) ? `${byModel(message.by)}${message.stand_in ? " · stand-in" : ""}` : chatName(here))
+        : authorName(message.author, labels, projectName),
       role: null,
       color: authorColor(project, labels, message.author),
       owner,

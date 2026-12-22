@@ -775,6 +775,9 @@ fn migrate_task(
                 kind: MessageKind::Chat,
                 state: MessageState::Queued,
                 attachments: vec![],
+                by: None,
+                stand_in: false,
+                from: None,
             });
             let item_id = state.alloc_id();
             if ws_state == WorkstreamState::WaitingOwner {
@@ -843,6 +846,9 @@ fn migrate_chat(
         kind: MessageKind::Notice,
         state: MessageState::Answered,
         attachments: vec![],
+        by: None,
+        stand_in: false,
+        from: None,
     });
     let Ok(bytes) = fs::read(chat_dir.join("log.jsonl")) else {
         return Ok(true);
@@ -903,6 +909,9 @@ fn migrate_chat(
             kind: MessageKind::Chat,
             state: MessageState::Answered,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
         });
         imported += 1;
         if imported >= 500 {

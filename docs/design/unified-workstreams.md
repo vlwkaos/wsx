@@ -100,10 +100,16 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   the receiver never reads the private transcript.
 - **Peers**: one `Message` primitive between conversations. A peer message to a workstream
   becomes a queued item; there is no second chat store.
-- **Web host**: `wsx web serve` runs a background host per project. When a project's state file
-  changes it starts `wsx workstream lead` for waiting Front messages (owner or peer), or `wsx
-  workstream run` for queued work or an interrupted active batch; one CLI process per project
-  runs at a time. Before a long turn the host claims pending messages as `Delivered` and after it
+- **Web host**: `wsx web serve` runs a background host (`workstream_runner`). When a project's
+  state file changes it starts one process per turn: `wsx workstream lead` for the Front and for
+  each epic with a waiting message (owner or peer), and `wsx workstream run --batch <id>` for
+  each open batch, so the Front answers while chats work and up to `settings.lanes` chats work at
+  once. The runner itself starts queued work (`dispatch_batch_…_with_limit` under the store lock),
+  so it knows which batch each process runs. Every process holds its turn's lease
+  (`Store::try_lease`: `front`, `epic-<id>`, `batch-<id>`), so a second host for the same turn (a
+  restarted runner, a CLI `run` beside the web's) does nothing. Every load that ends in a save
+  holds the project's write lock (`Store::lock`, `Store::update`), never across an agent turn.
+  Before a long turn the host claims pending messages as `Delivered` and after it
   reloads the state before applying the result, so messages, model switches and other edits made
   while the agent works are kept. Adapter failures are recorded (a Front error reply or a failed
   proposal), answer the messages and clear the lane instead of leaving the UI waiting forever.
@@ -146,6 +152,37 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   `OPENCODE_API_KEY`) is never converted into a silent limit wait.
 - **Terminal**: ordinary wsxd shell sessions remain first-class outside triage/queue, including
   main-checkout terminals for fixing wsx itself.
+
+## Changes while a turn runs
+
+What happens to work in progress when the owner changes something. A turn wsx ends leaves an
+alert line where it ran (`MessageKind::Alert`, never folded into activity); what it claimed stays
+open: a message waits for the next answer, a batch runs again (`Batch::runs` above one tells the
+worker its worktree may hold part of the work).
+
+| Change | Front or epic turn running | Batch running | Waiting on its account | Queued |
+|---|---|---|---|---|
+| Its model | The runner ends the turn; "Model switched from A to B: stopped the answer in progress"; B answers the same message. A turn that ends before the runner sees the switch is dropped the same way (`lead_turn` checks the agent before applying) | The runner ends the run; the batch runs again on B from its handoff. A host that finishes anyway records nothing (`run_batch`) | The wait ends (`switch_context`); B answers now | Starts on B |
+| Lanes (`settings.lanes`) | Not affected | Lowering stops nothing | Not affected | Waits for a free lane |
+| Next chat's model (`worker_agent`) | Not affected; the Front's `spawn` uses it from then on | Not affected | Not affected | New chats only |
+| Project stop | The runner ends it: "Stopped: stopped the answer in progress" | The runner ends it; it runs again after the owner's next message | Stays waiting | Nothing starts until the owner's next message |
+| A lost sign-in | The turn fails into a sign-in wait (`WaitKind::SignIn`): the page says "sign-in failed" with Sign in | Same, for the batch | Retries at its time, or at once on a new model | Starts and meets the same wait |
+
+The page draws a wait over the composer (`WaitLine`: the account, limit / sign-in failed / daily
+budget spent, when it resumes, and "Use another model" or "Sign in"), never a typing bubble.
+Each reply records the model that wrote it (`Message::by`), shown as its author, so a switch is
+visible in the transcript. A switch away from a model that waits on its account skips the
+handover checkpoint on that model (it could not answer) and renews from the last digest and
+the recent tail.
+
+## Exchanges between chats
+
+A peer message records the conversation it came from (`Message::from`). Both ends draw it as an
+exchange card (`ExchangeCard`): "From <chat>" or "To <chat>", the other chat's name (the Front
+by its project's name, an epic by its title, a chat by its label) in that chat's color, at most
+three lines until a tap opens the rest. A conversation's own agent is named by the model that
+wrote the reply, not by a role word. Labels stored before `from` (`manager:<x>`, `chat:<x>`,
+`Chat · <x>`) show the name alone.
 
 ## Lanes
 

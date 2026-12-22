@@ -18,6 +18,9 @@ const LEGACY_DIR: &str = "tasks";
 const SCHEMA_FILE: &str = "schema.json";
 const PROJECTS_DIR: &str = "projects";
 
+/// A held project write lock (`Store::lock`).
+pub struct StateLock(#[allow(dead_code)] fs::File);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
     state_root: PathBuf,
@@ -97,6 +100,59 @@ impl Store {
         Ok(Some(state))
     }
 
+    /// The project's write lock: every load that ends in a save holds it from the load to the
+    /// save, so the web server, the Front's host and each work chat's host (separate processes
+    /// that run at once) never write back a state another one changed meanwhile. Held only
+    /// around short edits, never across an agent turn. Released when dropped.
+    pub fn lock(&self, project_id: &str) -> Result<StateLock> {
+        ensure_safe_project_id(project_id)?;
+        let projects = self.projects_root();
+        ensure_private_dir(&projects)?;
+        let path = projects.join(format!(".{project_id}.lock"));
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .with_context(|| format!("cannot open {}", path.display()))?;
+        crate::fs_util::flock(std::os::fd::AsRawFd::as_raw_fd(&file), false)
+            .with_context(|| format!("cannot lock {}", path.display()))?;
+        Ok(StateLock(file))
+    }
+
+    /// A turn's lease: `name` (`front`, `epic-3`, `batch-12`) is held by one host process for
+    /// the whole turn, so a second host for the same conversation or batch (a runner restarted
+    /// while its children run, a CLI `run` beside the web's) sees it taken and does nothing.
+    /// None: another process holds it. Released when the process ends or drops it.
+    pub fn try_lease(&self, project_id: &str, name: &str) -> Result<Option<StateLock>> {
+        ensure_safe_project_id(project_id)?;
+        let folder = self.store_root().join("leases").join(project_id);
+        ensure_private_dir(&folder)?;
+        let path = folder.join(format!("{name}.lease"));
+        let file = crate::fs_util::try_lock_file(&path)
+            .with_context(|| format!("cannot lock {}", path.display()))?;
+        Ok(file.map(StateLock))
+    }
+
+    /// Load, change and save one existing project under its lock (`lock`).
+    pub fn update<R>(
+        &self,
+        project_id: &str,
+        now_ms: u64,
+        change: impl FnOnce(&mut ProjectState) -> Result<R>,
+    ) -> Result<R> {
+        let _lock = self.lock(project_id)?;
+        let mut state = self
+            .load(project_id)?
+            .with_context(|| format!("no workstream state for {project_id}"))?;
+        let out = change(&mut state)?;
+        self.save(&mut state, now_ms)?;
+        Ok(out)
+    }
+
     /// Save one project after applying its bounded retention cleanup.
     pub fn save(&self, state: &mut ProjectState, now_ms: u64) -> Result<()> {
         ensure_safe_project_id(&state.project_id)?;
@@ -163,7 +219,14 @@ pub(super) fn write_private_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("state");
-    let tmp = parent.join(format!(".{file_name}.tmp-{}", std::process::id()));
+    // ^ Process and a per-process count: two threads of one server saving at once must not
+    // share a temporary file.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = parent.join(format!(
+        ".{file_name}.tmp-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true).mode(0o600);
     let mut out = options

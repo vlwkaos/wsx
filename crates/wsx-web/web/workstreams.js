@@ -189,6 +189,42 @@ function ActivityRow({ row }) {
     </details>`;
 }
 
+// An exchange with another chat (`kind: "exchange"` rows): that chat's name in its color, which
+// way it went, and at most three lines until a tap opens the rest.
+function ExchangeCard({ row, relative }) {
+  const [open, setOpen] = useState(false);
+  return html`
+    <div class="exchange-row" data-key=${row.key} data-id=${row.message.id} data-at=${row.at} data-peer=${row.color}>
+      <button class="exchange" type="button" aria-expanded=${open} onClick=${() => setOpen((now) => !now)}>
+        <span class="exchange-who">${row.out ? `To ${row.name}` : `From ${row.name}`} · ${clock(row.at)}</span>
+        ${open
+          ? html`<span class="exchange-words exchange-open"><${Markdown} text=${row.text} files=${row.attachments} relative=${relative} prose /></span>`
+          : html`<span class="exchange-words">${row.text}</span>`}
+      </button>
+      <${Attachments} files=${(row.attachments ?? []).filter((a) => !a.expired)} />
+    </div>`;
+}
+
+// What wsx did on its own that the owner must see where it happened: a turn it stopped, and why.
+function AlertLine({ row }) {
+  return html`<p class="status-line alert-line" role="status" data-key=${row.key} data-at=${row.at}><${Icon} name="stop" /> ${row.text}</p>`;
+}
+
+// Why a conversation waits on its account, over the composer, with the way out that fits: another
+// model for a limit or a spent budget, a sign-in for a failed one. The message stays queued.
+function WaitLine({ wait, now, onModel }) {
+  const account = String(wait.reason ?? "").split(":")[0] || "The model";
+  const what = wait.kind === "sign_in" ? "sign-in failed" : wait.kind === "budget" ? "daily budget spent" : "usage limit";
+  return html`
+    <p class="limit-line" role="status">
+      <b>${account}: ${what}</b>
+      <span>${wait.kind === "sign_in" ? "retries" : "resumes"} ${clock(wait.until_ms)} (in ${elapsed(Math.max(0, wait.until_ms - now))}); your message waits</span>
+      ${wait.kind === "sign_in"
+        ? html`<a class="link-action" href="#/settings/models">Sign in</a>`
+        : onModel && html`<button class="link-action" type="button" onClick=${onModel}>Use another model</button>`}
+    </p>`;
+}
+
 const Dots = () => html`<span class="typing-dots" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>`;
 
 function TypingBubble({ name, line, role = null, peer = null }) {
@@ -1291,6 +1327,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
       labels,
       projectName,
       project,
+      companions,
       stopped: data.stopped === true,
       view: companionId != null
         ? { kind: "companion", id: companionId, title: companionTitle }
@@ -1387,6 +1424,11 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const selectedWaitLine = selected?.state === "active" || selected?.state === "queued" ? waitLine(selectedWait) : "";
   const frontWaitLine = waitLine(frontWait);
   const companionWaitLine = waitLine(companionWait);
+  // ^ The open conversation's account wait, while it holds something back.
+  const openWait = stopped ? null
+    : atFront ? (frontWaitLine && frontBusy ? frontWait : null)
+      : companionId != null ? (companionWaitLine && companionBusy ? companionWait : null)
+        : selectedWaitLine ? selectedWait : null;
   const selectedLabel = selected ? labels.get(selected.id) ?? chatTitle(selected) : companionTitle ?? projectName;
   const stateText = stopped ? "Stopped" : selected ? workstreamStateWord(selected.state) : companionId != null ? (companionWaitLine ? "Waiting" : companionBusy ? "Working" : null) : null;
   const queuedHere = activeTarget != null && !workingHere && !selectedWaitLine && (selected?.state === "queued" || items.some((item) => item.placement?.workstream === activeTarget));
@@ -1395,7 +1437,11 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
         onAction=${(id, action, body) => onProposalAction(id, action, body)} />`
     : row.kind === "activity"
       ? html`<${ActivityRow} key=${row.key} row=${row} />`
-      : html`<${MessageBubble} key=${row.key} row=${row} isNew=${isNew} relative=${relative} onRetry=${(id) => run(`messages/${id}/retry`, {})} />`;
+      : row.kind === "exchange"
+        ? html`<${ExchangeCard} key=${row.key} row=${row} relative=${relative} />`
+        : row.kind === "alert"
+          ? html`<${AlertLine} key=${row.key} row=${row} />`
+          : html`<${MessageBubble} key=${row.key} row=${row} isNew=${isNew} relative=${relative} onRetry=${(id) => run(`messages/${id}/retry`, {})} />`;
   const show = useRowNodes(timeline.rows, { ready, place, context: `${place}|${busy}|${can("task_act")}|${relative}`, draw });
 
   if (!data) {
@@ -1510,8 +1556,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
             ${earlier || (data.messages_more > 0 && html`
               <button class="link-action log-earlier" type="button" onClick=${() => setLimit((now) => now + MESSAGE_WINDOW)}>Show ${Math.min(data.messages_more, MESSAGE_WINDOW)} earlier</button>`)}
             ${rowNodes}
-            ${(workingHere || selectedWaitLine) && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
-              line=${selectedWaitLine || latestProgress || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
+            ${workingHere && !selectedWaitLine && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
+              line=${latestProgress || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
             ${stoppedWork && html`<p class="status-line" role="status">Stopped. Your next message resumes the work.</p>`}
             ${!stopped && queuedHere && html`<p class="status-line" role="status">Queued for the next worker turn.</p>`}
             ${atFront && activeWs && html`
@@ -1523,16 +1569,17 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
                   <span aria-hidden="true">›</span>
                 </button>
               </div>`}
-            ${companionId != null && companionBusy && !activeWs && html`<${TypingBubble} name=${companionTitle} peer=${leadColor(companionId)}
-              line=${companionWaitLine || latestProgress || (companionDelivered ? "Working" : "Waiting")} />`}
-            ${atFront && !activeWs && frontBusy && html`<${TypingBubble} name="Front" peer=${leadColor(project)}
-              line=${frontWaitLine || latestProgress || (frontDelivered ? "Working" : "Waiting")} />`}
+            ${companionId != null && companionBusy && !companionWaitLine && html`<${TypingBubble} name=${modelShort(modelAgent) || companionTitle} peer=${leadColor(companionId)}
+              line=${latestProgress || (companionDelivered ? "Working" : "Waiting")} />`}
+            ${atFront && frontBusy && !frontWaitLine && html`<${TypingBubble} name=${modelShort(modelAgent) || projectName} peer=${leadColor(project)}
+              line=${latestProgress || (frontDelivered ? "Working" : "Waiting")} />`}
           </div>
           ${away && html`<${JumpButton} unread=${unread} onClick=${toEnd} />`}
         </div>
         ${failure && html`<p class="error chat-error" role="alert">${failure}</p>`}
         ${!can("task_act") && reservoir}
         ${!can("task_act") && pills && html`<div class="pill-bar">${pills}</div>`}
+        ${openWait && html`<${WaitLine} wait=${openWait} now=${now} onModel=${can("task_act") ? () => setModelOpen(true) : null} />`}
         ${composer}
       </div>
       ${menu}
@@ -1570,7 +1617,7 @@ function ProjectRow({ summary, project, now }) {
     : summary.active != null
       ? `Working in #${summary.active}${summary.active_title ? ` ${summary.active_title}` : ""}`
       : last
-        ? `${authorName(last.author)}: ${last.body}`
+        ? last.author?.kind === "lead" ? last.body : `${authorName(last.author)}: ${last.body}`
         : summary.workstreams || summary.queue
           ? [summary.workstreams && plural(summary.workstreams, "chat"), summary.queue && plural(summary.queue, "queued item")].filter(Boolean).join(" · ")
           : "No messages yet";

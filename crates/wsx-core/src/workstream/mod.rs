@@ -20,4 +20,4 @@ pub use coordinator::{
 };
 pub use migrate::{legacy_orchestration_session, Plan, Report, SchemaState};
 pub use model::*;
-pub use store::{Store, SCHEMA_VERSION};
+pub use store::{StateLock, Store, SCHEMA_VERSION};

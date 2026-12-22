@@ -382,6 +382,11 @@ pub fn blocked_until(account: &str, now_ms: u64) -> Option<u64> {
         .max(agent_support::sign_in_failed_until(account, now_ms))
 }
 
+/// Until when `account`'s failed sign-in holds it, if one is on record.
+pub fn sign_in_failed_until(account: &str, now_ms: u64) -> Option<u64> {
+    agent_support::sign_in_failed_until(account, now_ms)
+}
+
 /// Note that `account`'s sign-in failed, so every host skips it until the retry time returned
 /// (unix ms), and the message when the record cannot be written. Claude's token is then tried
 /// outside the boundary at once (`claude::probe_account`). ref: docs/tasks.md "Agents"

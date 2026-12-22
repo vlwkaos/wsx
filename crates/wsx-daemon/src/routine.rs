@@ -625,6 +625,9 @@ fn enqueue_agent_routine(
     let store = Store::open_existing(wsx_core::folders::state_dir())
         .map_err(|error| format!("workstream store is not migrated: {error:#}"))?;
     let now = wsx_core::workstream::migrate::now_ms();
+    let _lock = store
+        .lock(&project_id)
+        .map_err(|error| format!("cannot lock workstream state: {error:#}"))?;
     let mut state = store
         .load(&project_id)
         .map_err(|error| format!("cannot read workstream state: {error:#}"))?

@@ -135,6 +135,9 @@ impl ProjectState {
             kind: MessageKind::Chat,
             state: MessageState::Queued,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
         });
         id
     }
@@ -177,6 +180,9 @@ impl ProjectState {
             kind: MessageKind::Chat,
             state: MessageState::Queued,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
         });
         let item_id = self.enqueue_item(
             vec![message_id],
@@ -228,6 +234,9 @@ impl ProjectState {
             kind: MessageKind::Chat,
             state: MessageState::Queued,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
         });
         if let Some(c) = self.companion_mut(companion) {
             c.updated_ms = now_ms;
@@ -671,6 +680,7 @@ impl ProjectState {
                 started_ms: now_ms,
                 finished_ms: None,
                 done: false,
+                runs: 0,
             });
             ws.updated_ms = now_ms;
         }
@@ -870,6 +880,9 @@ impl ProjectState {
                 kind: MessageKind::WorkerReply,
                 state: MessageState::Answered,
                 attachments: vec![],
+                by: None,
+                stand_in: false,
+                from: None,
             });
         }
         for id in self
@@ -1076,6 +1089,9 @@ impl ProjectState {
             kind: MessageKind::Peer,
             state: MessageState::Queued,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: Some(from),
         });
         if let Conversation::Workstream(id) = to {
             let title = if requires_reply {
@@ -1168,6 +1184,9 @@ impl ProjectState {
             kind: MessageKind::SharedOut,
             state: MessageState::Queued,
             attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
         });
         if let Conversation::Workstream(id) = target {
             let title = format!("Shared from private: {}", first_line_title(selected_body));
@@ -1226,12 +1245,10 @@ impl ProjectState {
         let ws = self
             .workstream(workstream)
             .ok_or_else(|| anyhow::anyhow!("unknown workstream {workstream}"))?;
-        // A batch paused on an account wait has no live agent: switching its model ends the wait
-        // and lets the retry continue on the newly selected model.
-        ensure!(
-            ws.state != WorkstreamState::Active || ws.context.wait.is_some(),
-            "workstream {workstream} has a running batch"
-        );
+        // ^ A running batch may switch too: its host stops the turn on the old model (the web
+        // runner ends it; a host that finishes anyway records nothing, `run_batch`), and the
+        // batch runs again on the new one from its handoff. A batch paused on an account wait
+        // continues on the new model the same way.
         if ws.privacy == Privacy::Private && !provider::is_local(&next.adapter, &next.model) {
             anyhow::bail!(
                 "a private workstream only reaches local models; {} on {} is remote",

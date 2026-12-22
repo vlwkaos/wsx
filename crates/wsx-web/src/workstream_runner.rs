@@ -1,6 +1,9 @@
-//! Background host for unified workstreams: when the web server is running, pending Front
-//! messages get a lead turn and queued workstream items get a worker batch without waiting for
-//! a CLI command. One process per project runs at a time, serialized by the state file stamp.
+//! Background host for unified workstreams: when the web server is running, pending Front and
+//! epic messages get a lead turn and queued workstream items get a worker batch without waiting
+//! for a CLI command. Each turn is its own process: the Front answers while chats work, and up
+//! to `settings.lanes` chats work at once. Every process edits the state under the store lock
+//! (`Store::update`) and holds its turn's lease (`Store::try_lease`). A stop or a model switch
+//! ends the turn it concerns (`end_job`).
 
 use crate::App;
 use std::{
@@ -12,18 +15,20 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use wsx_core::workstream::{
-    Author, Conversation, ItemPlacement, ItemSource, MessageState, ProjectState, Store,
+    AgentSpec, Author, Conversation, ItemPlacement, ItemSource, MessageState, ProjectState, Store,
     WorkstreamState,
 };
 
 const SCAN: Duration = Duration::from_millis(300);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One host process the runner started: what it does, and the agent its conversation ran on
+/// when it started (a switch since then stops it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum HostJob {
     Lead,
     LeadCompanion(u64),
     Maintain,
-    Run(Option<u64>),
+    Run(u64),
 }
 
 impl HostJob {
@@ -43,52 +48,61 @@ impl HostJob {
             args.push("--companion".to_string());
             args.push(id.to_string());
         }
-        if let Self::Run(_) = self {
+        if let Self::Run(batch) = self {
             args.push("--skip-migrated".to_string());
-        }
-        if let Self::Run(Some(batch)) = self {
             args.push("--batch".to_string());
             args.push(batch.to_string());
         }
         args
     }
+
+    /// The conversation whose agent this job runs, and so whose switch stops it.
+    fn conversation(self, state: &ProjectState) -> Option<Conversation> {
+        match self {
+            Self::Lead => Some(Conversation::Front),
+            Self::LeadCompanion(id) => Some(Conversation::Companion(id)),
+            Self::Maintain => None,
+            Self::Run(batch) => state
+                .workstreams
+                .iter()
+                .find(|ws| ws.batches.iter().any(|b| b.id == batch))
+                .map(|ws| Conversation::Workstream(ws.id)),
+        }
+    }
+
+    /// What the owner reads when wsx stops this job: "the answer" or "this run".
+    fn what(self) -> &'static str {
+        match self {
+            Self::Lead | Self::LeadCompanion(_) => "the answer in progress",
+            Self::Maintain => "the cleanup",
+            Self::Run(_) => "this run",
+        }
+    }
 }
 
-fn companion_pending(state: &ProjectState) -> Option<u64> {
-    let mut pending: Vec<&wsx_core::workstream::Companion> = state
-        .companions
-        .iter()
-        .filter(|c| {
-            c.context
-                .wait
-                .as_ref()
-                .is_none_or(|w| w.until_ms <= wsx_core::workstream::migrate::now_ms())
-                && state.messages.iter().any(|m| {
-                    m.conversation == Conversation::Companion(c.id)
-                        && matches!(m.author, Author::Owner | Author::Peer { .. })
-                        && matches!(m.state, MessageState::Queued | MessageState::Delivered)
-                })
-        })
-        .collect();
-    pending.sort_by_key(|c| c.updated_ms);
-    pending.first().map(|c| c.id)
+struct Running {
+    job: HostJob,
+    child: Child,
+    conversation: Option<Conversation>,
+    agent: Option<AgentSpec>,
 }
 
-fn front_pending(state: &ProjectState) -> bool {
-    state.messages.iter().any(|message| {
-        message.conversation == Conversation::Front
-            && matches!(message.author, Author::Owner | Author::Peer { .. })
-            && matches!(
-                message.state,
-                MessageState::Queued | MessageState::Delivered
-            )
+fn pending_in(state: &ProjectState, conversation: Conversation) -> bool {
+    state.messages.iter().any(|m| {
+        m.conversation == conversation
+            && matches!(m.author, Author::Owner | Author::Peer { .. })
+            && matches!(m.state, MessageState::Queued | MessageState::Delivered)
     })
 }
 
-/// What the project's next automatic host action should be. A pending Front message runs the
-/// lead; otherwise a running batch is resumed or the next non-migrated queued item is dispatched.
-/// Legacy migrated open tasks stay visible in the queue but do not start by themselves. A
-/// persisted account wait (`ContextWait`) pauses the affected work until its reset time.
+fn waiting(wait: Option<&wsx_core::workstream::ContextWait>, now_ms: u64) -> bool {
+    wait.is_some_and(|wait| wait.until_ms > now_ms)
+}
+
+fn front_pending(state: &ProjectState) -> bool {
+    pending_in(state, Conversation::Front)
+}
+
 /// Whether queued work must wait for load: the machine's lanes are full by the load
 /// budget and the next item is neither pinned (explicit elevation) nor starvation-aged.
 /// The pinned/aged check uses the same item the scheduler would choose.
@@ -123,46 +137,53 @@ fn lane_blocked(
     }
 }
 
-fn next_job(
+/// Every host job the project needs now that does not already run (`busy`): the Front and
+/// each epic with a waiting message answer at once, beside every open batch, each in its own
+/// process, so the Front answers while chats work and up to `settings.lanes` chats work at
+/// once. A persisted account wait (`ContextWait`) pauses only its own conversation. `dispatch`:
+/// queued work may start a new batch (the runner dispatches it under the store lock).
+/// Legacy migrated items stay in the queue and start nothing by themselves.
+struct Plan {
+    jobs: Vec<HostJob>,
+    dispatch: bool,
+}
+
+fn plan(
     state: &ProjectState,
     now_ms: u64,
     gate: &wsx_core::model::workspace::TurnGate,
-) -> Option<HostJob> {
+    busy: &[HostJob],
+) -> Plan {
+    let mut jobs = Vec::new();
     if wsx_core::project_ops::project_stopped(&state.project_id) {
-        return None;
+        return Plan {
+            jobs,
+            dispatch: false,
+        };
     }
-    let front_pending = front_pending(state);
-    let front_waiting = front_pending
-        && state
-            .front_context
-            .wait
-            .as_ref()
-            .is_some_and(|wait| wait.until_ms > now_ms);
-    if front_pending && !front_waiting {
-        return Some(HostJob::Lead);
+    if front_pending(state) && !waiting(state.front_context.wait.as_ref(), now_ms) {
+        jobs.push(HostJob::Lead);
     }
-    if let Some(id) = companion_pending(state) {
-        return Some(HostJob::LeadCompanion(id));
+    for companion in &state.companions {
+        if pending_in(state, Conversation::Companion(companion.id))
+            && !waiting(companion.context.wait.as_ref(), now_ms)
+        {
+            jobs.push(HostJob::LeadCompanion(companion.id));
+        }
     }
     for id in state.active_ids() {
         let Some(active) = state.workstream(id) else {
             continue;
         };
-        if active.state != WorkstreamState::Active {
+        if active.state != WorkstreamState::Active || waiting(active.context.wait.as_ref(), now_ms)
+        {
             continue;
         }
         if let Some(batch) = active.batches.iter().rev().find(|batch| !batch.done) {
-            if active
-                .context
-                .wait
-                .as_ref()
-                .is_some_and(|wait| wait.until_ms > now_ms)
-            {
-                continue;
-            }
-            return Some(HostJob::Run(Some(batch.id)));
+            jobs.push(HostJob::Run(batch.id));
         }
     }
+    jobs.retain(|job| !busy.contains(job));
     let live_item = state.items.iter().any(|item| {
         !matches!(item.source, ItemSource::Migrated)
             && matches!(
@@ -170,18 +191,60 @@ fn next_job(
                 ItemPlacement::Backlog { .. } | ItemPlacement::Queued { .. }
             )
     });
-    if live_item && !lane_blocked(state, gate, now_ms) {
-        return Some(HostJob::Run(None));
-    }
-    // ^ Nothing to run: sweep finished worktrees so idle projects still clean up.
-    state
-        .workstreams
-        .iter()
-        .any(|ws| {
+    let dispatch = live_item && !lane_blocked(state, gate, now_ms);
+    // ^ Nothing else runs or starts: sweep finished worktrees so idle projects still clean up.
+    if jobs.is_empty()
+        && busy.is_empty()
+        && !dispatch
+        && state.workstreams.iter().any(|ws| {
             ws.worktree.is_some()
                 && wsx_core::workstream::land::worktree_cleanup_candidate(state, ws)
         })
-        .then_some(HostJob::Maintain)
+    {
+        jobs.push(HostJob::Maintain);
+    }
+    Plan { jobs, dispatch }
+}
+
+/// Start queued work: as many new batches as the lanes allow, chosen and recorded under the
+/// store lock so no other writer starts the same item. Returns the new batches.
+fn dispatch(store: &Store, scope: &crate::workstreams::Scope, now_ms: u64) -> Vec<u64> {
+    let gate_of = |state: &ProjectState| {
+        wsx_core::workstream::lanes::owner_gate(
+            state,
+            wsx_core::config::project::load_project_config(&scope.path)
+                .tasks
+                .turns,
+        )
+    };
+    let started = store.update(&scope.store, now_ms, |state| {
+        let mut started = Vec::new();
+        for _ in 0..wsx_core::workstream::MAX_LANES {
+            let gate = gate_of(state);
+            let (load, cores) = wsx_core::workstream::lanes::sample_load();
+            let budget =
+                wsx_core::workstream::lanes::lane_budget(state, &gate, load, cores, now_ms);
+            match state.dispatch_batch_excluding_migrated_with_limit(
+                now_ms,
+                budget,
+                gate.max,
+                gate.wait_secs.saturating_mul(1000),
+            ) {
+                (wsx_core::workstream::DispatchOutcome::Started { batch, .. }, _) => {
+                    started.push(batch)
+                }
+                _ => break,
+            }
+        }
+        Ok(started)
+    });
+    match started {
+        Ok(started) => started,
+        Err(error) => {
+            eprintln!("wsx web: cannot start queued work for {}: {error:#}", scope.name);
+            Vec::new()
+        }
+    }
 }
 
 /// The earliest persisted account wait that will need a rescan when it expires.
@@ -191,11 +254,17 @@ fn earliest_wake(
     gate: &wsx_core::model::workspace::TurnGate,
 ) -> Option<u64> {
     let mut waits = Vec::new();
+    let mut add = |wait: Option<&wsx_core::workstream::ContextWait>| {
+        if let Some(wait) = wait.filter(|wait| wait.until_ms > now_ms) {
+            waits.push(wait.until_ms);
+        }
+    };
     if front_pending(state) {
-        if let Some(wait) = &state.front_context.wait {
-            if wait.until_ms > now_ms {
-                waits.push(wait.until_ms);
-            }
+        add(state.front_context.wait.as_ref());
+    }
+    for companion in &state.companions {
+        if pending_in(state, Conversation::Companion(companion.id)) {
+            add(companion.context.wait.as_ref());
         }
     }
     for id in state.active_ids() {
@@ -204,11 +273,7 @@ fn earliest_wake(
         };
         if active.state == WorkstreamState::Active && active.batches.iter().any(|batch| !batch.done)
         {
-            if let Some(wait) = &active.context.wait {
-                if wait.until_ms > now_ms {
-                    waits.push(wait.until_ms);
-                }
-            }
+            add(active.context.wait.as_ref());
         }
     }
     if lane_blocked(state, gate, now_ms) {
@@ -229,6 +294,45 @@ pub fn spawn(app: Arc<App>) {
         .expect("spawn workstream host");
 }
 
+/// End a job the owner no longer wants (a stop, a model switch) and say so in its
+/// conversation. SIGKILL ends the host at once; its agent's guard (`agent::guard`) then ends
+/// the agent's tree. What the turn claimed stays open: a message waits for the next answer,
+/// a batch runs again (`Batch::runs`).
+fn end_job(store: &Store, project: &str, running: &mut Running, why: &str) {
+    let _ = running.child.kill();
+    let _ = running.child.wait();
+    let Some(conversation) = running.conversation else {
+        return;
+    };
+    let what = running.job.what();
+    let now = wsx_core::workstream::migrate::now_ms();
+    let _ = store.update(project, now, |state| {
+        state.alert(conversation, format!("{why}: stopped {what}."), now);
+        Ok(())
+    });
+}
+
+/// Why a running job must end now, if it must: the project stopped, or its conversation's
+/// model is not the one it started on.
+fn end_reason(running: &Running, state: Option<&ProjectState>, stopped: bool) -> Option<String> {
+    if stopped {
+        return Some("Stopped".into());
+    }
+    let state = state?;
+    let started_on = running.agent.as_ref()?;
+    let now_on = state.agent_of(running.conversation?)?;
+    (now_on != started_on).then(|| {
+        let again = match running.job {
+            HostJob::Run(_) => "the batch runs again on it",
+            _ => "it answers instead",
+        };
+        format!(
+            "Model switched from {} to {} ({again})",
+            started_on.model, now_on.model
+        )
+    })
+}
+
 fn observe(app: Arc<App>) {
     let exe = match std::env::current_exe() {
         Ok(path) => path,
@@ -238,31 +342,28 @@ fn observe(app: Arc<App>) {
         }
     };
     let mut stamps: HashMap<String, (SystemTime, u64)> = HashMap::new();
-    let mut running: HashMap<String, Child> = HashMap::new();
+    let mut running: HashMap<String, Vec<Running>> = HashMap::new();
     let mut wakes: HashMap<String, u64> = HashMap::new();
     let mut reported_store_error = false;
     let mut next_scan = Instant::now();
     loop {
-        let finished: Vec<(String, bool)> = running
-            .iter_mut()
-            .filter_map(|(id, child)| match child.try_wait() {
-                Ok(Some(status)) => Some((id.clone(), status.success())),
-                Ok(None) => None,
+        let mut rescan = false;
+        for (id, jobs) in running.iter_mut() {
+            jobs.retain_mut(|job| match job.child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) => {
+                    // ^ A finished turn may have queued the next step; rescan this project.
+                    stamps.remove(id);
+                    rescan = true;
+                    false
+                }
                 Err(error) => {
                     eprintln!("wsx web: workstream host for {id} wait failed: {error}");
-                    Some((id.clone(), false))
+                    false
                 }
-            })
-            .collect();
-        let mut rescan = false;
-        for (id, success) in finished {
-            running.remove(&id);
-            if success {
-                // A successful turn may have queued the next step; rescan this project now.
-                stamps.remove(&id);
-                rescan = true;
-            }
+            });
         }
+        running.retain(|_, jobs| !jobs.is_empty());
         let now_ms = wsx_core::workstream::migrate::now_ms();
         let due: Vec<String> = wakes
             .iter()
@@ -297,8 +398,15 @@ fn observe(app: Arc<App>) {
             if let Ok(snapshot) = crate::chat::snapshot(&app.client) {
                 let scopes = crate::workstreams::scopes(&snapshot, &app.site.access);
                 for scope in scopes {
-                    if running.contains_key(&scope.store) {
-                        continue;
+                    // ^ A stop ends what runs at once: the marker is its own file, so it is
+                    // read on every scan, not only when the state changes.
+                    let stopped = wsx_core::project_ops::project_stopped(&scope.store);
+                    if stopped {
+                        if let Some(jobs) = running.remove(&scope.store) {
+                            for mut job in jobs {
+                                end_job(&store, &scope.store, &mut job, "Stopped");
+                            }
+                        }
                     }
                     let Ok(path) = store.project_path(&scope.store) else {
                         continue;
@@ -317,6 +425,15 @@ fn observe(app: Arc<App>) {
                     let Ok(Some(state)) = store.load(&scope.store) else {
                         continue;
                     };
+                    if let Some(jobs) = running.get_mut(&scope.store) {
+                        jobs.retain_mut(|job| match end_reason(job, Some(&state), false) {
+                            Some(why) => {
+                                end_job(&store, &scope.store, job, &why);
+                                false
+                            }
+                            None => true,
+                        });
+                    }
                     let now_ms = wsx_core::workstream::migrate::now_ms();
                     let gate = wsx_core::workstream::lanes::owner_gate(
                         &state,
@@ -332,203 +449,51 @@ fn observe(app: Arc<App>) {
                             wakes.remove(&scope.store);
                         }
                     }
-                    let Some(job) = next_job(&state, now_ms, &gate) else {
+                    let busy: Vec<HostJob> = running
+                        .get(&scope.store)
+                        .map(|jobs| jobs.iter().map(|job| job.job).collect())
+                        .unwrap_or_default();
+                    let mut plan = plan(&state, now_ms, &gate, &busy);
+                    if plan.dispatch {
+                        plan.jobs
+                            .extend(dispatch(&store, &scope, now_ms).into_iter().map(HostJob::Run));
+                    }
+                    if plan.jobs.is_empty() {
                         continue;
-                    };
-                    let args = job.args(&scope.name);
-                    let mut command = Command::new(&exe);
-                    command
-                        .args(&args)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::inherit());
-                    match command.spawn() {
-                        Ok(child) => {
-                            running.insert(scope.store.clone(), child);
-                        }
-                        Err(error) => {
-                            eprintln!(
-                                "wsx web: cannot start workstream host for {}: {error}",
-                                scope.name
-                            );
+                    }
+                    // ^ The agent each job starts on, from the state as it is now (a dispatch
+                    // just changed it).
+                    let latest = store.load(&scope.store).ok().flatten();
+                    let latest = latest.as_ref().unwrap_or(&state);
+                    for job in plan.jobs {
+                        let conversation = job.conversation(latest);
+                        let agent = conversation.and_then(|c| latest.agent_of(c)).cloned();
+                        let mut command = Command::new(&exe);
+                        command
+                            .args(job.args(&scope.name))
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::inherit());
+                        match command.spawn() {
+                            Ok(child) => running.entry(scope.store.clone()).or_default().push(
+                                Running {
+                                    job,
+                                    child,
+                                    conversation,
+                                    agent,
+                                },
+                            ),
+                            Err(error) => {
+                                eprintln!(
+                                    "wsx web: cannot start workstream host for {}: {error}",
+                                    scope.name
+                                );
+                            }
                         }
                     }
                 }
             }
         }
         thread::sleep(SCAN);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use wsx_core::workstream::{default_agent, Privacy};
-
-    fn state_with_workstream() -> (ProjectState, u64) {
-        let mut state = ProjectState::new("p", "Project");
-        let id = state.create_workstream("Chat", "Goal", default_agent(), Privacy::Public, 1);
-        (state, id)
-    }
-
-    #[test]
-    fn queued_front_message_runs_lead_before_work() {
-        let (mut state, id) = state_with_workstream();
-        state.owner_message_front("hello", None, None, 2);
-        assert_eq!(
-            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
-            Some(HostJob::Lead)
-        );
-        assert_eq!(
-            HostJob::Lead.args("demo"),
-            vec!["workstream", "lead", "--project", "demo", "--json"]
-        );
-        let _ = id;
-    }
-
-    #[test]
-    fn running_batch_is_resumed_and_queued_items_dispatch_a_worker() {
-        let (mut state, id) = state_with_workstream();
-        state
-            .owner_message_workstream(id, "work", None, None, vec![], vec![], 2)
-            .unwrap();
-        assert_eq!(
-            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
-            Some(HostJob::Run(None))
-        );
-        assert_eq!(
-            HostJob::Run(None).args("demo"),
-            vec![
-                "workstream",
-                "run",
-                "--project",
-                "demo",
-                "--json",
-                "--skip-migrated"
-            ]
-        );
-        let (outcome, _) = state.dispatch_batch(3);
-        let batch = match outcome {
-            wsx_core::workstream::DispatchOutcome::Started { batch, .. } => batch,
-            other => panic!("expected started, got {other:?}"),
-        };
-        assert_eq!(
-            next_job(&state, 3, &wsx_core::model::workspace::TurnGate::default()),
-            Some(HostJob::Run(Some(batch)))
-        );
-        let args = HostJob::Run(Some(batch)).args("demo");
-        assert_eq!(
-            args,
-            vec![
-                "workstream",
-                "run",
-                "--project",
-                "demo",
-                "--json",
-                "--skip-migrated",
-                "--batch",
-                &batch.to_string()
-            ]
-        );
-    }
-
-    #[test]
-    fn migrated_legacy_tasks_stay_in_the_queue_without_auto_running() {
-        let (mut state, id) = state_with_workstream();
-        state
-            .owner_message_workstream(id, "old", None, None, vec![], vec![], 2)
-            .unwrap();
-        let item = state.items.last_mut().unwrap();
-        item.source = ItemSource::Migrated;
-        assert_eq!(
-            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
-            None
-        );
-    }
-    #[test]
-    fn companion_message_runs_its_lead_before_worker_queue() {
-        let (mut state, _id) = state_with_workstream();
-        let companion = state.create_companion(
-            "Epic",
-            "Big topic",
-            wsx_core::workstream::default_agent(),
-            1,
-        );
-        state
-            .owner_message_companion(companion, "talk", None, 2)
-            .unwrap();
-        assert_eq!(
-            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
-            Some(HostJob::LeadCompanion(companion))
-        );
-        assert_eq!(
-            HostJob::LeadCompanion(companion).args("demo"),
-            vec![
-                "workstream",
-                "lead",
-                "--project",
-                "demo",
-                "--json",
-                "--companion",
-                &companion.to_string()
-            ]
-        );
-    }
-
-    #[test]
-    fn maintain_runs_when_only_finished_worktrees_remain() {
-        let (mut state, id) = state_with_workstream();
-        assert_eq!(
-            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
-            None
-        );
-        let ws = state.workstream_mut(id).unwrap();
-        ws.worktree = Some(std::path::PathBuf::from("/tmp/scratch-ws"));
-        assert_eq!(
-            next_job(&state, 0, &wsx_core::model::workspace::TurnGate::default()),
-            Some(HostJob::Maintain)
-        );
-    }
-
-    #[test]
-    fn account_wait_pauses_work_until_its_reset_time() {
-        let (mut state, _id) = state_with_workstream();
-        state.owner_message_front("hello", None, None, 2);
-        state.front_context.wait = Some(wsx_core::workstream::ContextWait {
-            until_ms: 10_000,
-            reason: "limit".into(),
-        });
-        assert_eq!(
-            next_job(
-                &state,
-                5_000,
-                &wsx_core::model::workspace::TurnGate::default()
-            ),
-            None
-        );
-        assert_eq!(
-            earliest_wake(
-                &state,
-                5_000,
-                &wsx_core::model::workspace::TurnGate::default()
-            ),
-            Some(10_000)
-        );
-        assert_eq!(
-            next_job(
-                &state,
-                10_000,
-                &wsx_core::model::workspace::TurnGate::default()
-            ),
-            Some(HostJob::Lead)
-        );
-        assert_eq!(
-            earliest_wake(
-                &state,
-                10_000,
-                &wsx_core::model::workspace::TurnGate::default()
-            ),
-            None
-        );
     }
 }

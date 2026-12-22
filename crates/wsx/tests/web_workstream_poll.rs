@@ -116,6 +116,9 @@ fn a_front_poll_lists_the_newest_parked_chats_and_every_chat_its_messages_name()
         kind: MessageKind::Chat,
         state: MessageState::Answered,
         attachments: vec![],
+        by: None,
+        stand_in: false,
+        from: None,
     });
     store.save(&mut state, 300).unwrap();
     let stopped = fixture.wsx(&["project", "stop", "-p", "demo"]);
