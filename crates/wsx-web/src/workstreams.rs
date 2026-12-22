@@ -193,7 +193,7 @@ type ReadStates = Mutex<HashMap<String, (Stamp, Arc<ProjectState>)>>;
 /// A project's state as last read, while its file keeps its time and size, and that file's
 /// stamp as text. Home and every open page poll it, and a long-lived project's file is
 /// megabytes; one entry per project, replaced when the file changes.
-fn load_shared(scope: &Scope) -> Outcome<(Option<Arc<ProjectState>>, String)> {
+pub(crate) fn load_shared(scope: &Scope) -> Outcome<(Option<Arc<ProjectState>>, String)> {
     static READ: OnceLock<ReadStates> = OnceLock::new();
     let store = store()?;
     let path = store.project_path(&scope.store).map_err(internal)?;

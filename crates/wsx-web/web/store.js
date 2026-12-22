@@ -281,7 +281,7 @@ function toWorker(message) {
   const worker = globalThis.navigator?.serviceWorker;
   worker?.ready.then((registration) => registration.active?.postMessage(message)).catch(() => {});
 }
-/** @typedef {{ screen: string, id?: number, tab?: string, chat?: string, room?: string | null, task?: number, sheet?: string, item?: string, thread?: string, tray?: string, old?: boolean, file?: string, sub?: string, add?: string | null, workstream?: number }} Route */
+/** @typedef {{ screen: string, id?: number, tab?: string, chat?: string, room?: string | null, task?: number, sheet?: string, item?: string, thread?: string, tray?: string, old?: boolean, file?: string, sub?: string, add?: string | null, workstream?: number, companion?: number, epic?: boolean }} Route */
 /** @returns {Route} */
 export function parseRoute(hash) {
   const [, first = "", second, third, fourth] = hash.split("/");

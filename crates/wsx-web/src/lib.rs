@@ -23,6 +23,7 @@ mod site;
 mod terminal;
 mod theme;
 mod views;
+mod workstream_notify;
 mod workstream_runner;
 mod workstreams;
 
@@ -83,6 +84,19 @@ pub(crate) struct Page {
 }
 
 impl App {
+    /// The devices with a page open on `url` or one of `also`: a push for that place skips them.
+    pub(crate) fn showing(&self, url: &str, also: &[String]) -> Vec<String> {
+        let pages = crate::locked(&self.pages);
+        pages
+            .values()
+            .filter(|page| {
+                let shows = |place: &String| place == url || also.contains(place);
+                page.streams > 0 && page.places.iter().any(shows)
+            })
+            .map(|page| page.device.clone())
+            .collect()
+    }
+
     /// The pinned root of a granted project. The caller checked the grant.
     fn root(&self, project: &Path) -> std::io::Result<Arc<sandbox::Root>> {
         let path = std::fs::canonicalize(project)?;
@@ -176,6 +190,7 @@ pub fn serve(named: Option<&str>) -> Result<()> {
             }
             events::spawn(app.clone());
             workstream_runner::spawn(app.clone());
+            workstream_notify::spawn(app.clone());
             let sweeper = app.clone();
             tokio::spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_secs(60));

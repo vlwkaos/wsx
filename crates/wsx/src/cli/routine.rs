@@ -24,13 +24,15 @@ pub(crate) fn cmd_routine(command: RoutineCmd) -> Result<()> {
             }
             let runner = match &routine.routine.agent {
                 Some(agent) => format!(
-                    "agent{} ({} {})",
+                    "agent{} ({})",
                     agent.workstream.map_or_else(
                         || " → Front lead".to_string(),
                         |id| format!(" → workstream #{id}")
                     ),
-                    agent.adapter.as_deref().unwrap_or("target model"),
-                    agent.model.as_deref().unwrap_or("")
+                    match (&agent.adapter, &agent.model) {
+                        (Some(adapter), Some(model)) => format!("{adapter} {model}"),
+                        _ => "its own model".to_string(),
+                    }
                 ),
                 None => format_argv(&routine.routine.command),
             };
