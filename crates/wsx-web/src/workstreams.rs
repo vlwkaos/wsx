@@ -259,6 +259,27 @@ fn state_json(
     // ^ The owner's stop (`wsx project stop`): nothing runs until their next message, so the
     // page shows Stopped instead of a working or waiting state the store still records.
     value["stopped"] = Value::Bool(wsx_core::project_ops::project_stopped(&state.project_id));
+    // ^ Each conversation's context window, so the header shows how full it is (`context.window`).
+    let window = |agent: &AgentSpec| {
+        provider::for_model(&agent.adapter, &agent.model).map(|p| p.context_window)
+    };
+    value["front_context"]["window"] = json!(window(&state.settings.default_agent));
+    for (index, ws) in state.workstreams.iter().enumerate() {
+        if let Some(context) = value["workstreams"]
+            .get_mut(index)
+            .and_then(|w| w.get_mut("context"))
+        {
+            context["window"] = json!(window(&ws.agent));
+        }
+    }
+    for (index, companion) in state.companions.iter().enumerate() {
+        if let Some(context) = value["companions"]
+            .get_mut(index)
+            .and_then(|c| c.get_mut("context"))
+        {
+            context["window"] = json!(window(&companion.agent));
+        }
+    }
     // Messages store attachment hashes; the web contract wants the media entries to draw them.
     if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
         for message in messages {

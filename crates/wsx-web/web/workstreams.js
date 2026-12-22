@@ -1136,6 +1136,9 @@ function useRowNodes(rows, { ready, place, context, draw }) {
   };
 }
 
+// "950", "42k", "1.2M": a token count in the header's few characters.
+const tokensShort = (count) => count < 1000 ? String(count) : count < 1_000_000 ? `${Math.round(count / 1000)}k` : `${(count / 1_000_000).toFixed(1)}M`;
+
 function headerTitle(projectName, selected) {
   return selected ? `${projectName} · #${selected.id}` : projectName;
 }
@@ -1352,6 +1355,12 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const atFront = activeTarget == null && companionId == null;
   const lanesRunning = workstreams.filter((ws) => ws.state === "active").length;
   const lanesMax = data?.settings?.lanes ?? 2;
+  const queuedCount = items.filter((item) => ["queued", "backlog"].includes(item.placement?.kind)).length;
+  // ^ How full the open conversation's context is: tokens of its last turn over its model's window.
+  const context = selectedCompanion?.context ?? selected?.context ?? (atFront ? data?.front_context : null);
+  const contextWords = context?.tokens > 0
+    ? `${tokensShort(context.tokens)}${context.window ? `/${tokensShort(context.window)}` : ""}`
+    : "";
   const frontBusy = !stopped && atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
   const frontDelivered = atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && message.state === "delivered");
   const companionBusy = !stopped && companionId != null && (data?.messages ?? []).some((message) => message.conversation?.kind === "companion" && message.conversation?.id === companionId && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
@@ -1464,8 +1473,9 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
             ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
             <button class="bar-model" type="button" title=${`Model: ${agentWords(modelAgent) || "default"}`} aria-label=${`Model: ${agentWords(modelAgent) || "default"}. Change`}
               onClick=${() => setModelOpen(true)}>${modelShort(modelAgent) || "Model"}</button>
+            ${contextWords && html`<span class="bar-model" title=${`Context: ${context.tokens.toLocaleString()} tokens${context.window ? ` of ${context.window.toLocaleString()}` : ""}${context.turns ? ` · ${plural(context.turns, "turn")}` : ""}`}>${contextWords}</span>`}
             ${atFront && html`<button class="bar-model" type="button" aria-label=${`Work lanes: ${lanesRunning} of ${lanesMax} running. Change`}
-              title="Work lanes" onClick=${() => setLanesOpen(true)}>${lanesRunning}/${lanesMax} lanes</button>`}
+              title="Work lanes" onClick=${() => setLanesOpen(true)}>${lanesRunning}/${lanesMax} lanes${queuedCount ? ` · ${queuedCount} queued` : ""}</button>`}
           </span>
         </div>
         <div class="bar-tools">

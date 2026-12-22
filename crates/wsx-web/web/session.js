@@ -33,10 +33,15 @@ function SessionMore({ session }) {
     </${MoreMenu}>`;
 }
 
+// "84k/200k": a context's tokens over its model's window, in the header's few characters.
+const short = (count) => count < 1000 ? String(count) : count < 1_000_000 ? `${Math.round(count / 1000)}k` : `${(count / 1_000_000).toFixed(1)}M`;
+const contextWords = (tokens, window) => `${short(tokens)}${window ? `/${short(window)}` : ""}`;
+
 export function Session({ id, tab }) {
   const store = useStore();
   const tools = useRef();
   // Kept while the terminal is shown: only the chat reads the saved conversation.
+  /** @type {State<{ model: string | null, tokens: number | null, window: number | null } | null>} */
   const [model, setModel] = useState(null);
   const [finding, setFinding] = useState(false);
   const session = store.sessions.find((candidate) => candidate.id === id);
@@ -58,9 +63,13 @@ export function Session({ id, tab }) {
       <header class="bar">
         <${Back} fallback="#/" />
         <div class="bar-title">
-          <span class="bar-label">${session.label}</span>
-          <span class="bar-state" data-tone=${status.tone}>${status.key === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${status.word}</span>
-          ${model && html`<span class="bar-model" title="Model">${model}</span>`}
+          <span class="bar-name"><span class="bar-label">${session.label}</span></span>
+          <span class="bar-line">
+            <span class="bar-state" data-tone=${status.tone}>${status.key === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${status.word}</span>
+            ${session.agent?.provider && html`<span class="bar-model" title="Harness">${session.agent.provider}</span>`}
+            ${model?.model && html`<span class="bar-model" title="Model">${model.model}</span>`}
+            ${model?.tokens && html`<span class="bar-model" title=${`Context: ${model.tokens.toLocaleString()} tokens${model.window ? ` of ${model.window.toLocaleString()}` : ""}`}>${contextWords(model.tokens, model.window)}</span>`}
+          </span>
         </div>
         ${active === "chat" && html`<${FindButton} open=${finding} onClick=${() => setFinding(!finding)} />`}
         <div class="bar-tools" ref=${tools}></div>

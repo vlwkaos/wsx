@@ -184,7 +184,11 @@ export type Suggestion = { path: string, name: string, git: boolean, added: stri
 export type Suggestions = { rows: Array<Suggestion>, more: number, scanning: boolean, folder: Folder | null, };
 export type Switch = "manager" | "agents";
 export type TerminalInfo = { ligatures: boolean, };
-export type Timeline = { session: SessionView, status: string, truncated: boolean, model: string | null, items: Array<TimelineItem>, from: string | null, exchange: ExchangeView | null, queue: Array<QueuedView>, working: Working | null, question: Question | null, screen: Array<string> | null, };
+export type Timeline = { session: SessionView, status: string, truncated: boolean, model: string | null, 
+/**
+ * The context of the newest reply that reports it, in tokens, and the model's window.
+ */
+context_tokens: number | null, context_window: number | null, items: Array<TimelineItem>, from: string | null, exchange: ExchangeView | null, queue: Array<QueuedView>, working: Working | null, question: Question | null, screen: Array<string> | null, };
 export type TimelineItem = { id: string, kind: TimelineKind, at_unix_ms: number | null, text: string | null, attachments: Array<Attachment>, tool: ToolCall | null, quote: string | null, };
 export type TimelineKind = "user" | "assistant" | "tool" | "thinking" | "summary" | "notice";
 export type ToolCall = { name: string, 

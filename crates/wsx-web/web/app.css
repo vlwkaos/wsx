@@ -382,7 +382,7 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-state .typing-dot, .thread-count .typing-dot, .replying .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
 /* A chat's header: the name on one line, the lead and the state or model on the next; the lead's project list gives way first. */
-.manager .bar-title { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; line-height: 1.25; }
+.manager .bar-title, .session .bar-title { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; line-height: 1.25; }
 .bar-line { min-width: 0; display: flex; align-items: baseline; gap: var(--space-1); }
 /* ^ The lead's project list is the only part that shrinks; the state and the model keep their width, cut only when they alone outgrow the line. */
 .bar-line .bar-state, .bar-line .bar-model { flex-shrink: 0; max-width: 100%; }
@@ -397,7 +397,7 @@ button.bar-model { border: 0; padding: 0; background: none; font: inherit; font-
 /* A running deploy's words are longer than the other states: on a phone they take the second line whole. */
 .app:not([data-wide]) .manager .bar-title:has(.bar-state[data-run]) .bar-projects { display: none; }
 /* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */
-.app:not([data-wide]) .session .bar-model { display: none; }
+.bar-line .bar-state ~ .bar-model::before, .bar-line .bar-model ~ .bar-model::before { content: "· "; }
 .bar-tools { flex: 0 0 auto; display: flex; }
 /* Header: bottom (settings.js). One switch: every bar moves to the foot of its column, under the
    content and above the composer, with its rule on top. The page's own bottom inset and the

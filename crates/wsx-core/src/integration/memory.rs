@@ -102,6 +102,9 @@ pub struct Timeline {
     pub truncated: bool,
     /// The model of the newest record that names one: a reply, or a switch the person made.
     pub model: Option<String>,
+    /// The context the newest reply that reports it was given, in tokens: Claude's input, cache
+    /// read and cache write of that reply.
+    pub context_tokens: Option<u64>,
 }
 
 /// The agent's last message after one submitted input.
@@ -157,6 +160,7 @@ impl Reader {
                 items: Vec::new(),
                 truncated: status == "output_limit",
                 model: None,
+                context_tokens: None,
             },
         }
     }
@@ -581,6 +585,7 @@ fn timeline_of(loaded: Loaded, count: usize, budget: usize) -> Timeline {
         ..
     } = loaded;
     let model = nodes.iter().rev().find_map(|node| node.model.clone());
+    let context_tokens = nodes.iter().rev().find_map(|node| node.context);
     // Outcome of each call, and where the last turn starts: at the newest message
     // a person wrote. A call without a result is running only inside that turn.
     let mut results: HashMap<&str, bool> = HashMap::new();
@@ -703,6 +708,7 @@ fn timeline_of(loaded: Loaded, count: usize, budget: usize) -> Timeline {
         items,
         truncated: truncated || malformed,
         model,
+        context_tokens,
     }
 }
 
@@ -730,6 +736,7 @@ struct Node {
     meta: bool,
     steps: Vec<Step>,
     model: Option<String>,
+    context: Option<u64>,
     /// A Claude compaction boundary that kept the newest records: the ids of the first
     /// and last kept record, and of the summary they follow.
     preserved: Option<Preserved>,
@@ -865,6 +872,21 @@ fn node(provider: &str, record: &Value) -> Option<Node> {
     .and_then(Value::as_str)
     .filter(|model| !model.trim().is_empty() && !model.starts_with('<'))
     .map(|model| clean(model, 80));
+    // ^ Claude's reply carries the usage of the call that wrote it: its input is the context.
+    let context = (provider == "claude" && role == "assistant")
+        .then(|| message.get("usage"))
+        .flatten()
+        .map(|usage| {
+            [
+                "input_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ]
+            .iter()
+            .filter_map(|key| usage.get(*key).and_then(Value::as_u64))
+            .sum::<u64>()
+        })
+        .filter(|tokens| *tokens > 0);
     // A codex record has no id of its own; its payload does.
     let id = record.get(key).or_else(|| message.get("id"));
     Some(Node {
@@ -888,6 +910,7 @@ fn node(provider: &str, record: &Value) -> Option<Node> {
                 && record.get("promptSource").and_then(Value::as_str) == Some("system")),
         steps,
         model,
+        context,
         preserved,
     })
 }

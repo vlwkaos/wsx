@@ -794,8 +794,11 @@ export function Chat({ session, onModel, finding = false, onFindClose }) {
   const id = session.id;
   /** @type {State<import("../web-types/replies").Timeline | null>} */
   const [data, setData] = useState(null);
-  // ^ The model of the newest reply, or of a switch the person made, for the top row.
-  useEffect(() => { if (data?.model) onModel?.(data.model); }, [data?.model]);
+  // ^ The model of the newest reply, or of a switch the person made, and how full its context
+  // is, for the top row.
+  useEffect(() => {
+    if (data?.model || data?.context_tokens) onModel?.({ model: data.model ?? null, tokens: data.context_tokens ?? null, window: data.context_window ?? null });
+  }, [data?.model, data?.context_tokens, data?.context_window]);
   const [failure, setFailure] = useState("");
   // New items keep the reader at the end only when the reader is at the end; the chat opens
   // at its first unread reply, else where the reader left it.

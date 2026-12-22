@@ -224,3 +224,39 @@ fn a_claude_summary_shows_after_the_first_turn_that_pushes_it_out_of_the_newest_
         "{kinds:?}"
     );
 }
+
+#[test]
+fn a_claude_timeline_names_the_newest_reply_s_model_and_context() {
+    // ^ Claude Code writes each reply with the usage of the call that wrote it; the context the
+    // session header shows is the newest reply's input, cache read and cache write.
+    let fixture = Fixture::new();
+    let line = |record: serde_json::Value| format!("{record}\n");
+    let usage = |input: u64, read: u64, write: u64| serde_json::json!({"input_tokens":input,"cache_read_input_tokens":read,"cache_creation_input_tokens":write,"output_tokens":7});
+    let mut body = String::new();
+    body += &line(
+        serde_json::json!({"type":"user","uuid":"u1","parentUuid":null,"sessionId":"session",
+        "message":{"role":"user","content":"first"}}),
+    );
+    body += &line(
+        serde_json::json!({"type":"assistant","uuid":"a1","parentUuid":"u1","sessionId":"session",
+        "message":{"role":"assistant","model":"claude-old","usage":usage(3, 1_000, 500),"content":[{"type":"text","text":"one"}]}}),
+    );
+    body += &line(
+        serde_json::json!({"type":"user","uuid":"u2","parentUuid":"a1","sessionId":"session",
+        "message":{"role":"user","content":"second"}}),
+    );
+    body += &line(
+        serde_json::json!({"type":"assistant","uuid":"a2","parentUuid":"u2","sessionId":"session",
+        "message":{"role":"assistant","model":"claude-new","usage":usage(10, 40_000, 2_000),"content":[{"type":"text","text":"two"}]}}),
+    );
+    let reference = fixture.reference(&body);
+    let timeline = Reader::default().read_timeline("claude", Some(&reference), 400, 256 * 1024);
+    assert_eq!(timeline.model.as_deref(), Some("claude-new"));
+    assert_eq!(timeline.context_tokens, Some(10 + 40_000 + 2_000));
+
+    // ^ A transcript whose replies report no usage has no context to show.
+    let bare = fixture.reference(&line(serde_json::json!({"type":"assistant","uuid":"a","parentUuid":null,
+        "sessionId":"session","message":{"role":"assistant","content":[{"type":"text","text":"hi"}]}})));
+    let timeline = Reader::default().read_timeline("claude", Some(&bare), 400, 256 * 1024);
+    assert_eq!(timeline.context_tokens, None);
+}

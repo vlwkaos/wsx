@@ -539,6 +539,15 @@ impl Chat {
             model: timeline
                 .as_ref()
                 .and_then(|timeline| timeline.model.clone()),
+            context_tokens: timeline
+                .as_ref()
+                .and_then(|timeline| timeline.context_tokens),
+            context_window: timeline
+                .as_ref()
+                .and_then(|timeline| timeline.model.as_deref())
+                .zip(target.pane.agent.as_ref())
+                .and_then(|(model, agent)| wsx_core::provider::for_model(&agent.provider, model))
+                .map(|provider| provider.context_window),
             items,
             from: start.and(from).map(|(id, _)| id.to_owned()),
             exchange: exchange.as_ref().map(exchange_view),
@@ -1673,6 +1682,9 @@ pub struct Timeline {
     status: &'static str,
     truncated: bool,
     model: Option<String>,
+    /// The context of the newest reply that reports it, in tokens, and the model's window.
+    context_tokens: Option<u64>,
+    context_window: Option<u64>,
     items: Vec<TimelineItem>,
     from: Option<String>,
     exchange: Option<ExchangeView>,
