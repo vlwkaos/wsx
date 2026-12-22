@@ -70,6 +70,16 @@ impl HostJob {
         }
     }
 
+    /// The turn's lease (`Store::try_lease`) its host holds.
+    fn lease(self) -> Option<String> {
+        match self {
+            Self::Lead => Some("front".into()),
+            Self::LeadCompanion(id) => Some(format!("epic-{id}")),
+            Self::Maintain => None,
+            Self::Run(batch) => Some(format!("batch-{batch}")),
+        }
+    }
+
     /// What the owner reads when wsx stops this job: "the answer" or "this run".
     fn what(self) -> &'static str {
         match self {
@@ -161,12 +171,18 @@ fn plan(
             dispatch: false,
         };
     }
-    if front_pending(state) && !waiting(state.front_context.wait.as_ref(), now_ms) {
+    // ^ A conversation that waits on its account still gets its host when a stand-in can
+    // answer meanwhile (`stand_in::choice`); the host answers with it.
+    let answers = |wait: Option<&wsx_core::workstream::ContextWait>, agent: &AgentSpec| {
+        !waiting(wait, now_ms)
+            || wsx_core::workstream::stand_in::choice(agent, now_ms, false).is_some()
+    };
+    if front_pending(state) && answers(state.front_context.wait.as_ref(), &state.settings.default_agent) {
         jobs.push(HostJob::Lead);
     }
     for companion in &state.companions {
         if pending_in(state, Conversation::Companion(companion.id))
-            && !waiting(companion.context.wait.as_ref(), now_ms)
+            && answers(companion.context.wait.as_ref(), &companion.agent)
         {
             jobs.push(HostJob::LeadCompanion(companion.id));
         }
@@ -295,13 +311,17 @@ pub fn spawn(app: Arc<App>) {
 }
 
 /// End a job the owner no longer wants (a stop, a model switch) and say so in its
-/// conversation. SIGKILL ends the host at once; its agent's guard (`agent::guard`) then ends
-/// the agent's tree. What the turn claimed stays open: a message waits for the next answer,
-/// a batch runs again (`Batch::runs`).
+/// conversation. SIGKILL ends the host at once; then its agent's tree (the processes that carry
+/// its `WSX_AGENT_TREE` mark) is stopped here, before the job can start again, so an old agent
+/// never writes beside its successor. What the turn claimed stays open: a message waits for the
+/// next answer, a batch runs again (`Batch::started`). A host that had already ended gets
+/// no alert: its result stands.
 fn end_job(store: &Store, project: &str, running: &mut Running, why: &str) {
+    let ended = matches!(running.child.try_wait(), Ok(Some(_)));
     let _ = running.child.kill();
     let _ = running.child.wait();
-    let Some(conversation) = running.conversation else {
+    stop_agent_tree(running.child.id());
+    let Some(conversation) = running.conversation.filter(|_| !ended) else {
         return;
     };
     let what = running.job.what();
@@ -310,6 +330,28 @@ fn end_job(store: &Store, project: &str, running: &mut Running, why: &str) {
         state.alert(conversation, format!("{why}: stopped {what}."), now);
         Ok(())
     });
+}
+
+/// Stop the agents a killed host started: their tree mark is `<host pid>-<n>`.
+fn stop_agent_tree(host: u32) {
+    let mark = format!("{}={host}-", wsx_core::agent::TREE_ENV).into_bytes();
+    wsx_core::process::stop_found(
+        |_, env| env.iter().any(|var| var.starts_with(&mark)),
+        wsx_core::process::STOP_GRACE,
+    );
+}
+
+/// A stop reaches every host of the project, also one this runner did not start (a CLI run,
+/// a host left by a runner before a restart): each holds a lease with its pid.
+fn stop_lease_holders(store: &Store, project: &str) {
+    for pid in store.lease_holders(project) {
+        if pid as u32 == std::process::id() {
+            continue;
+        }
+        // SAFETY: a signal to a pid read from the project's lease file.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        stop_agent_tree(pid as u32);
+    }
 }
 
 /// Why a running job must end now, if it must: the project stopped, or its conversation's
@@ -352,9 +394,13 @@ fn observe(app: Arc<App>) {
             jobs.retain_mut(|job| match job.child.try_wait() {
                 Ok(None) => true,
                 Ok(Some(_)) => {
-                    // ^ A finished turn may have queued the next step; rescan this project.
-                    stamps.remove(id);
-                    rescan = true;
+                    // ^ A finished turn may have queued the next step; rescan this project. A
+                    // cleanup that ends changes nothing to start, and rescanning after it would
+                    // start it again at once when a worktree stays dirty.
+                    if job.job != HostJob::Maintain {
+                        stamps.remove(id);
+                        rescan = true;
+                    }
                     false
                 }
                 Err(error) => {
@@ -407,6 +453,7 @@ fn observe(app: Arc<App>) {
                                 end_job(&store, &scope.store, &mut job, "Stopped");
                             }
                         }
+                        stop_lease_holders(&store, &scope.store);
                     }
                     let Ok(path) = store.project_path(&scope.store) else {
                         continue;
@@ -466,6 +513,11 @@ fn observe(app: Arc<App>) {
                     let latest = store.load(&scope.store).ok().flatten();
                     let latest = latest.as_ref().unwrap_or(&state);
                     for job in plan.jobs {
+                        // ^ Another process runs this turn (a CLI host, one left by a runner
+                        // before a restart): leave it; its save rescans the project.
+                        if job.lease().is_some_and(|name| store.lease_held(&scope.store, &name)) {
+                            continue;
+                        }
                         let conversation = job.conversation(latest);
                         let agent = conversation.and_then(|c| latest.agent_of(c)).cloned();
                         let mut command = Command::new(&exe);

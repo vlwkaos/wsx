@@ -247,6 +247,28 @@ fn prompt(
         }
     }
     let pending_ids: Vec<u64> = pending.iter().map(|message| message.id).collect();
+    // ^ A resumed session did not see what a stand-in answered while it waited: those answers,
+    // and what they answered, so it can keep or correct them.
+    if !fresh {
+        let since = ctx_of(state, target).last_active_ms;
+        let mut said = String::new();
+        for reply in state.messages.iter().filter(|m| {
+            m.stand_in && m.conversation == target.conversation() && m.created_ms > since
+        }) {
+            if let Some(asked) = reply.reply_to.and_then(|id| state.message(id)) {
+                said.push_str(&format!("- message {}: {}\n", asked.id, clip_chars(&asked.body, 500)));
+            }
+            said.push_str(&format!(
+                "  {} answered: {}\n",
+                reply.by.as_deref().unwrap_or("a stand-in"),
+                clip_chars(&reply.body, 1_500)
+            ));
+        }
+        if !said.is_empty() {
+            out.push_str("While you waited, a stand-in answered for you (correct it in your answer when it was wrong):\n");
+            out.push_str(&said);
+        }
+    }
     if fresh {
         let digest = ctx_of(state, target).digest.trim();
         if !digest.is_empty() {
@@ -441,6 +463,119 @@ fn record_lead_error(
     Ok(())
 }
 
+/// The folder a Front's or an epic's agent works from (its skills, staged attachments).
+fn lead_folder(store: &Store, target: LeadTarget) -> Result<std::path::PathBuf> {
+    let folder = match target {
+        LeadTarget::Front => store.store_root().join("lead"),
+        LeadTarget::Companion(id) => store.store_root().join("companions").join(id.to_string()),
+    };
+    fs::create_dir_all(&folder)?;
+    let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o700));
+    Ok(folder)
+}
+
+/// One answer by a stand-in while the conversation's own model waits (`stand_in::choice`): a
+/// fresh call with no tools of its own beyond the lead's read boundary, given the digest, the
+/// recent tail and the waiting messages. Its reply is the conversation's (`stand_in`, `by`), it
+/// answers the messages, and it changes nothing else: no route or spawn, no session kept. The
+/// own model reads it at its next turn (`prompt`).
+fn stand_in_turn(
+    store: &Store,
+    (project_id, project_path): (&str, &Path),
+    target: LeadTarget,
+    (state, pending, pending_ids): (&ProjectState, &[Message], &[u64]),
+    (waiting, stand_in, wait): (&wsx_core::workstream::AgentSpec, &wsx_core::workstream::AgentSpec, &ContextWait),
+    lead_folder: &Path,
+    json: bool,
+) -> Result<()> {
+    let base = super::agent::policy(Role::Lead, &stand_in.adapter, &stand_in.model, &[]);
+    let policy = Policy::of(Trust::Untrusted, base.role, None);
+    let boundary = Boundary::manager(project_path, lead_folder, policy)?
+        .adapter(&stand_in.adapter, None)
+        .reach(&stand_in.adapter, &stand_in.model, &[])
+        .skills(Some(lead_folder));
+    let mut text = prompt(state, pending, true, target, stand_in);
+    text.push_str(&format!(
+        "\nYou stand in for {} until {} ({}). Answer the waiting messages only; your actions are not applied.\n",
+        waiting.model,
+        wsx_core::routine::local::local_stamp((wait.until_ms / 1000) as i64).unwrap_or_default(),
+        wait.reason
+    ));
+    let started = now_ms();
+    let outcome = adapter_turn(
+        &stand_in.adapter,
+        &stand_in.model,
+        &stand_in.effort,
+        project_path,
+        boundary,
+        None,
+        0,
+        &text,
+        (stand_in.adapter == "claude").then(schema),
+        &instructions(),
+        json,
+        None,
+    );
+    let finished = now_ms();
+    let outcome = match outcome {
+        Ok(outcome) if !outcome.is_error => outcome,
+        // ^ A stand-in that fails leaves the messages waiting for the own model.
+        Ok(outcome) => {
+            print_lead_waiting(json, wait)?;
+            anyhow::bail!("the stand-in {} failed: {}", stand_in.model, outcome.text);
+        }
+        Err(error) => {
+            print_lead_waiting(json, wait)?;
+            return Err(error.context(format!("the stand-in {} failed", stand_in.model)));
+        }
+    };
+    let _ = super::turn_support::spend_wait(
+        (project_id, target.conversation()),
+        &stand_in.adapter,
+        &stand_in.model,
+        &outcome.usage,
+        finished,
+    );
+    let (answer, _) = parse_plan(&outcome);
+    let reply = store.update(project_id, finished, |latest| {
+        for id in pending_ids {
+            if let Some(message) = latest.messages.iter_mut().find(|m| m.id == *id) {
+                message.state = MessageState::Answered;
+            }
+        }
+        let reply_to = (pending_ids.len() == 1).then(|| pending_ids[0]);
+        let id = latest.alloc_id();
+        latest.messages.push(Message {
+            id,
+            conversation: target.conversation(),
+            author: Author::Lead,
+            body: if answer.trim().is_empty() { "Handled.".into() } else { answer.clone() },
+            created_ms: finished,
+            thread: None,
+            reply_to,
+            kind: MessageKind::Chat,
+            state: MessageState::Answered,
+            attachments: vec![],
+            by: Some(format!("{}/{}", stand_in.adapter, stand_in.model)),
+            stand_in: true,
+            from: None,
+        });
+        Ok(id)
+    })?;
+    if json {
+        crate::runtime_util::print_json(&json!({
+            "processed": pending_ids.len(),
+            "answer": answer,
+            "reply": reply,
+            "stand_in": format!("{}/{}", stand_in.adapter, stand_in.model),
+            "started_ms": started,
+        }))?;
+    } else {
+        println!("{answer}");
+    }
+    Ok(())
+}
+
 pub(crate) fn lead_turn(
     store: &Store,
     project_id: &str,
@@ -508,14 +643,6 @@ pub(crate) fn lead_turn(
         }
         return Ok(());
     }
-    if let Some(wait) = ctx_of(&state, target)
-        .wait
-        .clone()
-        .filter(|wait| wait.until_ms > now)
-    {
-        print_lead_waiting(json, &wait)?;
-        return Ok(());
-    }
     let pending: Vec<Message> = pending_ids
         .iter()
         .filter_map(|id| state.message(*id).cloned())
@@ -527,20 +654,47 @@ pub(crate) fn lead_turn(
             .map(|c| c.agent.clone())
             .context("companion disappeared")?,
     };
-    if let Some(wait) = super::turn_support::preflight_wait(&agent.adapter, &agent.model, now) {
-        store.update(project_id, now, |latest| {
-            ctx_mut(latest, target).wait = Some(wait.clone());
-            for id in &pending_ids {
-                if let Some(message) = latest.messages.iter_mut().find(|message| message.id == *id)
-                {
-                    message.state = MessageState::Queued;
+    // ^ The model waits on its account (a wait on record, or one its account holds now): a
+    // favorite tagged `fallback` answers meanwhile (`stand_in`), else the messages wait.
+    let recorded = ctx_of(&state, target)
+        .wait
+        .clone()
+        .filter(|wait| wait.until_ms > now);
+    if let Some(wait) = recorded
+        .clone()
+        .or_else(|| super::turn_support::preflight_wait(&agent.adapter, &agent.model, now))
+    {
+        if recorded.is_none() {
+            store.update(project_id, now, |latest| {
+                ctx_mut(latest, target).wait = Some(wait.clone());
+                for id in &pending_ids {
+                    if let Some(message) =
+                        latest.messages.iter_mut().find(|message| message.id == *id)
+                    {
+                        message.state = MessageState::Queued;
+                    }
                 }
-            }
-            Ok(())
-        })?;
+                Ok(())
+            })?;
+        }
+        if let Some(stand_in) = wsx_core::workstream::stand_in::choice(&agent, now, false) {
+            let lead_folder = lead_folder(store, target)?;
+            return stand_in_turn(
+                store,
+                (project_id, project_path),
+                target,
+                (&state, &pending, &pending_ids),
+                (&agent, &stand_in, &wait),
+                &lead_folder,
+                json,
+            );
+        }
         print_lead_waiting(json, &wait)?;
         return Ok(());
     }
+    // ^ The context as this host found it: the claim below writes back only what this host
+    // changed (a renewal, a handover, a digest), never a field another writer set meanwhile.
+    let ctx_start = ctx_of(&state, target).clone();
     let decision = provider::context_decision(
         provider::for_model(&agent.adapter, &agent.model),
         ctx_of(&state, target).tokens,
@@ -571,12 +725,7 @@ pub(crate) fn lead_turn(
             prompt_text.push_str(&context);
         }
     }
-    let lead_folder = match target {
-        LeadTarget::Front => store.store_root().join("lead"),
-        LeadTarget::Companion(id) => store.store_root().join("companions").join(id.to_string()),
-    };
-    fs::create_dir_all(&lead_folder)?;
-    let _ = fs::set_permissions(&lead_folder, fs::Permissions::from_mode(0o700));
+    let lead_folder = lead_folder(store, target)?;
     let skills_note =
         super::turn_support::prepare_skills(project_id, project_name, project_path, &lead_folder)
             .unwrap_or_default();
@@ -769,11 +918,29 @@ pub(crate) fn lead_turn(
     // ^ Into the state as it is now: this host's context changes (a renewal, a switch handover,
     // a checkpoint digest) and the claim. A model switched meanwhile ends this turn unstarted.
     let ctx_here = ctx_of(&state, target).clone();
-    let started = store.update(project_id, now, |latest| {
+    let started = store.update(project_id, now_ms(), |latest| {
         if latest.agent_of(target.conversation()) != Some(&agent) {
             return Ok(false);
         }
-        *ctx_mut(latest, target) = ctx_here;
+        let ctx = ctx_mut(latest, target);
+        macro_rules! changed {
+            ($($field:ident),*) => {$(
+                if ctx_here.$field != ctx_start.$field {
+                    ctx.$field = ctx_here.$field.clone();
+                }
+            )*};
+        }
+        changed!(
+            session_id,
+            tokens,
+            session_cost_micro_usd,
+            generation,
+            digest,
+            handover_from,
+            handover_pending,
+            last_active_ms,
+            wait
+        );
         for id in &pending_ids {
             if let Some(message) = latest.messages.iter_mut().find(|message| message.id == *id) {
                 message.state = MessageState::Delivered;
@@ -839,6 +1006,19 @@ pub(crate) fn lead_turn(
                 ctx.last_active_ms = finished;
                 Ok(())
             })?;
+            // ^ The limit came in this turn: a stand-in answers now rather than at the next scan.
+            if let Some(stand_in) = wsx_core::workstream::stand_in::choice(&agent, finished, false)
+            {
+                return stand_in_turn(
+                    store,
+                    (project_id, project_path),
+                    target,
+                    (&state, &pending, &pending_ids),
+                    (&agent, &stand_in, &wait),
+                    &lead_folder,
+                    json,
+                );
+            }
             print_lead_waiting(json, &wait)?;
             return Ok(());
         }

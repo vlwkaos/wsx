@@ -748,6 +748,7 @@ pub fn say(
         }
     }
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(
         app,
         scope,
@@ -858,6 +859,7 @@ pub fn peer_message(
         }
     }
     save(&store, &mut state, now)?;
+    drop(_lock);
     let mut reply = action(
         app,
         scope,
@@ -942,6 +944,7 @@ pub fn create_workstream(
     };
     let id = state.create_workstream(title, goal, agent, privacy, now);
     save(&store, &mut state, now)?;
+    drop(_lock);
     let mut reply = action(app, scope, state, None, None, None, None, None)?;
     reply.workstream = Some(id);
     Ok(reply)
@@ -1012,6 +1015,7 @@ pub fn create_companion(
     }
     let id = state.create_companion(title, goal, agent, now);
     save(&store, &mut state, now)?;
+    drop(_lock);
     let mut reply = action(app, scope, state, None, Some(id), None, None, None)?;
     reply.workstream = Some(id);
     Ok(reply)
@@ -1108,6 +1112,7 @@ pub fn switch_model(
             .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
     };
     save(&store, &mut state, now)?;
+    drop(_lock);
     let mut reply = action(app, scope, state, view, view_companion, None, None, None)?;
     reply.workstream = outcome.workstream;
     reply.warning = outcome.warning;
@@ -1148,6 +1153,7 @@ pub fn set_lanes(
         };
     }
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(app, scope, state, view, view_companion, None, None, None)
 }
 
@@ -1600,6 +1606,7 @@ pub fn retry_proposal(
         ws.updated_ms = now;
     }
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(
         app,
         scope,
@@ -1659,6 +1666,7 @@ pub fn retry_lead_message(
         }
     }
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(
         app,
         scope,
@@ -1693,6 +1701,7 @@ pub fn route_item(
         .route_item_to_workstream(item, workstream, now)
         .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(
         app,
         scope,
@@ -1727,6 +1736,7 @@ pub fn backlog_item(
         .move_item_to_backlog(item, group, now)
         .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(
         app,
         scope,
@@ -1765,6 +1775,7 @@ pub fn pin_item(
     }
     target.updated_ms = now;
     save(&store, &mut state, now)?;
+    drop(_lock);
     action(
         app,
         scope,

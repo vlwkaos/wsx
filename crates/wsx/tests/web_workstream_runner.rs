@@ -183,3 +183,122 @@ fn a_stop_ends_the_running_answer_and_says_so() {
         "{messages:?}"
     );
 }
+
+/// The fake CLI's launches, in order: (model, first message).
+fn launches(fixture: &Fixture) -> Vec<(String, String)> {
+    let traces = fixture.traces();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut models: std::collections::HashMap<String, String> = Default::default();
+    for row in traces {
+        if row["launch"] == true {
+            models.insert(
+                row["session"].as_str().unwrap_or("").to_string(),
+                row["model"].as_str().unwrap_or("").to_string(),
+            );
+        } else if let Some(text) = row["message"].as_str() {
+            let model = models
+                .get(row["session"].as_str().unwrap_or(""))
+                .cloned()
+                .unwrap_or_default();
+            out.push((model, text.to_string()));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_chat_switched_mid_batch_runs_the_batch_again_on_the_new_model() {
+    let fixture = Fixture::with_tasks_config("  turns: { waitSeconds: 0 }\n");
+    fixture.json(&["workstream", "cutover", "--apply", "--json"]);
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let project_id = wsx_core::workspace::project_id("demo", &fixture.root.join("project"));
+    let store = Store::open_existing(fixture.root.join("state/wsx")).unwrap();
+    let mut state = ProjectState::new(project_id, "demo");
+    let chat = state.create_workstream("Parser", "work", default_agent(), Privacy::Public, 1);
+    state
+        .owner_message_workstream(chat, "change the parser WAIT worker-free", None, None, vec![], vec![], 1)
+        .unwrap();
+    store.save(&mut state, 1).unwrap();
+    let (_server, site) = serve(&fixture);
+    let project = site.project_id("demo");
+    let view = format!("?workstream={chat}");
+    until(&site, project, &view, "the batch works on opus", |_| {
+        launches(&fixture)
+            .iter()
+            .any(|(model, text)| model == "opus" && text.contains("change the parser"))
+            .then_some(())
+    });
+    let (status, _, body) = site.request(
+        "POST",
+        &format!("/api/workstreams/{project}/model"),
+        Some(&json!({ "workstream": chat, "adapter": "claude", "model": "sonnet" })),
+    );
+    assert_eq!(status, 200, "{body}");
+    until(&site, project, &view, "the switch is said in the chat", |state| {
+        state["messages"]
+            .as_array()?
+            .iter()
+            .any(|m| m["kind"] == "alert" && m["body"].as_str().unwrap_or("").contains("from opus to sonnet"))
+            .then_some(())
+    });
+    until(&site, project, &view, "the batch runs again on sonnet, told why", |_| {
+        launches(&fixture)
+            .iter()
+            .any(|(model, text)| model == "sonnet" && text.contains("stopped before it finished"))
+            .then_some(())
+    });
+    std::fs::write(fixture.root.join("project-ws-1/worker-free"), "").unwrap();
+    until(&site, project, &view, "the batch ends in a proposal", |state| {
+        state["proposals"]
+            .as_array()?
+            .iter()
+            .any(|p| p["workstream"] == chat)
+            .then_some(())
+    });
+}
+
+#[test]
+fn a_host_the_runner_did_not_start_is_left_alone_and_a_stop_still_ends_it() {
+    let fixture = Fixture::new();
+    fixture.json(&["workstream", "cutover", "--apply", "--json"]);
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let project_id = wsx_core::workspace::project_id("demo", &fixture.root.join("project"));
+    let store = Store::open_existing(fixture.root.join("state/wsx")).unwrap();
+    let mut state = ProjectState::new(project_id, "demo");
+    state.settings.lead = wsx_core::workstream::LeadSettings {
+        direct_write: true,
+        trusted: true,
+    };
+    let never = fixture.root.join("never");
+    state.owner_message_front(&format!("ponder WAIT {}", never.display()), None, None, 1);
+    store.save(&mut state, 1).unwrap();
+    // ^ A Front host started by hand, before the web server.
+    let mut cli = fixture
+        .command(std::path::Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["workstream", "lead", "--project", "demo", "--json"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while launches(&fixture).is_empty() {
+        assert!(Instant::now() < deadline, "the hand-started host never asked its agent");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let (_server, site) = serve(&fixture);
+    let project = site.project_id("demo");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(launches(&fixture).len(), 1, "the runner started a second Front turn");
+    assert!(cli.try_wait().unwrap().is_none(), "the hand-started host was ended");
+    let _ = project;
+
+    let stopped = fixture.wsx(&["project", "stop", "-p", "demo"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cli.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "a stop left the hand-started host running");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

@@ -680,7 +680,7 @@ impl ProjectState {
                 started_ms: now_ms,
                 finished_ms: None,
                 done: false,
-                runs: 0,
+                started: false,
             });
             ws.updated_ms = now_ms;
         }
@@ -1235,7 +1235,8 @@ impl ProjectState {
 
     /// Change one workstream's adapter/model. The cached conversation is kept only when the exact
     /// adapter/model pair is unchanged; any other switch returns a cache-bust warning and renews
-    /// from the stored handoff at the next batch boundary. Refuses while a batch is running.
+    /// from the stored handoff. A running batch's host stops and the batch runs again on the new
+    /// model (docs/design/unified-workstreams.md "Changes while a turn runs").
     pub fn switch_workstream_agent(
         &mut self,
         workstream: ObjectId,
@@ -1281,6 +1282,11 @@ impl ProjectState {
             &next.model,
         );
         let ws = self.workstream_mut(workstream).expect("checked");
+        if provider::account(&previous.adapter, &previous.model)
+            != provider::account(&next.adapter, &next.model)
+        {
+            ws.context.wait = None;
+        }
         let (action, generation) = if impact.preserves_cache {
             (ContextAction::Keep, ws.context.generation)
         } else {
@@ -1326,6 +1332,12 @@ impl ProjectState {
         now_ms: u64,
     ) -> (ContextAction, u32, bool, Option<String>) {
         ctx.last_active_ms = now_ms;
+        // ^ A wait belongs to the old model's account: another account answers now.
+        if provider::account(&previous.adapter, &previous.model)
+            != provider::account(&next.adapter, &next.model)
+        {
+            ctx.wait = None;
+        }
         if ctx.handover_pending && ctx.handover_from.as_ref() == Some(next) {
             ctx.handover_pending = false;
             ctx.handover_from = None;

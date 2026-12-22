@@ -1177,14 +1177,11 @@ pub(crate) fn run_batch(
         )?;
         return Ok(());
     }
-    let earlier_runs = state
+    let stopped_midway = state
         .workstream_mut(workstream_id)
         .and_then(|ws| ws.batches.iter_mut().find(|b| b.id == batch_id))
-        .map(|b| {
-            b.runs = b.runs.saturating_add(1);
-            b.runs - 1
-        })
-        .unwrap_or(0);
+        .map(|b| std::mem::replace(&mut b.started, true))
+        .unwrap_or(false);
     store.save(&mut state, now)?;
     drop(lock);
     // ^ git runs without the lock; the worktree fields go into the state as it is now.
@@ -1214,7 +1211,7 @@ pub(crate) fn run_batch(
         .cloned()
         .context("workstream disappeared")?;
     let mut prompt = prompt;
-    if earlier_runs > 0 {
+    if stopped_midway {
         prompt = format!(
             "This batch was started before and stopped before it finished (a restart, a stop or a model switch). The worktree may already hold part of the work: read `git status` and `git log {base}..HEAD` first and continue from there.\n\n{prompt}"
         );
@@ -1319,6 +1316,10 @@ pub(crate) fn run_batch(
                 if let Some(ws) = latest.workstream_mut(workstream_id) {
                     ws.context.wait = Some(wait.clone());
                     ws.updated_ms = finished;
+                    // ^ An account wait ends this run on purpose: the retry is no restart.
+                    if let Some(batch) = ws.batches.iter_mut().find(|b| b.id == batch_id) {
+                        batch.started = false;
+                    }
                 }
                 Ok(())
             })?;

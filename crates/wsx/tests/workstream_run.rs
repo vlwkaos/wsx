@@ -1140,3 +1140,77 @@ fn blocked_worker_waits_on_the_owner_with_its_question() {
         "{item}"
     );
 }
+
+#[test]
+fn a_fallback_favorite_answers_while_the_fronts_model_waits_on_its_limit() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    // ^ The owner's favorite tagged `fallback` (Settings > Models), on another account.
+    let config = env.root.join("config/config-v2.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str(
+        "[[agents]]\nname = \"spare\"\ncommand = [\"opencode\"]\nadapter = \"opencode\"\n\
+         model = \"opencode-go/deepseek-v4.1-flash\"\ntags = [\"fallback\"]\n",
+    );
+    fs::write(&config, text).unwrap();
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    state.settings.default_agent.effort = "".into();
+    state.settings.lead = wsx_core::workstream::LeadSettings {
+        direct_write: true,
+        trusted: true,
+    };
+    store.save(&mut state, 1).unwrap();
+
+    // ^ Claude's account is on its usage limit for ten minutes, as a limited turn records it.
+    let limits = env.root.join("state/workstreams/runtime/agents");
+    fs::create_dir_all(&limits).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    fs::write(
+        limits.join("claude.json"),
+        format!("{{\"since_ms\":{now},\"until_ms\":{}}}", now + 600_000),
+    )
+    .unwrap();
+    env.wsx_json(&["workstream", "say", "how far along are we", "--json"]);
+    let turn = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(turn["stand_in"], "opencode/opencode-go/deepseek-v4.1-flash", "{turn}");
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    let messages = status["messages"].as_array().unwrap();
+    assert_eq!(messages[0]["state"], "answered", "{messages:?}");
+    let reply = &messages[1];
+    assert_eq!(reply["stand_in"], true);
+    assert_eq!(reply["by"], "opencode/opencode-go/deepseek-v4.1-flash");
+    assert_eq!(reply["body"], "Lead reply from opencode.");
+    // ^ The Front's own model still waits; its session was not touched.
+    assert!(status["front_context"]["wait"]["until_ms"].as_u64().unwrap() > 0);
+
+    // ^ A later message while the limit holds goes to the stand-in too.
+    env.wsx_json(&["workstream", "say", "and the tests?", "--json"]);
+    let again = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(again["stand_in"], "opencode/opencode-go/deepseek-v4.1-flash", "{again}");
+
+    // ^ The limit is over (its account record and the Front's wait go, as at its reset): the own
+    // model's next turn is told what the stand-in said.
+    fs::remove_file(limits.join("claude.json")).unwrap();
+    let mut state = store.load(&project_id).unwrap().unwrap();
+    state.front_context.wait = None;
+    // ^ The own model's conversation from before the limit resumes (a fresh one would replay the
+    // transcript, whose LIMIT word the fake obeys again).
+    state.front_context.session_id = Some("own-session".into());
+    store.save(&mut state, 1).unwrap();
+    env.wsx_json(&["workstream", "say", "ECHO thanks", "--json"]);
+    let own = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert!(own["stand_in"].is_null(), "{own}");
+    let told = env
+        .trace()
+        .iter()
+        .filter_map(|row| row["message"].as_str().map(str::to_string))
+        .any(|text| text.contains("a stand-in answered for you") && text.contains("Lead reply from opencode."));
+    assert!(told, "the own model's turn names the stand-in's answers");
+}

@@ -13,6 +13,7 @@ pub mod lanes;
 pub mod migrate;
 pub mod model;
 pub mod scheduler;
+pub mod stand_in;
 pub mod store;
 
 pub use coordinator::{
@@ -20,4 +21,4 @@ pub use coordinator::{
 };
 pub use migrate::{legacy_orchestration_session, Plan, Report, SchemaState};
 pub use model::*;
-pub use store::{StateLock, Store, SCHEMA_VERSION};
+pub use store::{Lease, StateLock, Store, SCHEMA_VERSION};

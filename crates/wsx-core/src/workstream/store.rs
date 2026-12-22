@@ -21,6 +21,22 @@ const PROJECTS_DIR: &str = "projects";
 /// A held project write lock (`Store::lock`).
 pub struct StateLock(#[allow(dead_code)] fs::File);
 
+/// A held turn lease (`Store::try_lease`); its file goes when it is dropped, so the folder holds
+/// only the turns that run.
+pub struct Lease {
+    #[allow(dead_code)]
+    file: fs::File,
+    path: PathBuf,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        // ^ Unlinked while still locked: a host that opened it meanwhile finds it held and
+        // leaves; the next one makes a new file.
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
     state_root: PathBuf,
@@ -126,15 +142,56 @@ impl Store {
     /// A turn's lease: `name` (`front`, `epic-3`, `batch-12`) is held by one host process for
     /// the whole turn, so a second host for the same conversation or batch (a runner restarted
     /// while its children run, a CLI `run` beside the web's) sees it taken and does nothing.
-    /// None: another process holds it. Released when the process ends or drops it.
-    pub fn try_lease(&self, project_id: &str, name: &str) -> Result<Option<StateLock>> {
+    /// None: another process holds it. The file holds the holder's pid (`lease_holders`) and
+    /// goes when the lease is dropped.
+    pub fn try_lease(&self, project_id: &str, name: &str) -> Result<Option<Lease>> {
+        let path = self.lease_path(project_id, name)?;
+        let Some(mut file) = crate::fs_util::try_lock_file(&path)
+            .with_context(|| format!("cannot lock {}", path.display()))?
+        else {
+            return Ok(None);
+        };
+        let _ = file.set_len(0);
+        let _ = write!(file, "{}", std::process::id());
+        Ok(Some(Lease { file, path }))
+    }
+
+    /// Whether another process holds the lease `name` now.
+    pub fn lease_held(&self, project_id: &str, name: &str) -> bool {
+        match self.lease_path(project_id, name) {
+            Ok(path) if path.exists() => {
+                matches!(crate::fs_util::try_lock_file(&path), Ok(None))
+            }
+            _ => false,
+        }
+    }
+
+    /// The pids of the processes that hold one of the project's leases now: the hosts of its
+    /// running turns, whoever started them.
+    pub fn lease_holders(&self, project_id: &str) -> Vec<libc::pid_t> {
+        let Ok(folder) = self.lease_path(project_id, "x").map(|p| p.with_file_name("")) else {
+            return Vec::new();
+        };
+        let Ok(entries) = fs::read_dir(&folder) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !matches!(crate::fs_util::try_lock_file(&path), Ok(None)) {
+                    return None;
+                }
+                fs::read_to_string(&path).ok()?.trim().parse().ok()
+            })
+            .collect()
+    }
+
+    fn lease_path(&self, project_id: &str, name: &str) -> Result<PathBuf> {
         ensure_safe_project_id(project_id)?;
         let folder = self.store_root().join("leases").join(project_id);
         ensure_private_dir(&folder)?;
-        let path = folder.join(format!("{name}.lease"));
-        let file = crate::fs_util::try_lock_file(&path)
-            .with_context(|| format!("cannot lock {}", path.display()))?;
-        Ok(file.map(StateLock))
+        Ok(folder.join(format!("{name}.lease")))
     }
 
     /// Load, change and save one existing project under its lock (`lock`).

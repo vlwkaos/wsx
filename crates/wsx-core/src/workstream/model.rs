@@ -321,14 +321,11 @@ pub struct Batch {
     pub finished_ms: Option<u64>,
     #[serde(default)]
     pub done: bool,
-    /// How many times a host started this batch. Above one, the batch was stopped before it
-    /// finished (a restart, a model switch, a stop) and its worktree may hold part of the work.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub runs: u32,
-}
-
-fn is_zero(value: &u32) -> bool {
-    *value == 0
+    /// A host started this batch and has not ended it (it ends at completion or at an account
+    /// wait). Found set at a start, the batch was stopped midway (a restart, a model switch, a
+    /// stop) and its worktree may hold part of the work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub started: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
