@@ -156,11 +156,16 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
         .mode(0o700)
         .create(dir)?;
     let metadata = fs::symlink_metadata(dir)?;
-    if metadata.file_type().is_symlink()
-        || !metadata.is_dir()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o077 != 0
-    {
+    let own = !metadata.file_type().is_symlink()
+        && metadata.is_dir()
+        && metadata.uid() == unsafe { libc::geteuid() };
+    // ^ The owner's own folder that an older wsx or another tool made with the umask's group
+    // and other bits: take them away rather than refuse it (only the owner could have made it).
+    if own && metadata.mode() & 0o077 != 0 {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        return Ok(());
+    }
+    if !own {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("unsafe wsx state directory {}", dir.display()),

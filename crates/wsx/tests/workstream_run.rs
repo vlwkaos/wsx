@@ -1214,3 +1214,38 @@ fn a_fallback_favorite_answers_while_the_fronts_model_waits_on_its_limit() {
         .any(|text| text.contains("a stand-in answered for you") && text.contains("Lead reply from opencode."));
     assert!(told, "the own model's turn names the stand-in's answers");
 }
+
+#[test]
+fn a_worker_folder_made_group_readable_before_is_tightened_not_refused() {
+    let env = Env::new();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    // ^ As an older wsx left it on the owner's Mac: the umask's 0755.
+    let folder = env
+        .root
+        .join("state/workstreams/runtime")
+        .join(&project_id)
+        .join("agent");
+    fs::create_dir_all(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.model = "fake-model".into();
+    let ws = state.create_workstream(
+        "Work",
+        "work",
+        state.settings.default_agent.clone(),
+        wsx_core::workstream::Privacy::Public,
+        1,
+    );
+    state
+        .owner_message_workstream(ws, "do the work", None, None, vec![], vec![], 2)
+        .unwrap();
+    store.save(&mut state, 2).unwrap();
+    let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let mode = fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+    let status = env.wsx_json(&["workstream", "status", "--json"]);
+    assert_ne!(status["proposals"][0]["state"], "failed", "{status}");
+}

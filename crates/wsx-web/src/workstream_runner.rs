@@ -393,11 +393,12 @@ fn observe(app: Arc<App>) {
         for (id, jobs) in running.iter_mut() {
             jobs.retain_mut(|job| match job.child.try_wait() {
                 Ok(None) => true,
-                Ok(Some(_)) => {
-                    // ^ A finished turn may have queued the next step; rescan this project. A
-                    // cleanup that ends changes nothing to start, and rescanning after it would
-                    // start it again at once when a worktree stays dirty.
-                    if job.job != HostJob::Maintain {
+                Ok(Some(status)) => {
+                    // ^ A turn that ended well may have queued the next step; rescan this
+                    // project. A host that failed waits for the next change (a failure that
+                    // repeats must not restart every scan), and a cleanup that ends changes
+                    // nothing to start.
+                    if status.success() && job.job != HostJob::Maintain {
                         stamps.remove(id);
                         rescan = true;
                     }
