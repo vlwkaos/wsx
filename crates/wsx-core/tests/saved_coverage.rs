@@ -77,6 +77,11 @@ const OTHER: &[(&str, usize, &str)] = &[
         "skill versions: no row yet",
     ),
     (
+        "wsx-core/src/usage.rs",
+        1,
+        "usage.jsonl, an appended log, rewritten to its bound: no row yet",
+    ),
+    (
         "wsx-daemon/src/routine.rs",
         1,
         "a routine run's result.json: no row yet",

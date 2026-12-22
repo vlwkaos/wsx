@@ -960,6 +960,8 @@ fn run_turn(
         json,
         Some(&recorder),
     )?;
+    // ^ When the turn ended: the host's checks below can take minutes.
+    let finished = now_ms();
     let parsed = parse_worker_result(&outcome, worktree);
     // ^ Host-run checks gate the proposal (docs/tasks.md "Checks"): when the project configures
     // checks, they replace the worker's self-reported ones, and a failure fails the batch with
@@ -980,10 +982,14 @@ fn run_turn(
         super::turn_support::turn_wait(&ws.agent.adapter, &ws.agent.model, &outcome, now_ms())
             .or_else(|| {
                 super::turn_support::spend_wait(
+                    (
+                        project_id,
+                        wsx_core::workstream::Conversation::Workstream(ws.id),
+                    ),
                     &ws.agent.adapter,
                     &ws.agent.model,
                     &outcome.usage,
-                    now_ms(),
+                    finished,
                 )
             });
     let blocked = parsed.blocked.clone();

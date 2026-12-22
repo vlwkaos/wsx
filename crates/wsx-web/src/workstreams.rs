@@ -595,6 +595,23 @@ pub fn summaries(app: &App) -> Outcome<Vec<WorkstreamProjectSummary>> {
     Ok(summaries)
 }
 
+/// Settings > Usage: every granted project's usage ledger summed over `filter`, with Claude's
+/// limit windows (`wsx_core::usage::report`). ref: docs/web-client-tasks.md "Usage"
+pub fn usage(app: &App, filter: &wsx_core::usage::Filter) -> Outcome<wsx_core::usage::Report> {
+    let snapshot = chat::snapshot(&app.client)?;
+    let mut projects = Vec::new();
+    for scope in scopes(&snapshot, &app.site.access) {
+        // ^ A ledger that does not read (a link, a permission) leaves its project out, not the page.
+        match wsx_core::usage::Ledger::project(&scope.store).and_then(|ledger| ledger.turns()) {
+            Ok(turns) => projects.push((scope.name, turns)),
+            Err(error) => eprintln!("wsx web: usage of {}: {error:#}", scope.name),
+        }
+    }
+    let now = wsx_core::workspace::now_unix_ms();
+    let limits = wsx_core::usage::claude_limits(now).into_iter().collect();
+    Ok(wsx_core::usage::report(&projects, now, filter, limits))
+}
+
 fn check_text(text: &str) -> Outcome<&str> {
     if text.trim().is_empty() {
         return Err(Fault::new(400, "empty_message", "message text is empty"));

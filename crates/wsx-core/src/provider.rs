@@ -183,6 +183,30 @@ pub fn account(adapter: &str, model: &str) -> String {
     }
 }
 
+/// Whose plan or key pays for a turn, as the Usage screen splits spend: `account` without the
+/// adapter, so one provider key (`opencode-go` through Pi or OpenCode) is one subscription.
+pub fn subscription(adapter: &str, model: &str) -> String {
+    match model.split_once('/') {
+        Some((provider, _)) if adapter != "claude" => provider.to_string(),
+        _ => adapter.to_string(),
+    }
+}
+
+/// A subscription's name on screen.
+pub fn subscription_label(id: &str) -> String {
+    match id {
+        "claude" => "Claude",
+        "anthropic" => "Anthropic API",
+        "openai" => "OpenAI",
+        "opencode-go" => "OpenCode Go",
+        "opencode" => "OpenCode",
+        "openrouter" => "OpenRouter",
+        "pi" => "Pi",
+        other => other,
+    }
+    .to_string()
+}
+
 /// Whether a model is known to run off this Mac. Custom/unrecognized providers are treated as
 /// remote here; the local floor keeps its own loopback check.
 pub fn is_remote(adapter: &str, model: &str) -> bool {

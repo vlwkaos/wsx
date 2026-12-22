@@ -632,6 +632,7 @@ pub(crate) fn lead_turn(
                 );
                 if let Ok(outcome) = checkpoint {
                     let _ = super::turn_support::spend_wait(
+                        (project_id, target.conversation()),
                         &old_agent.adapter,
                         &old_agent.model,
                         &outcome.usage,
@@ -702,6 +703,7 @@ pub(crate) fn lead_turn(
         );
         if let Ok(outcome) = checkpoint {
             let _ = super::turn_support::spend_wait(
+                (project_id, target.conversation()),
                 &agent.adapter,
                 &agent.model,
                 &outcome.usage,
@@ -774,7 +776,13 @@ pub(crate) fn lead_turn(
     let finished = now_ms();
     let wait = super::turn_support::turn_wait(&agent.adapter, &agent.model, &outcome, finished)
         .or_else(|| {
-            super::turn_support::spend_wait(&agent.adapter, &agent.model, &outcome.usage, finished)
+            super::turn_support::spend_wait(
+                (project_id, target.conversation()),
+                &agent.adapter,
+                &agent.model,
+                &outcome.usage,
+                finished,
+            )
         });
     if outcome.is_error {
         if let Some(wait) = wait {

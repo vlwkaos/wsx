@@ -88,6 +88,7 @@ pub(crate) fn routes() -> Table {
         .post("/api/chat/{session}/queue/{id}/retry", queue_edit)
         .post("/api/chat/{session}/queue/{id}/steer", queue_steer)
         .get("/api/workstreams", ws_projects)
+        .get("/api/usage", usage)
         .get("/api/workstreams/{project}", ws_overview)
         .get("/api/workstreams/{project}/models", ws_models)
         .get("/api/workstreams/{project}/skills", ws_skills)
@@ -2494,6 +2495,15 @@ async fn ws_projects(
         })
     })
     .map(Json)
+}
+
+async fn usage(
+    State(app): State<Shared>,
+    Paired(_): Paired,
+    Query(filter): Query<wsx_core::usage::Filter>,
+) -> Outcome<Json<wsx_core::usage::Report>> {
+    tasks_allowed(&app, false)?;
+    blocking(|| crate::workstreams::usage(&app, &filter)).map(Json)
 }
 
 #[derive(Deserialize, Default)]

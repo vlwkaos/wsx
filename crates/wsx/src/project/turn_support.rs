@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use wsx_core::agent::{LimitSource, TurnUsage};
 use wsx_core::memory::start::{self as memory_start, Start};
-use wsx_core::workstream::ContextWait;
+use wsx_core::usage::Role;
+use wsx_core::workstream::{ContextWait, Conversation};
 
 /// The OpenCode Zen/Go credential from the owner's `opencode` CLI login. The CLI stores an OAuth
 /// device credential in its own database; `opencode auth export opencode` is the official way to
@@ -142,14 +143,47 @@ pub(crate) fn turn_wait(
     None
 }
 
-/// Record a turn's cost on its account. Past the daily budget the returned wait holds the next
-/// turn until the budget resets (midnight); the account file was already marked limited.
+/// Record a turn's cost: a line in its project's usage ledger (`wsx_core::usage`, the web's
+/// Usage screen) and its spend on its account. Past the daily budget the returned wait holds the
+/// next turn until the budget resets (midnight); the account file was already marked limited.
 pub(crate) fn spend_wait(
+    (project_id, conversation): (&str, Conversation),
     adapter: &str,
     model: &str,
     usage: &TurnUsage,
     now: u64,
 ) -> Option<ContextWait> {
+    // ^ Every turn, also one that cost nothing (a local model) or reported no tokens.
+    let (role, workstream, companion) = match conversation {
+        Conversation::Front => (Role::Lead, None, None),
+        Conversation::Companion(id) => (Role::Lead, None, Some(id)),
+        Conversation::Workstream(id) => (Role::Worker, Some(id), None),
+    };
+    let turn = wsx_core::usage::Turn {
+        at_ms: now,
+        role,
+        workstream,
+        companion,
+        adapter: adapter.to_string(),
+        // ^ The model the adapter reports (`claude-opus-5-5` for `opus`); the subscription
+        // comes from the configured `provider/model`, which Pi's report drops.
+        model: if usage.model.is_empty() {
+            model.to_string()
+        } else {
+            usage.model.clone()
+        },
+        subscription: wsx_core::provider::subscription(adapter, model),
+        cost_micro_usd: usage.cost_micro_usd,
+        input_tokens: usage.input_tokens,
+        cache_read_tokens: usage.cache_read_tokens,
+        cache_creation_tokens: usage.cache_creation_tokens,
+        output_tokens: usage.output_tokens,
+    };
+    if let Err(error) =
+        wsx_core::usage::Ledger::project(project_id).and_then(|ledger| ledger.record(&turn, now))
+    {
+        eprintln!("wsx: cannot record the turn's usage: {error:#}");
+    }
     if usage.cost_micro_usd == 0 {
         return None;
     }

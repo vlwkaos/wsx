@@ -36,5 +36,6 @@ pub mod session_news;
 pub mod skill;
 pub mod stale;
 pub mod text;
+pub mod usage;
 pub mod workspace;
 pub mod workstream;

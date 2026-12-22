@@ -1367,66 +1367,6 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .timeline-list { list-style: none; margin: 0; padding: 0 var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--font-size-sm); }
 .timeline-list li { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-3); }
 .timeline-what { font-weight: var(--font-weight-medium); }
-/* One task's token use and cost (usage.js); then Settings > Usage. */
-.task-usage { padding-inline: var(--space-4); font-variant-numeric: tabular-nums; }
-.usage { padding: var(--space-3) var(--space-4) var(--space-4); }
-/* The cost per day: one stacked bar per row, one scale (usage.js). Fixed gaps of 2 px keep
-   neighbor colors apart. */
-.usage i[data-part="build"] { background: var(--color-series-1); }
-.usage i[data-part="plan"] { background: var(--color-series-2); }
-.usage i[data-part="context"] { background: var(--color-series-3); }
-.usage i[data-part="review"] { background: var(--color-series-4); }
-.usage i[data-part="memo"] { background: var(--color-series-5); }
-.usage i[data-part="other"] { background: var(--color-series-6); }
-.usage i[data-part="manager"] { background: var(--color-series-7); }
-/* The token kinds reuse the first four series colors; a day's bar keeps each kind 4 px wide at least. */
-.usage i[data-part="input"] { background: var(--color-series-1); }
-.usage i[data-part="cache_read"] { background: var(--color-series-2); }
-.usage i[data-part="cache_write"] { background: var(--color-series-3); }
-.usage i[data-part="output"] { background: var(--color-series-4); }
-.usage-chart[data-chart="tokens"] .usage-bar i { min-width: var(--space-1); }
-.usage-chart[data-chart="tokens"] :is(.usage-total, .usage-day) { grid-template-columns: calc(var(--space-4) * 4) minmax(0, 1fr) calc(var(--space-4) * 3) calc(var(--space-4) * 2.5); }
-.usage-rate { text-align: right; color: var(--color-muted); font-variant-numeric: tabular-nums; }
-/* The Cost / Tokens / Projects tabs over one panel (usage.js). */
-.usage-view { margin-bottom: var(--space-2); }
-/* Hook: .subtabs — a screen's routed sections (Settings: General, UI, Usage), as the chart switch. */
-.subtabs { margin: 0 var(--space-4) var(--space-2); }
-.usage-total { display: grid; grid-template-columns: calc(var(--space-4) * 4) minmax(0, 1fr) calc(var(--space-4) * 4.5); align-items: center; gap: var(--space-2); min-height: var(--size-control); font-weight: var(--font-weight-medium); }
-.usage-amount { color: var(--color-text); font-variant-numeric: tabular-nums; }
-/* The limit state above the filters (usage.js Limits): a meter per window, its text over a thin track. */
-.usage-limits { max-width: calc(var(--space-4) * 30); margin-bottom: var(--space-3); }
-.usage-meter { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-1) var(--space-2); padding: var(--space-1) 0; }
-.usage-meter[data-tone] { color: inherit; }
-.usage-meter-resets { color: var(--color-muted); font-size: var(--font-size-sm); }
-.usage-meter-used { text-align: right; font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
-.usage-meter[data-tone="attention"] .usage-meter-used { color: var(--color-attention); }
-.usage-meter[data-tone="danger"] .usage-meter-used { color: var(--color-danger); }
-.usage-meter-track { grid-column: 1 / -1; display: block; height: var(--space-2); border-radius: var(--radius-key); background: var(--color-raised); overflow: hidden; }
-.usage-meter-track i { display: block; height: 100%; background: var(--color-accent); }
-.usage-meter[data-tone="attention"] i { background: var(--color-attention); }
-.usage-meter[data-tone="danger"] i { background: var(--color-danger); }
-/* The filters over the tabs (usage.js): period, hands, agent. */
-.usage-filters { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
-.usage-filter { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; flex: 1 1 0; font-size: var(--font-size-sm); color: var(--color-muted); }
-.usage-filter select { min-width: 0; min-height: var(--size-control); padding: 0 var(--space-2); border: var(--border-width) solid var(--color-hairline); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); }
-.usage-tokens { margin-bottom: var(--space-4); }
-.usage-as-of { padding-inline: 0; color: var(--color-muted); }
-.usage-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-3); padding: 0; list-style: none; color: var(--color-muted); font-size: var(--font-size-sm); }
-.usage-legend li, .usage-parts dt { display: flex; align-items: center; gap: var(--space-1); }
-.usage-legend i, .usage-parts dt i { width: var(--space-3); height: var(--space-3); border-radius: var(--radius-key); flex: none; }
-.usage-days { margin: 0 0 var(--space-4); padding: 0; list-style: none; }
-.usage-day { display: grid; grid-template-columns: calc(var(--space-4) * 4) minmax(0, 1fr) calc(var(--space-4) * 4.5); align-items: center; gap: var(--space-2); width: 100%; min-height: var(--size-control); padding: 0; border: 0; background: none; color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
-.usage-day:disabled { color: var(--color-faint); cursor: default; opacity: 1; }
-.usage-date { color: var(--color-muted); white-space: nowrap; }
-.usage-day:disabled .usage-date { color: inherit; }
-.usage-track { display: block; min-width: 0; }
-.usage-bar { display: flex; gap: calc(var(--space-1) / 2); height: var(--space-3); min-width: calc(var(--space-1) / 2); overflow: hidden; border-radius: var(--radius-key); }
-.usage-bar i { flex: 1 1 0; min-width: var(--border-width); }
-.usage-day:not(:disabled) .usage-cost { font-weight: var(--font-weight-medium); }
-.usage-cost { text-align: right; font-variant-numeric: tabular-nums; }
-.usage-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-4) * 9), 1fr)); gap: var(--space-1) var(--space-4); margin: 0 0 var(--space-3); padding-left: calc(calc(var(--space-4) * 4) + var(--space-2)); font-size: var(--font-size-sm); }
-.usage-parts > div { display: flex; justify-content: space-between; gap: var(--space-2); }
-.usage-parts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .timeline-more { grid-column: 2; color: var(--color-muted); overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 /* The messages to the worker, as bubbles. */
 .task-talk { padding: var(--space-4) var(--space-4) 0; display: flex; flex-direction: column; gap: var(--space-3); }
@@ -1496,6 +1436,54 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .secret-log li { padding-block: var(--space-1); }
 /* A pair of choices (settings.js Segmented): the chart switch's look over native radios, which stay the whole hit area. */
 .settings .segmented { margin-inline: var(--space-4); }
+/* Hook: .subtabs — a screen's routed sections (Settings: General, UI, Usage), as the chart switch. */
+.subtabs { margin: 0 var(--space-4) var(--space-2); }
+/* Hook: .usage — Settings > Usage (usage.js): the subscription choice, Claude's limit meters, the
+   period and measure choices, the totals, one stacked bar per day by model, then the tables. */
+.usage { display: flex; flex-direction: column; gap: var(--space-3); max-width: calc(var(--space-4) * 40); padding: var(--space-3) var(--space-4) var(--space-4); }
+.usage .segmented { margin-inline: 0; align-self: flex-start; }
+.usage .note { padding: 0; color: var(--color-muted); }
+.usage-choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.usage i[data-series="1"] { background: var(--color-series-1); }
+.usage i[data-series="2"] { background: var(--color-series-2); }
+.usage i[data-series="3"] { background: var(--color-series-3); }
+.usage i[data-series="4"] { background: var(--color-series-4); }
+.usage i[data-series="5"] { background: var(--color-series-5); }
+.usage i[data-series="6"] { background: var(--color-series-6); }
+.usage i[data-series="7"] { background: var(--color-series-7); }
+/* Claude's limit windows: a meter per window, its text over a thin track. */
+.usage-limits { display: flex; flex-direction: column; gap: var(--space-1); }
+.usage-meter { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.usage-meter[data-tone] { color: inherit; }
+.usage-meter-resets { color: var(--color-muted); font-size: var(--font-size-sm); }
+.usage-meter-used { text-align: right; font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums; }
+.usage-meter-track { grid-column: 1 / -1; display: block; height: var(--space-2); border-radius: var(--radius-key); background: var(--color-raised); overflow: hidden; }
+.usage-meter-track i { display: block; height: 100%; background: var(--color-accent); }
+.usage-meter[data-tone="attention"] .usage-meter-used { color: var(--color-attention); }
+.usage-meter[data-tone="danger"] .usage-meter-used { color: var(--color-danger); }
+.usage-meter[data-tone="attention"] i { background: var(--color-attention); }
+.usage-meter[data-tone="danger"] i { background: var(--color-danger); }
+/* The totals: four figures in one row, two by two on a narrow phone. */
+.usage-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-4) * 4.5), 1fr)); gap: var(--space-2); margin: 0; }
+.usage-totals dt { color: var(--color-muted); font-size: var(--font-size-sm); }
+.usage-totals dd { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
+.usage-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; color: var(--color-muted); font-size: var(--font-size-sm); }
+.usage-legend li { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.usage-name { overflow-wrap: anywhere; }
+.usage-amount { color: var(--color-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-legend i { width: var(--space-3); height: var(--space-3); border-radius: var(--radius-key); flex: none; }
+/* One row per day on one scale: the date, the stacked bar, the amount. Fixed gaps of 1 px keep
+   each part apart. */
+.usage-days { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-1); }
+.usage-day { display: grid; grid-template-columns: calc(var(--space-4) * 3.5) minmax(0, 1fr) calc(var(--space-4) * 4.5); align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); }
+.usage-day[data-empty] { color: var(--color-faint); }
+.usage-date { color: var(--color-muted); white-space: nowrap; }
+.usage-track { display: block; min-width: 0; }
+.usage-bar { display: flex; gap: var(--border-width); height: var(--space-3); min-width: var(--border-width); overflow: hidden; border-radius: var(--radius-key); }
+.usage-bar i { flex: 1 1 0; min-width: var(--border-width); }
+.usage-cost { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-model { display: block; overflow-wrap: anywhere; }
+.usage-harness { display: block; color: var(--color-muted); font-weight: normal; }
 .segment { position: relative; flex: 1 1 0; }
 .segment input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .segment:has(input:focus-visible) { outline: var(--focus-width) solid var(--color-accent); outline-offset: var(--focus-width); }

@@ -263,7 +263,7 @@ def main():
         ("web api/machine", lambda: timed(site, "/api/machine"), False),
         ("web projects/suggest", lambda: timed(site, "/api/projects/suggest?q=bench"), False),
         ("web project panels", lambda: timed(site, f"/api/projects/{project}/panels"), False),
-        ("web tasks/usage (all projects)", lambda: timed(site, "/api/tasks/usage"), False),
+        ("web usage (all projects)", lambda: timed(site, "/api/usage"), False),
         ("web tasks/agents", lambda: timed(site, "/api/tasks/agents"), False),
         ("web chat/host", lambda: timed(site, base + "/chat/host"), False),
         ("web chat/changes (private copy)", lambda: timed(site, base + "/chat/changes"), False),

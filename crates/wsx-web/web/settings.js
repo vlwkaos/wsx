@@ -1,10 +1,11 @@
-// Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Secrets.
+// Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage, Secrets.
 // The settings here are kept per device, except the reminder, which is the owner's (their config file).
 import { api, messageOf } from "./api.js";
 import { html, useEffect, useNow, useState } from "./lib.js";
 import { can, forgetSnapshot, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
 import { Secrets } from "./secrets.js";
+import { Usage } from "./usage.js";
 
 // The switches of this device (docs/web-client.md "Notifications").
 /** @type {[import("../web-types/replies").Switch, string, string, string?][]} */
@@ -296,10 +297,10 @@ function General() {
 `;
 }
 
-// ^ #/settings/<sub>: General is the bare route. Secrets
+// ^ #/settings/<sub>: General is the bare route. Usage needs task_view, as its route does; Secrets
 // either secrets capability (docs/secrets.md "Web").
 /** @type {[string, string, string[]?][]} */
-const SUBS = [["general", "General"], ["ui", "UI"], ["secrets", "Secrets", ["secrets_read", "secrets_write"]]];
+const SUBS = [["general", "General"], ["ui", "UI"], ["usage", "Usage", ["task_view"]], ["secrets", "Secrets", ["secrets_read", "secrets_write"]]];
 export function Settings({ sub, add }) {
   const subs = SUBS.filter(([, , needs]) => !needs || needs.some(can));
   const current = subs.find(([name]) => name === sub)?.[0] ?? "general";
@@ -313,7 +314,7 @@ export function Settings({ sub, add }) {
         })}
       </nav>
       <div class="scroll settings">
-        ${current === "general" ? html`<${General} />` : current === "ui" ? html`<${Interface} />` : html`<${Secrets} add=${add} />`}
+        ${current === "general" ? html`<${General} />` : current === "ui" ? html`<${Interface} />` : current === "usage" ? html`<${Usage} />` : html`<${Secrets} add=${add} />`}
       </div>
     </div>`;
 }

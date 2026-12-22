@@ -69,6 +69,16 @@ export type HistoryChanged = { session_id: number, };
 export type Item = { "kind": "gauge", label: string, used: Num, total: Num, unit: string | null, level: Level | null, } | { "kind": "stat", label: string, value: string, note: string | null, level: Level | null, } | { "kind": "table", columns: Array<string>, rows: Array<Array<string>>, links?: Array<Link>, } | { "kind": "list", items: Array<string>, level: Level | null, links?: Array<Link>, } | { "kind": "cards", title: string | null, items: Array<Card>, };
 export type Kind = "image" | "video" | "audio";
 export type Level = "ok" | "warn" | "bad";
+export type LimitState = { subscription: string, as_of_ms: number, status: string, windows: Array<LimitWindow>, };
+export type LimitWindow = { 
+/**
+ * `five_hour`, `seven_day`, or another kind Claude names.
+ */
+kind: string, status: string, 
+/**
+ * 0 to 1, when Claude says.
+ */
+utilization: number | null, resets_ms: number, };
 export type Link = { 
 /**
  * A table's row; a list's entry.
@@ -147,6 +157,7 @@ run: PanelRun,
  */
 age_ms: number, running: boolean, };
 export type ProjectAdded = { added: string, };
+export type ProjectCost = { name: string, cost_micro_usd: number, };
 export type ProjectId = number;
 export type ProjectRef = { id: ProjectId, name: string, };
 export type ProjectRemoved = { removed: number, halted: number, };
@@ -180,6 +191,7 @@ export type SiteInfo = { id: string, name: string, panels: Array<Panel>, capabil
 export type SkillOption = { name: string, description: string, project: boolean, };
 export type Started = { session_id: number, };
 export type Submitted = { queued: QueuedView, exchange: ExchangeView | null, } | { ok: boolean, };
+export type SubscriptionTab = { id: string, label: string, };
 export type Suggestion = { path: string, name: string, git: boolean, added: string | null, };
 export type Suggestions = { rows: Array<Suggestion>, more: number, scanning: boolean, folder: Folder | null, };
 export type Switch = "manager" | "agents";
@@ -197,6 +209,35 @@ export type ToolCall = { name: string,
  */
 title: string, status: ToolStatus, };
 export type ToolStatus = "running" | "ok" | "error";
+export type UsageDay = { day_ms: number, cost: Array<number>, tokens: Array<number>, };
+export type UsageModel = { adapter: string, model: string, subscription: string, lead: UsageSum, workers: UsageSum, };
+export type UsageReport = { 
+/**
+ * The period's length in days, as clamped.
+ */
+days: number, total: UsageSum, lead: UsageSum, workers: UsageSum, series: Array<UsageSeries>, 
+/**
+ * Newest first, one per day of the period, a day with no turn included.
+ */
+daily: Array<UsageDay>, 
+/**
+ * The dearest first, then the most tokens.
+ */
+models: Array<UsageModel>, 
+/**
+ * The dearest first; a project that spent nothing has no row.
+ */
+projects: Array<ProjectCost>, 
+/**
+ * Every subscription of the period, whatever the filter's, by name.
+ */
+subscriptions: Array<SubscriptionTab>, 
+/**
+ * The limit records of the filter's subscriptions.
+ */
+limits: Array<LimitState>, };
+export type UsageSeries = { key: string, label: string, };
+export type UsageSum = { cost_micro_usd: number, input_tokens: number, cache_read_tokens: number, cache_creation_tokens: number, output_tokens: number, turns: number, };
 export type Working = { since_unix_ms: number | null, activity: string, };
 export type Workspace = { projects: Array<ProjectView>, sessions: Array<WorkspaceSession>, build: string, };
 export type WorkspaceSession = { 
