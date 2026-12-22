@@ -1,0 +1,5 @@
+#!/bin/sh
+# web_chat_runtime.rs links it as the codex a cold recovery resumes: it writes the runtime
+# generation it runs in where the test reads it, then waits as an agent does.
+printf %s "$WSX_RUNTIME_GENERATION" > "$HOME/../generation"
+exec sleep 600

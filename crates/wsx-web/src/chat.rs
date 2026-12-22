@@ -1188,7 +1188,31 @@ impl Chat {
         // or the owner's CLI opened with different access is not continued from here.
         // ^ A person sent this message, so every request takes the pane from a terminal
         // or a wsx window that holds it (`takeover`). The CLI does not.
-        let request = match previous.filter(|exchange| {
+        let pane_id = target.pane.id;
+        let create = |prompt: String| {
+            if stash {
+                Request::AgentExchangeCreateStashingDraft {
+                    pane_id,
+                    prompt,
+                    timeout_ms: EXCHANGE_TIMEOUT_MS,
+                    access,
+                    write_claims: Vec::new(),
+                    command,
+                    takeover: true,
+                }
+            } else {
+                Request::AgentExchangeCreate {
+                    pane_id,
+                    prompt,
+                    timeout_ms: EXCHANGE_TIMEOUT_MS,
+                    access,
+                    write_claims: Vec::new(),
+                    command,
+                    takeover: true,
+                }
+            }
+        };
+        let continued = previous.filter(|exchange| {
             // wsxd does not continue a cancelled exchange or one whose pane is gone:
             // the next message starts a new one.
             exchange.state.can_continue()
@@ -1198,53 +1222,42 @@ impl Chat {
                         | AgentExchangeState::TargetExited
                         | AgentExchangeState::TargetReplaced
                 )
-                && exchange.pane_id == target.pane.id
+                && exchange.pane_id == pane_id
                 && exchange.agent_id == agent.id
                 && exchange.access == access
-        }) {
-            Some(exchange) if stash => Request::AgentExchangeContinueStashingDraft {
+        });
+        let Some(exchange) = continued else {
+            return exchange_of(call(client, &create(prompt))?);
+        };
+        let request = if stash {
+            Request::AgentExchangeContinueStashingDraft {
                 exchange_id: exchange.id,
                 expected_revision: exchange.revision,
-                prompt,
+                prompt: prompt.clone(),
                 timeout_ms: EXCHANGE_TIMEOUT_MS,
                 command,
                 takeover: true,
-            },
-            Some(exchange) => Request::AgentExchangeContinue {
+            }
+        } else {
+            Request::AgentExchangeContinue {
                 exchange_id: exchange.id,
                 expected_revision: exchange.revision,
-                prompt,
+                prompt: prompt.clone(),
                 timeout_ms: EXCHANGE_TIMEOUT_MS,
                 command,
                 takeover: true,
-            },
-            None => {
-                if stash {
-                    Request::AgentExchangeCreateStashingDraft {
-                        pane_id: target.pane.id,
-                        prompt,
-                        timeout_ms: EXCHANGE_TIMEOUT_MS,
-                        access,
-                        write_claims: Vec::new(),
-                        command,
-                        takeover: true,
-                    }
-                } else {
-                    Request::AgentExchangeCreate {
-                        pane_id: target.pane.id,
-                        prompt,
-                        timeout_ms: EXCHANGE_TIMEOUT_MS,
-                        access,
-                        write_claims: Vec::new(),
-                        command,
-                        takeover: true,
-                    }
-                }
             }
         };
-        match call(client, &request)? {
-            Response::AgentExchange { exchange, .. } => Ok(exchange),
-            _ => Err(Fault::protocol("unexpected exchange response")),
+        match call(client, &request) {
+            // ^ The exchange belongs to a runtime the pane no longer runs: a restart, a
+            // restored session or a new agent process kept the agent's identity. Its
+            // conversation cannot go on, so the message starts a new exchange on the live
+            // runtime instead of failing every send after it.
+            // ref: docs/web-client-chat.md "Queue and Stop"
+            Err(fault) if refused_as(&fault, "stale_runtime") => {
+                exchange_of(call(client, &create(prompt))?)
+            }
+            answer => exchange_of(answer?),
         }
     }
 
@@ -1280,17 +1293,15 @@ impl Chat {
         let exchange = latest_exchange(client, target.pane.id)?
             .filter(|exchange| !exchange.state.is_terminal())
             .ok_or_else(|| Fault::new(409, "nothing_to_cancel", "no message is in progress"))?;
-        match call(
+        let cancelled = exchange_of(call(
             client,
             &Request::AgentExchangeCancel {
                 exchange_id: exchange.id,
                 expected_revision: exchange.revision,
                 takeover: true,
             },
-        )? {
-            Response::AgentExchange { exchange, .. } => Ok(exchange_view(&exchange)),
-            _ => Err(Fault::protocol("unexpected exchange response")),
-        }
+        )?)?;
+        Ok(exchange_view(&cancelled))
     }
 }
 
@@ -1412,18 +1423,33 @@ const NOT_YET_MS: u64 = 30_000;
 /// Whether wsxd refused because the agent is not at a wait boundary yet: still in a turn,
 /// an editor not drawn idle yet, or wsxd being replaced. The same message may go later.
 fn busy(fault: &Fault) -> bool {
+    [
+        "agent_busy",
+        "exchange_busy",
+        "editor_unavailable",
+        "daemon_unavailable",
+        "daemon_replacing",
+        // ^ The exchange changed between the read and the continue, as a receipt does.
+        "revision_conflict",
+    ]
+    .iter()
+    .any(|code| refused_as(fault, code))
+}
+
+/// wsxd refused the request with this error code (`call` keeps it before the message).
+fn refused_as(fault: &Fault, code: &str) -> bool {
     fault.1 == "daemon_refused"
-        && [
-            "agent_busy",
-            "exchange_busy",
-            "editor_unavailable",
-            "daemon_unavailable",
-            "daemon_replacing",
-            // ^ The exchange changed between the read and the continue, as a receipt does.
-            "revision_conflict",
-        ]
-        .iter()
-        .any(|code| fault.2.starts_with(&format!("{code}:")))
+        && fault
+            .2
+            .strip_prefix(code)
+            .is_some_and(|rest| rest.starts_with(':'))
+}
+
+fn exchange_of(response: Response) -> Outcome<AgentExchange> {
+    match response {
+        Response::AgentExchange { exchange, .. } => Ok(exchange),
+        _ => Err(Fault::protocol("unexpected exchange response")),
+    }
 }
 
 /// The agent a message may go to. A blocked agent shows a provider dialog: pasted

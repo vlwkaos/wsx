@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod web;
+
 use serde_json::Value;
 use std::{
     fs,
