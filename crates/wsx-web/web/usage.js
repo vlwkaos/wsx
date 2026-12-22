@@ -2,14 +2,13 @@
 // and model, from `api/usage` (summed in Rust, `wsx_core::usage::report`), with Claude's limit
 // windows (docs/web-client-tasks.md "Usage").
 import { api, messageOf } from "./api.js";
-import { html, plural, useCoalescedLoad, useEffect, useState } from "./lib.js";
+import { html, plural, tokensShort, useCoalescedLoad, useEffect, useState } from "./lib.js";
 
 /** @typedef {import("../web-types/replies").UsageReport} Report */
 /** @typedef {import("../web-types/replies").UsageSum} Sum */
 
 const usd = (micro) => `$${(micro / 1e6).toFixed(2)}`;
-// "950", "12k", "1.2M".
-const tokens = (count) => count < 1e3 ? String(count) : count < 1e6 ? `${Math.floor(count / 1e3)}k` : `${(count / 1e6).toFixed(1)}M`;
+const tokens = tokensShort;
 /** @param {Sum} sum */
 const allTokens = (sum) => sum.input_tokens + sum.cache_read_tokens + sum.cache_creation_tokens + sum.output_tokens;
 

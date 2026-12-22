@@ -84,15 +84,12 @@ pub(crate) struct Page {
 }
 
 impl App {
-    /// The devices with a page open on `url` or one of `also`: a push for that place skips them.
-    pub(crate) fn showing(&self, url: &str, also: &[String]) -> Vec<String> {
+    /// The devices with a page open on `url`: a push for that place skips them.
+    pub(crate) fn showing(&self, url: &str) -> Vec<String> {
         let pages = crate::locked(&self.pages);
         pages
             .values()
-            .filter(|page| {
-                let shows = |place: &String| place == url || also.contains(place);
-                page.streams > 0 && page.places.iter().any(shows)
-            })
+            .filter(|page| page.streams > 0 && page.places.iter().any(|place| place == url))
             .map(|page| page.device.clone())
             .collect()
     }

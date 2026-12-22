@@ -2,7 +2,7 @@
 // composer, attachments, replies, mention picker, model picker and their lists over the
 // composer), with proposals carried as cards and sheets and archived chats kept out of the way.
 import { api, messageOf, resolve } from "./api.js";
-import { ago, clock, elapsed, html, Icon, keepIn, Loading, plural, readMap, useFlip, useFollowEnd, useMemo, useNow, useEffect, useRef, useState } from "./lib.js";
+import { ago, clock, elapsed, html, tokensShort, Icon, keepIn, Loading, plural, readMap, useFlip, useFollowEnd, useMemo, useNow, useEffect, useRef, useState } from "./lib.js";
 import { can, leaveFor, replaceHash, sessionLink, shows, touch, useStore } from "./store.js";
 import { Back, MoreMenu, PrivateMark, toast, useOverlay } from "./ui.js";
 import { Markdown } from "./markdown.js";
@@ -1149,9 +1149,6 @@ function useRowNodes(rows, { ready, place, context, draw }) {
   };
 }
 
-// "950", "42k", "1.2M": a token count in the header's few characters.
-const tokensShort = (count) => count < 1000 ? String(count) : count < 1_000_000 ? `${Math.round(count / 1000)}k` : `${(count / 1_000_000).toFixed(1)}M`;
-
 function headerTitle(projectName, selected) {
   return selected ? `${projectName} · #${selected.id}` : projectName;
 }
@@ -1312,7 +1309,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const open = (hash) => {
     setTray(null);
     if (hash === front) leaveFor(front);
-    else if (activeTarget == null && companionId == null) location.hash = hash;
+    // ^ Not from the New epic route: Back would reopen its dialog.
+    else if (activeTarget == null && companionId == null && !epic) location.hash = hash;
     else replaceHash(hash);
   };
   const openTarget = (id) => open(id == null ? front : `${front}/ws/${id}`);

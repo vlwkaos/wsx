@@ -1,6 +1,6 @@
 // A session owns the full height: one top row (back, label with its state in words,
 // Chat | Terminal), then the chat or the terminal.
-import { html, Loading, useEffect, useRef, useState } from "./lib.js";
+import { html, Loading, tokensShort, useEffect, useRef, useState } from "./lib.js";
 import { can, isAgent, listedSessions, loadPush, markSeen, replaceRoute, sessionLink, setMuted, shows, stateOf, useStore } from "./store.js";
 import { Back, MoreMenu, toast } from "./ui.js";
 import { Chat } from "./chat.js";
@@ -34,8 +34,7 @@ function SessionMore({ session }) {
 }
 
 // "84k/200k": a context's tokens over its model's window, in the header's few characters.
-const short = (count) => count < 1000 ? String(count) : count < 1_000_000 ? `${Math.round(count / 1000)}k` : `${(count / 1_000_000).toFixed(1)}M`;
-const contextWords = (tokens, window) => `${short(tokens)}${window ? `/${short(window)}` : ""}`;
+const contextWords = (tokens, window) => `${tokensShort(tokens)}${window ? `/${tokensShort(window)}` : ""}`;
 
 export function Session({ id, tab }) {
   const store = useStore();

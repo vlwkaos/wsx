@@ -67,6 +67,9 @@ export function elapsed(ms) {
 }
 
 // How long ago, in one short word: now, 5m ago, 3h ago, 2d ago.
+// "950", "42k", "1.2M": a token count in a header's few characters.
+export const tokensShort = (count) => count < 1000 ? String(count) : count < 1_000_000 ? `${Math.round(count / 1000)}k` : `${(count / 1_000_000).toFixed(1)}M`;
+
 export function ago(ms) {
   const minutes = Math.floor(Math.max(0, ms) / 60000);
   if (minutes < 1) return "now";

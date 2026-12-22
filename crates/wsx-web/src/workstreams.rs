@@ -381,12 +381,38 @@ fn state_json(
     }
     // ^ The chat list shows the newest parked chats; the rest come with `chats=all` (its archive
     // and search), not on every poll.
+    // ^ A chat the reply still names stays: the author of a message it carries (its name in
+    // the Front) and the chat of an open proposal.
+    let named: std::collections::HashSet<u64> = value["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|message| message["author"]["workstream"].as_u64())
+        .chain(
+            state
+                .proposals
+                .iter()
+                .filter(|p| {
+                    matches!(
+                        p.state,
+                        ProposalState::Ready | ProposalState::PendingReview | ProposalState::PrOpen
+                    )
+                })
+                .map(|p| p.workstream),
+        )
+        .collect();
+    let mut gone: std::collections::HashSet<u64> = Default::default();
     if !all_chats {
         if let Some(workstreams) = value.get_mut("workstreams").and_then(Value::as_array_mut) {
             let mut parked: Vec<(u64, u64)> = workstreams
                 .iter()
                 .filter(|ws| ws.get("state").and_then(Value::as_str) == Some("parked"))
                 .filter(|ws| ws.get("id").and_then(Value::as_u64) != target)
+                .filter(|ws| {
+                    !ws.get("id")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|id| named.contains(&id))
+                })
                 .filter(|ws| {
                     companion.is_none()
                         || ws.get("owner_companion").and_then(Value::as_u64) != companion
@@ -400,7 +426,7 @@ fn state_json(
                 })
                 .collect();
             parked.sort_unstable_by(|a, b| b.cmp(a));
-            let gone: std::collections::HashSet<u64> = parked
+            gone = parked
                 .iter()
                 .skip(PARKED_SHOWN)
                 .map(|(_, id)| *id)
@@ -471,7 +497,7 @@ fn state_json(
                     .get("workstream")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                if newest.get(&chat) != Some(&id) {
+                if newest.get(&chat) != Some(&id) || gone.contains(&chat) {
                     dropped.insert(id);
                 }
                 continue;

@@ -72,3 +72,75 @@ fn a_front_poll_windows_its_messages_and_answers_unchanged_until_something_chang
     assert_eq!(after["unchanged"], false, "the stop ended: {after}");
     assert_eq!(after["state"]["stopped"], false);
 }
+
+#[test]
+fn a_front_poll_lists_the_newest_parked_chats_and_every_chat_its_messages_name() {
+    use wsx_core::workstream::{
+        default_agent, Author, Conversation, Message, MessageKind, MessageState, Privacy,
+        ProjectState, Store, WorkstreamState,
+    };
+    let fixture = Fixture::new();
+    fixture.json(&["workstream", "cutover", "--apply", "--json"]);
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let project_id = wsx_core::workspace::project_id("demo", &fixture.root.join("project"));
+    let store = Store::open_existing(fixture.root.join("state/wsx")).unwrap();
+    let mut state = ProjectState::new(project_id, "demo");
+    let mut chats = Vec::new();
+    for n in 1..=33u64 {
+        let id = state.create_workstream(
+            format!("Chat {n}"),
+            "done",
+            default_agent(),
+            Privacy::Public,
+            n,
+        );
+        chats.push(id);
+    }
+    for (n, ws) in state.workstreams.iter_mut().enumerate() {
+        ws.state = WorkstreamState::Parked;
+        ws.updated_ms = 100 + n as u64;
+    }
+    // ^ The oldest chat wrote a message the Front still shows: the page names it by its chat.
+    let id = state.alloc_id();
+    state.messages.push(Message {
+        id,
+        conversation: Conversation::Front,
+        author: Author::Worker {
+            workstream: chats[0],
+        },
+        body: "done in the oldest chat".into(),
+        created_ms: 200,
+        thread: None,
+        reply_to: None,
+        kind: MessageKind::Chat,
+        state: MessageState::Answered,
+        attachments: vec![],
+    });
+    store.save(&mut state, 300).unwrap();
+    let stopped = fixture.wsx(&["project", "stop", "-p", "demo"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let (_server, site) = serve(&fixture);
+    let project = site.project_id("demo");
+
+    let listed = |reply: &Value| -> Vec<u64> {
+        reply["state"]["workstreams"]
+            .as_array()
+            .expect("workstreams")
+            .iter()
+            .filter_map(|ws| ws["id"].as_u64())
+            .collect()
+    };
+    let poll = front(&site, project, "");
+    let shown = listed(&poll);
+    // ^ The 30 newest (chats 4 to 33) and the oldest, which the message names.
+    let mut expected: Vec<u64> = chats[3..].to_vec();
+    expected.push(chats[0]);
+    let mut sorted = shown.clone();
+    sorted.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(sorted, expected);
+    assert_eq!(poll["state"]["parked_more"], 2);
+    let all = front(&site, project, "chats=all");
+    assert_eq!(listed(&all).len(), 33);
+}

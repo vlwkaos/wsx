@@ -45,8 +45,10 @@ struct Seen {
 #[derive(Default)]
 struct Watch {
     projects: HashMap<String, Seen>,
-    /// The newest finished run seen, by project path and routine; `None` until first asked.
-    runs: Option<HashMap<(String, String), String>>,
+    /// The newest finished run seen, by project path and routine.
+    runs: HashMap<(String, String), String>,
+    /// The projects whose routines answered once: the runs seen then are no news.
+    routine_seen: HashSet<String>,
     routines_at: Option<Instant>,
 }
 
@@ -67,8 +69,17 @@ impl Watch {
         let mut alerts = Vec::new();
         let mut needs = 0;
         for scope in &scopes {
-            let Ok((Some(state), _)) = workstreams::load_shared(scope) else {
-                continue;
+            let state = match workstreams::load_shared(scope) {
+                Ok((Some(state), _)) => state,
+                // ^ No state yet: an empty baseline, so the project's first reply is news.
+                Ok((None, _)) => {
+                    self.projects.entry(scope.store.clone()).or_insert(Seen {
+                        message: 0,
+                        proposals: HashMap::new(),
+                    });
+                    continue;
+                }
+                Err(_) => continue,
             };
             needs += state
                 .proposals
@@ -85,7 +96,7 @@ impl Watch {
             alerts.extend(self.routines(app, &scopes));
         }
         for alert in alerts {
-            let showing = app.showing(&alert.url, &[]);
+            let showing = app.showing(&alert.url);
             let payload = json!({
                 "kind": Switch::Needs,
                 "title": alert.title,
@@ -175,8 +186,6 @@ impl Watch {
     }
 
     fn routines(&mut self, app: &Arc<App>, scopes: &[Scope]) -> Vec<Alert> {
-        let first = self.runs.is_none();
-        let runs = self.runs.get_or_insert_with(HashMap::new);
         let mut alerts = Vec::new();
         for scope in scopes {
             let Ok(RoutineResponse::Routines { routines, .. }) =
@@ -184,6 +193,10 @@ impl Watch {
             else {
                 continue;
             };
+            // ^ Per project, from its first answer: a wsxd that was not up yet, or a project
+            // granted later, does not make every old run news.
+            let first = self.routine_seen.insert(scope.path.display().to_string());
+            let runs = &mut self.runs;
             for view in routines {
                 let Some(run) = view.latest_run.filter(|run| run.finished_epoch.is_some()) else {
                     continue;
