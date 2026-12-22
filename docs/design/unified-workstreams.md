@@ -90,7 +90,9 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
   the workstream branch onto the current default branch when main moved, refuses with a named
   conflict or dirty-file error while leaving the proposal `Ready`, then fast-forwards the default
   branch through the main checkout's guards, records `landed_commit`, and advances the
-  workstream's `base`. A proposal produced by an agent below the workstream's starting level is
+  workstream's `base`. Then `land::after_landed` (CLI and web alike) removes the clean worktree,
+  applies the knowledge and, with `tasks.deploy.auto`, starts `wsx project deploy --if-new` outside
+  the caller's process tree, so a deploy that restarts the web server still records itself. A proposal produced by an agent below the workstream's starting level is
   `PendingReview`; only a reviewer at or above `required_level` can accept/reject it, and its
   knowledge becomes active only when landed.
 - **Private sharing**: private workstreams only reach local models. `share_private_to` requires

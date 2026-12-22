@@ -281,3 +281,97 @@ pub fn cleanup_all(
     }
     Ok(notes)
 }
+
+/// What follows a landed proposal, for every caller that lands one: its clean worktree goes, its
+/// knowledge is applied, and a landing on main with `tasks.deploy.auto` deploys (docs/tasks.md
+/// "Deploy and release"). The land stands whatever fails here; each failure is a note.
+pub struct AfterLand {
+    pub notes: Vec<String>,
+    pub knowledge: super::knowledge::KnowledgeApply,
+}
+
+pub fn after_landed(
+    store: &Store,
+    project_id: &str,
+    project_name: &str,
+    project_path: &Path,
+    proposal: &super::Proposal,
+    now_ms: u64,
+) -> AfterLand {
+    let mut after = AfterLand {
+        notes: Vec::new(),
+        knowledge: Default::default(),
+    };
+    if proposal.state != ProposalState::Landed {
+        return after;
+    }
+    match cleanup_worktree(store, project_id, project_path, proposal.workstream, now_ms) {
+        Ok(note) => after.notes.extend(note),
+        Err(error) => after.notes.push(format!("worktree cleanup: {error:#}")),
+    }
+    match super::knowledge::apply_landed(project_id, project_name, project_path, proposal) {
+        Ok(report) => {
+            let failed = report.failed.iter();
+            after
+                .notes
+                .extend(failed.map(|failure| format!("workstream knowledge: {failure}")));
+            after.knowledge = report;
+        }
+        Err(error) => after.notes.push(format!("workstream knowledge: {error:#}")),
+    }
+    if proposal.landed_commit.is_some() {
+        match start_deploy(project_id, project_name, project_path) {
+            Ok(note) => after.notes.extend(note),
+            Err(error) => after
+                .notes
+                .push(format!("deploy after the land: {error:#}")),
+        }
+    }
+    after
+}
+
+/// With `tasks.deploy.auto` and a deploy command, `wsx project deploy --if-new` of the default
+/// tip, after `tasks.deploy.quietMinutes`. `sh` puts it in the background and exits, so it
+/// belongs to no caller's process tree: a deploy of wsx restarts the web server that landed it,
+/// and the process manager ends that server's tree.
+fn start_deploy(
+    project_id: &str,
+    project_name: &str,
+    project_path: &Path,
+) -> Result<Option<String>> {
+    use std::ffi::{OsStr, OsString};
+    let settings = crate::config::project::load_task_config(project_path)
+        .map_err(|error| anyhow::anyhow!(error))?;
+    if !settings.deploy_auto || settings.deploy_command.is_none() {
+        return Ok(None);
+    }
+    let exe = std::env::current_exe().context("cannot find the wsx binary")?;
+    drop(project_ops::follow_up_log(project_id)?);
+    // ^ Opened once for its bound: it is emptied past its size.
+    let log = project_ops::follow_up_log_path(project_id)?;
+    let quiet = settings.deploy_quiet_secs.to_string();
+    let script = r#"log=$1; shift; cd / && "$@" >>"$log" 2>&1 </dev/null &"#;
+    let mut args: Vec<OsString> = vec!["-c".into(), script.into(), "sh".into(), log.clone().into()];
+    args.push(exe.into());
+    args.extend(
+        [
+            "project",
+            "deploy",
+            "-p",
+            project_name,
+            "--if-new",
+            "--quiet",
+            &quiet,
+        ]
+        .map(OsString::from),
+    );
+    let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
+    let env_remove = [crate::workspace::ACTOR_ENV, crate::process::OWNER_ENV];
+    crate::process::spawn_detached(Path::new("/bin/sh"), &args, &env_remove, false)
+        .and_then(|mut sh| sh.wait())
+        .context("cannot start the deploy")?;
+    Ok(Some(format!(
+        "the deploy of the landed commit started; its output goes to {}",
+        log.display()
+    )))
+}

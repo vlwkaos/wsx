@@ -1643,29 +1643,16 @@ pub fn land(
         now,
     )
     .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
-    if outcome.proposal.state == ProposalState::Landed {
-        if let Err(error) = wsx_core::workstream::land::cleanup_worktree(
-            &store,
-            &scope.store,
-            &scope.path,
-            outcome.proposal.workstream,
-            now,
-        ) {
-            eprintln!("wsx web: worktree cleanup: {error:#}");
-        }
-        match wsx_core::workstream::knowledge::apply_landed(
-            &scope.store,
-            &scope.name,
-            &scope.path,
-            &outcome.proposal,
-        ) {
-            Ok(report) => {
-                for failure in &report.failed {
-                    eprintln!("wsx web: workstream knowledge: {failure}");
-                }
-            }
-            Err(error) => eprintln!("wsx web: workstream knowledge: {error:#}"),
-        }
+    let after = wsx_core::workstream::land::after_landed(
+        &store,
+        &scope.store,
+        &scope.name,
+        &scope.path,
+        &outcome.proposal,
+        now,
+    );
+    for note in &after.notes {
+        eprintln!("wsx web: {note}");
     }
     let state =
         load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));

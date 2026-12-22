@@ -426,40 +426,18 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
                 pr,
                 now,
             )?;
-            if outcome.proposal.state == wsx_core::workstream::ProposalState::Landed {
-                match wsx_core::workstream::land::cleanup_worktree(
-                    &store,
-                    &project_id,
-                    &path,
-                    outcome.proposal.workstream,
-                    now,
-                ) {
-                    Ok(Some(note)) => eprintln!("wsx: {note}"),
-                    Ok(None) => {}
-                    Err(error) => eprintln!("wsx: worktree cleanup: {error:#}"),
-                }
+            let after = wsx_core::workstream::land::after_landed(
+                &store,
+                &project_id,
+                &_name,
+                &path,
+                &outcome.proposal,
+                now,
+            );
+            for note in &after.notes {
+                eprintln!("wsx: {note}");
             }
-            let applied = if outcome.proposal.state == wsx_core::workstream::ProposalState::Landed {
-                match wsx_core::workstream::knowledge::apply_landed(
-                    &project_id,
-                    &_name,
-                    &path,
-                    &outcome.proposal,
-                ) {
-                    Ok(report) => {
-                        for failure in &report.failed {
-                            eprintln!("wsx: workstream knowledge: {failure}");
-                        }
-                        report.applied
-                    }
-                    Err(error) => {
-                        eprintln!("wsx: workstream knowledge: {error:#}");
-                        Vec::new()
-                    }
-                }
-            } else {
-                Vec::new()
-            };
+            let applied = after.knowledge.applied;
             if json {
                 print_json(&json!({
                     "proposal": outcome.proposal,

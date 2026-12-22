@@ -912,7 +912,10 @@ fn run_turn(
     attachment_hashes: &[String],
 ) -> Result<WorkerTurn> {
     let runtime = super::turn_support::runtime_home(project_id, "agent");
-    let _ = std::fs::create_dir_all(&runtime);
+    // ^ Owner-only with its parents: the project's runtime folder also holds deploy and stop
+    // records, which refuse a folder others can read.
+    wsx_core::fs_util::private_dir(&runtime)
+        .with_context(|| format!("cannot create {}", runtime.display()))?;
     let project_config = wsx_core::config::project::load_project_config(project_path);
     let profile_note = wsx_core::profile::edit_loop_note(worktree, &project_config.tasks.profiles);
     let skills_note =
