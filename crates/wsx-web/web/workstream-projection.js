@@ -169,7 +169,28 @@ function markRuns(rows) {
  * proposal cards, oldest first. `view` is { kind: "front" }, { kind: "workstream", id } or
  * { kind: "companion", id, title }.
  */
-export function projectTimeline({ messages, items, proposals, workstreams, labels, projectName, project, view }) {
+// A worker's or the lead's tool step ("shell cargo test", "grep foo", "execute") in the reader's
+// words; null for a sentence it wrote. The step itself stays in the opened activity list.
+const STEPS = [
+  [/^(shell|bash|execute|run)\b/i, "Running a command"],
+  [/^(grep|glob|search|find|list|ls)\b/i, "Searching the code"],
+  [/^(read|cat|view)\b/i, "Reading files"],
+  [/^(edit|write|apply_patch|patch|multiedit|create)\b/i, "Editing files"],
+  [/^(fetch|webfetch|websearch|web)\b/i, "Looking things up"],
+  [/^(todo|todowrite|task|plan)\b/i, "Planning"],
+];
+export const stepWords = (text) => STEPS.find(([pattern]) => pattern.test(String(text ?? "").trim()))?.[1] ?? null;
+// What a run of activity says at a glance: its newest sentence, else what its newest step does.
+export function activityLine(items) {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const text = String(items[index].text ?? "").trim();
+    if (text && !stepWords(text)) return firstLine(text);
+  }
+  const last = items.at(-1);
+  return last ? stepWords(last.text) ?? firstLine(last.text ?? "") : "";
+}
+
+export function projectTimeline({ messages, items, proposals, workstreams, labels, projectName, project, view, stopped = false }) {
   const all = messages ?? [];
   const byId = new Map(all.map((message) => [message.id, message]));
   const byItem = new Map();
@@ -194,6 +215,8 @@ export function projectTimeline({ messages, items, proposals, workstreams, label
       } else if (message.state === "queued") {
         status = view.kind === "workstream" ? "Queued" : "Waiting";
       }
+      // ^ A stopped project runs nothing: what would wait or work says so.
+      if (stopped && status && status !== "In backlog") status = "Stopped";
     }
     const replyToMessage = message.reply_to != null ? byId.get(message.reply_to) : null;
     const text = message.body ?? "";

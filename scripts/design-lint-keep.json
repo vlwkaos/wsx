@@ -178,5 +178,10 @@
     "rule": "spacing.scale",
     "selector": ".bubble-actions button",
     "reason": "Bubble action rows wrap with a 6px row gap, the shared bubble-actions geometry (app.css), not page layout spacing."
+  },
+  {
+    "rule": "overlap",
+    "selector": "button.bar-info",
+    "reason": "A chat's top row title is one button (its info sheet) that clips its two lines with an ellipsis: its box (238 px at 390 wide) ends before the header tools; the lint measures the clipped text's full extent."
   }
 ]

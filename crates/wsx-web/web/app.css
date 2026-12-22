@@ -387,9 +387,14 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 /* ^ The lead's project list is the only part that shrinks; the state and the model keep their width, cut only when they alone outgrow the line. */
 .bar-line .bar-state, .bar-line .bar-model { flex-shrink: 0; max-width: 100%; }
 .bar-line .bar-projects ~ .bar-model::before { content: "· "; }
-/* Hook: button.bar-model — the header's model and lanes words: plain text that opens its sheet. */
-button.bar-model { border: 0; padding: 0; background: none; font: inherit; font-size: var(--font-size-sm); color: var(--color-muted); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
-@media (hover: hover) { button.bar-model:hover { color: var(--color-text); } }
+/* Hook: .bar-info — a chat's top row title as one button, as chat apps do: a tap opens its info sheet (model, context, lanes). */
+.bar-info { overflow: hidden; min-height: var(--size-control); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-key); }
+.bar-info .bar-line { overflow: hidden; }
+@media (hover: hover) { .bar-info:hover .bar-label { text-decoration: underline; text-underline-offset: 3px; } }
+.info-list { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.info-row { display: flex; align-items: baseline; gap: var(--space-3); min-height: var(--size-key-sm); }
+.info-row dt { flex: 0 0 auto; width: calc(var(--space-4) * 4); color: var(--color-muted); font-size: var(--font-size-sm); }
+.info-row dd { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .lanes-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .lanes-step { display: inline-flex; align-items: center; gap: var(--space-1); }
 .lanes-count { min-width: var(--space-4); text-align: center; font-variant-numeric: tabular-nums; font-weight: var(--font-weight-medium); }

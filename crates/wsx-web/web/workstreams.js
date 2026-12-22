@@ -13,6 +13,7 @@ import {
   agentWords, authorName, chatTitle, firstLine, foldText,
   isOpenProposal, isRecentChat, latestProposalByWorkstream, leadColor, modelShort, needsProposal,
   placementWord, projectTimeline, proposalStateWord, stateWord, workstreamStateWord, workstreamTone,
+  activityLine, stepWords,
 } from "./workstream-projection.js";
 
 const DRAFTS_KEY = "wsx-workstream-drafts";
@@ -169,17 +170,18 @@ function MessageBubble({ row, isNew, relative, onRetry }) {
 // instead of hundreds of bubbles.
 function ActivityRow({ row }) {
   const items = row.items;
-  if (items.length === 1) {
+  if (items.length === 1 && !stepWords(items[0].text)) {
     return html`<div class="activity-single" data-key=${row.key} data-at=${row.at}>
       <p class="status-line"><b>${items[0].name}</b> ${items[0].text}</p>
     </div>`;
   }
   const latest = items.at(-1);
+  // ^ Folded, a run says what it did in words; opened, each step as it was written.
   return html`
     <details class="fold activity-fold" data-key=${row.key} data-at=${row.at}>
       <summary class="fold-toggle activity-summary">
-        <span class="fold-count">${plural(items.length, "update")}</span>
-        <span class="activity-latest">${latest.name} · ${firstLine(latest.text)}</span>
+        <span class="fold-count">${plural(items.length, "step")}</span>
+        <span class="activity-latest">${latest.name} · ${activityLine(items)}</span>
       </summary>
       <div class="activity-list">
         ${items.map((item) => html`<p key=${item.key} class="status-line"><b>${item.name}</b> ${item.text}</p>`)}
@@ -562,9 +564,10 @@ function EpicDialog({ project, defaultAgent, onClose, onCreated }) {
     </dialog>`;
 }
 
-// How many work chats run at once, and the model the next new one starts with. Fewer lanes
-// than run now stops nothing: the running ones finish and the rest wait (`lanes::owner_gate`).
-function LanesDialog({ project, settings, running, onClose, onApplied }) {
+// A chat's info, from a tap on its top row: its model (Change opens Model), its context, and on
+// the Front how many work chats run at once and the model the next new one starts with. Fewer
+// lanes than run now stops nothing: the running ones finish and the rest wait (`lanes::owner_gate`).
+function ChatInfo({ project, settings, running, queued, title, agent, context, front, onModel, onClose, onApplied }) {
   const dialog = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
   const [lanes, setLanes] = useState(settings?.lanes ?? 2);
@@ -598,7 +601,17 @@ function LanesDialog({ project, settings, running, onClose, onApplied }) {
   return html`
     <dialog class="sheet" ref=${dialog} aria-labelledby="lanes-title" onCancel=${cancel} onClose=${close}>
       <div class="dialog-form">
-      <h2 class="sheet-title" id="lanes-title">Work lanes</h2>
+      <h2 class="sheet-title" id="lanes-title">${title}</h2>
+      <dl class="info-list">
+        <div class="info-row"><dt>Model</dt><dd>${agentWords(agent) || "default"}</dd>
+          <button class="button button-sm" type="button" onClick=${async () => { await close(); onModel(); }}>Change</button></div>
+        <div class="info-row"><dt>Context</dt><dd>${context?.tokens > 0
+          ? `${context.tokens.toLocaleString()}${context.window ? ` of ${context.window.toLocaleString()}` : ""} tokens${context.turns ? ` · ${plural(context.turns, "turn")}` : ""}`
+          : "No turn yet"}</dd></div>
+        ${front && html`<div class="info-row"><dt>Work</dt><dd>${running} running · ${queued} queued</dd></div>`}
+      </dl>
+      ${front && html`
+      <h3 class="lanes-head">Work lanes</h3>
       <div class="lanes-row">
         <span class="lanes-words">${plural(lanes, "chat")} at once · ${running} running</span>
         <span class="lanes-step">
@@ -623,7 +636,7 @@ function LanesDialog({ project, settings, running, onClose, onApplied }) {
               <span class="model-option-model">${key}</span>
             </button>`;
         })}
-      </div>
+      </div>`}
       ${error && html`<p class="error" role="alert">${error}</p>`}
       <div class="actions"><button class="button" type="button" onClick=${() => close()}>Done</button></div>
       </div>
@@ -1281,6 +1294,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
       labels,
       projectName,
       project,
+      stopped: data.stopped === true,
       view: companionId != null
         ? { kind: "companion", id: companionId, title: companionTitle }
         : activeTarget != null
@@ -1437,10 +1451,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     const rows = timeline.rows;
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i];
-      if (row.kind === "activity") {
-        const last = row.items?.at(-1);
-        if (last?.text) return last.text;
-      }
+      if (row.kind === "activity" && row.items?.length) return activityLine(row.items);
     }
     return null;
   })();
@@ -1466,18 +1477,16 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     <div class="page manager">
       <header class="bar">
         <${Back} fallback=${atFront ? "#/" : front} />
-        <div class="bar-title">
+        <button class="bar-title bar-info" type="button" title="Chat info: model, context and lanes" onClick=${() => setLanesOpen(true)}>
           <span class="bar-name"><span class="bar-label">${companionTitle ? `${projectName} · ${companionTitle}` : headerTitle(projectName, selected)}</span>${selected?.privacy === "private" && html`<${PrivateMark} />`}</span>
           <span class="bar-line">
             <span class="bar-projects" data-peer=${leadColor(selected ? selected.id : project)}><span class="lead-name">${selected ? selectedLabel : companionTitle ?? "Front"}</span></span>
             ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
-            <button class="bar-model" type="button" title=${`Model: ${agentWords(modelAgent) || "default"}`} aria-label=${`Model: ${agentWords(modelAgent) || "default"}. Change`}
-              onClick=${() => setModelOpen(true)}>${modelShort(modelAgent) || "Model"}</button>
-            ${contextWords && html`<span class="bar-model" title=${`Context: ${context.tokens.toLocaleString()} tokens${context.window ? ` of ${context.window.toLocaleString()}` : ""}${context.turns ? ` · ${plural(context.turns, "turn")}` : ""}`}>${contextWords}</span>`}
-            ${atFront && html`<button class="bar-model" type="button" aria-label=${`Work lanes: ${lanesRunning} of ${lanesMax} running. Change`}
-              title="Work lanes" onClick=${() => setLanesOpen(true)}>${lanesRunning}/${lanesMax} lanes${queuedCount ? ` · ${queuedCount} queued` : ""}</button>`}
+            <span class="bar-model">${modelShort(modelAgent) || "Model"}</span>
+            ${contextWords && html`<span class="bar-model">${contextWords}</span>`}
+            ${atFront && html`<span class="bar-model">${lanesRunning}/${lanesMax} lanes${queuedCount ? ` · ${queuedCount} queued` : ""}</span>`}
           </span>
-        </div>
+        </button>
         <div class="bar-tools">
           <button class="icon-button" type="button" aria-label="Chats" title="Chats" onClick=${() => setChatsOpen(true)}><${Icon} name="streams" /></button>
           <${MoreMenu}>
@@ -1536,7 +1545,9 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
         onClose=${() => setNewChatOpen(false)} onCreated=${onChatCreated} />`}
       ${epicOpen && html`<${EpicDialog} project=${project} defaultAgent=${data.settings?.default_agent}
         onClose=${() => setEpicOpen(false)} onCreated=${(answer) => { if (answer?.state) adopt(answer.state); if (answer?.workstream != null) openCompanion(answer.workstream); }} />`}
-      ${lanesOpen && html`<${LanesDialog} project=${project} settings=${data.settings} running=${lanesRunning}
+      ${lanesOpen && html`<${ChatInfo} project=${project} settings=${data.settings} running=${lanesRunning} queued=${queuedCount}
+        title=${selected ? selectedLabel : companionTitle ?? "Front"} agent=${modelAgent} context=${context} front=${atFront}
+        onModel=${() => setModelOpen(true)}
         onClose=${() => setLanesOpen(false)} onApplied=${(answer) => { if (answer?.state) adopt(answer.state); }} />`}
       ${modelOpen && html`<${ModelDialog} project=${project} target=${activeTarget} companion=${companionId} current=${modelAgent}
         onClose=${() => setModelOpen(false)} onApplied=${onModelApplied} />`}
