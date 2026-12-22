@@ -218,3 +218,61 @@ fn favorites_round_trip_into_the_agents_and_keep_what_the_file_holds() {
         .collect();
     assert_eq!(order, ["claude-opus", "shell-only", "pi-lean"]);
 }
+
+/// A picked favorite's level reaches the chat: a new work chat starts on it (and keeps it as the
+/// level its work needs), the next new chat's model carries it, and a model switch sets it.
+#[test]
+fn a_picked_level_reaches_new_chats_the_next_chats_model_and_a_switch() {
+    let fixture = Fixture::new();
+    fixture.json(&["workstream", "cutover", "--apply", "--json"]);
+    // ^ wsxd learns the project from a client's sync.
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let (_server, site) = serve(&fixture);
+    let project = site.project_id("demo");
+    let post = |path: &str, body: Value| -> Value {
+        let (status, _, text) = site.request(
+            "POST",
+            &format!("/api/workstreams/{project}/{path}"),
+            Some(&body),
+        );
+        assert_eq!(status, 200, "{path}: {text}");
+        serde_json::from_str(&text).unwrap()
+    };
+
+    let created = post(
+        "workstreams",
+        json!({ "title": "Plan", "goal": "plan", "adapter": "claude", "model": "opus",
+                "effort": "high", "level": 5 }),
+    );
+    let id = created["workstream"].as_u64().expect("a new chat");
+    let chat = created["state"]["workstreams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ws| ws["id"] == id)
+        .expect("the chat")
+        .clone();
+    assert_eq!(chat["agent"]["level"], 5, "{chat}");
+    assert_eq!(chat["agent"]["effort"], "high");
+    // ^ The level its work needs is kept in the store, not sent to the page.
+    let store = wsx_core::workstream::Store::open_existing(fixture.root.join("state/wsx")).unwrap();
+    let project_id = wsx_core::workspace::project_id("demo", &fixture.root.join("project"));
+    let state = store
+        .load(&project_id)
+        .unwrap()
+        .expect("the project's state");
+    assert_eq!(state.workstream(id).expect("the chat").required_level, 5);
+
+    let lanes = post(
+        "lanes",
+        json!({ "worker": { "adapter": "claude", "model": "haiku", "level": 3 } }),
+    );
+    assert_eq!(lanes["state"]["settings"]["worker_agent"]["level"], 3);
+
+    let switched = post(
+        "model",
+        json!({ "adapter": "claude", "model": "sonnet", "level": 4 }),
+    );
+    assert_eq!(switched["state"]["settings"]["default_agent"]["level"], 4);
+}

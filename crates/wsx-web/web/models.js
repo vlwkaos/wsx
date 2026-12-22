@@ -202,10 +202,11 @@ export function Models() {
   };
   return html`
     ${failed && html`<p class="error model-line" role="alert">${failed}</p>`}
-    <${Harnesses} harnesses=${models.harnesses} act=${act} onSignedIn=${reload} />
+    <${Harnesses} harnesses=${models.harnesses} act=${can("task_act")} onSignedIn=${reload} />
     <section aria-label="Favorites">
       <h2 class="label">Favorites</h2>
-      ${list.length === 0 && html`<p class="option-hint model-line">None yet. Pickers show the suggestions below until you add one</p>`}
+      ${list.length === 0 && html`<p class="option-hint model-line">None yet. Pickers show the suggestions until you add one</p>`}
+      ${!act && !failed && can("task_act") && html`<p class="option-hint model-line">Only a site that manages projects changes them</p>`}
       <div class="options">
         ${list.map((favorite, at) => html`
           <div class="option option-row model-favorite" key=${favorite.name} data-signed-out=${favorite.signed_in === false ? "" : null}>
