@@ -541,6 +541,16 @@ pub struct AgentEntry {
     /// ref: docs/tasks.md "Permissions"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub may: Option<Vec<crate::policy::Capability>>,
+    /// The owner's labels for this model in the web pickers, lowercase words such as `plan`,
+    /// `work` or `fallback`. ref: docs/configuration.md "Models"
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// The owner's rating of the model, 1 to 5, passed to a chat as its `AgentSpec.level`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+    /// The reasoning effort a chat on this model asks for, such as `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 impl AgentEntry {
@@ -560,6 +570,9 @@ impl AgentEntry {
             budget_usd_per_day: None,
             extension: None,
             may: Some(may),
+            tags: Vec::new(),
+            level: None,
+            effort: None,
         }
     }
 
@@ -569,7 +582,16 @@ impl AgentEntry {
     }
 }
 
-fn validate_agents(agents: &[AgentEntry]) -> std::result::Result<(), String> {
+/// An agent's tag: 1 to 24 lowercase letters, digits and `-`.
+pub fn is_agent_tag(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().count() <= 24
+        && text
+            .chars()
+            .all(|c| c == '-' || c.is_numeric() || (c.is_alphabetic() && !c.is_uppercase()))
+}
+
+pub fn validate_agents(agents: &[AgentEntry]) -> std::result::Result<(), String> {
     for (index, agent) in agents.iter().enumerate() {
         if !is_agent_name(&agent.name) {
             return Err(format!(
@@ -610,6 +632,27 @@ fn validate_agents(agents: &[AgentEntry]) -> std::result::Result<(), String> {
                 "agent {}: budget_usd_per_day must be 1..=10000",
                 agent.name
             ));
+        }
+        if agent.tags.len() > 8
+            || agent.tags.iter().any(|tag| !is_agent_tag(tag))
+            || agent
+                .tags
+                .iter()
+                .enumerate()
+                .any(|(at, tag)| agent.tags[..at].contains(tag))
+        {
+            return Err(format!(
+                "agent {}: tags are at most 8 distinct lowercase words of 1 to 24 letters, digits or -",
+                agent.name
+            ));
+        }
+        if agent.level.is_some_and(|level| !(1..=5).contains(&level)) {
+            return Err(format!("agent {}: level must be 1..=5", agent.name));
+        }
+        if agent.effort.as_ref().is_some_and(|effort| {
+            effort.is_empty() || effort.len() > 32 || effort.chars().any(char::is_control)
+        }) {
+            return Err(format!("agent {}: effort is invalid", agent.name));
         }
         if let Some(path) = &agent.extension {
             let text = path.to_string_lossy();

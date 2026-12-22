@@ -24,7 +24,9 @@ command = [
     "pi",
     "-m",
 ]
+effort = "high"
 extension = "/saved/ext.ts"
+level = 4
 may = [
     "read",
     "notify",
@@ -49,6 +51,10 @@ may = [
 ]
 model = "m"
 name = "pi-local"
+tags = [
+    "plan",
+    "local",
+]
 
 [auto_collapse]
 hours = 36

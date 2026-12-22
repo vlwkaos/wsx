@@ -1,9 +1,10 @@
-// Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Usage, Secrets.
+// Settings: General (notifications, version, pairing), UI (appearance, header, bottom bar), Models, Usage, Secrets.
 // The settings here are kept per device, except the reminder, which is the owner's (their config file).
 import { api, messageOf } from "./api.js";
 import { html, useEffect, useNow, useState } from "./lib.js";
 import { can, forgetSnapshot, loadPush, MAX_TABS, shownTabs, pageBuild, reloadForBuild, replaceRoute, setMuted, state, tabs, update, useStore } from "./store.js";
 import { confirmDialog, hasDarkScheme, scheme, setBar, setScheme, setTabHidden } from "./ui.js";
+import { Models } from "./models.js";
 import { Secrets } from "./secrets.js";
 import { Usage } from "./usage.js";
 
@@ -297,10 +298,10 @@ function General() {
 `;
 }
 
-// ^ #/settings/<sub>: General is the bare route. Usage needs task_view, as its route does; Secrets
+// ^ #/settings/<sub>: General is the bare route. Models and Usage need task_view, as their routes do; Secrets
 // either secrets capability (docs/secrets.md "Web").
 /** @type {[string, string, string[]?][]} */
-const SUBS = [["general", "General"], ["ui", "UI"], ["usage", "Usage", ["task_view"]], ["secrets", "Secrets", ["secrets_read", "secrets_write"]]];
+const SUBS = [["general", "General"], ["ui", "UI"], ["models", "Models", ["task_view"]], ["usage", "Usage", ["task_view"]], ["secrets", "Secrets", ["secrets_read", "secrets_write"]]];
 export function Settings({ sub, add }) {
   const subs = SUBS.filter(([, , needs]) => !needs || needs.some(can));
   const current = subs.find(([name]) => name === sub)?.[0] ?? "general";
@@ -314,7 +315,7 @@ export function Settings({ sub, add }) {
         })}
       </nav>
       <div class="scroll settings">
-        ${current === "general" ? html`<${General} />` : current === "ui" ? html`<${Interface} />` : current === "usage" ? html`<${Usage} />` : html`<${Secrets} add=${add} />`}
+        ${current === "general" ? html`<${General} />` : current === "ui" ? html`<${Interface} />` : current === "models" ? html`<${Models} />` : current === "usage" ? html`<${Usage} />` : html`<${Secrets} add=${add} />`}
       </div>
     </div>`;
 }

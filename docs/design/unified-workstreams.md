@@ -127,8 +127,8 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Progress**: adapter progress lines during a turn are persisted throttled (10s) as quiet
   notice messages in the turn's conversation, so the open page shows work moving; they fold
   into the activity row and never become bubbles.
-- **Harness sign-in**: the model picker shows per-harness sign-in state. OpenCode sign-in runs
-  in-page via the device flow (`POST /api/harness/login/opencode`, code + URL, polled status);
+- **Harness sign-in**: Settings > Models shows per-harness sign-in state and each picker row its
+  own. OpenCode sign-in runs there via the device flow (`POST /api/harness/login/opencode`, code + URL, polled status);
   Pi sign-in (`/login` in a terminal) reaches launches through the linked `auth.json` in the
   isolated Pi home; Claude sign-in stays in its config dir.
 - **Accounts, usage and waits**: Front and worker turns run through the existing adapter policy,
@@ -231,9 +231,10 @@ Runtime code reads only the new schema; `workstream::migrate` is the sole legacy
   keep their preserved numbers. The header shows the short model name and keeps the full
   adapter/model/effort in its title and the model sheet.
 - **Model**: the project Front model is the default for new chats and can be changed with the
-  model sheet's presets — including the `opencode` presets `opencode-go/deepseek-v4.1-flash`
-  (DeepSeek V4.1 Flash 1214) and `opencode-go/muse-ember-1.1` (Muse Ember 1.1) on OpenCode Go,
-  and Claude models — configured agents, or a custom adapter/model/effort.
+  model sheet's rows: the owner's favorite models from Settings > Models (the global `[[agents]]`
+  in order, with tags and level), else wsx's presets — the `opencode` presets
+  `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash 1214) and `opencode-go/muse-ember-1.1`
+  (Muse Ember 1.1) on OpenCode Go, and Claude models — or a custom adapter/model/effort.
   A per-chat change applies only to that chat and preserves the cache when the pair is unchanged.
 - **Routines**: a Routines pill appears only when the project has routines and lists schedule,
   last run, target and enable/run-now actions from wsxd's scheduler.
@@ -311,12 +312,11 @@ subscription login with `opencode --standalone auth export opencode` (or an expl
 `OPENCODE_API_KEY`) into memory for that launch only; the token is never logged or persisted.
 Pi's own provider catalog and `x-opencode-session` header remain available for custom Pi agents;
 wsx passes the key only to agents whose provider names it and keeps each launch's models/auth
-isolation. The web model sheet offers `opencode-go/deepseek-v4.1-flash` (DeepSeek V4.1 Flash
-1214) and `opencode-go/muse-ember-1.1` (Muse Ember 1.1) as `opencode` adapter presets alongside
-Claude models, plus configured agents and custom
-pairs. Preset and configured hints carry the harness sign-in state found on this machine
+isolation. The web model sheet offers the owner's favorites, else `opencode-go/deepseek-v4.1-flash`
+(DeepSeek V4.1 Flash 1214) and `opencode-go/muse-ember-1.1` (Muse Ember 1.1) as `opencode` adapter
+presets alongside Claude models, plus custom pairs. Every row's hint carries the harness sign-in state found on this machine
 (environment key, credential file, or OpenCode database), so a missing login is visible in
-the picker before a turn fails on it. OpenCode sign-in itself happens in the page (device
+the picker before a turn fails on it. OpenCode sign-in itself happens in Settings > Models (device
 flow above); Pi signs in with `/login` in a terminal and launches read that `auth.json`
 (linked into the isolated Pi home, so refreshes write back); Claude signs in under its
 config dir in a terminal.

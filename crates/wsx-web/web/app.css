@@ -1735,6 +1735,16 @@ a.panel-tile .panel-tile-title { color: var(--color-accent); text-decoration: un
 .model-option[aria-pressed="true"] .model-option-top { color: var(--color-accent); font-weight: var(--font-weight-medium); }
 .model-option-model { font-family: var(--font-mono); font-size: var(--font-size-sm); color: var(--color-muted); overflow-wrap: anywhere; }
 .model-custom-fields { display: flex; flex-direction: column; gap: var(--space-2); }
+/* Hook: .model-tags, .model-edit — a favorite's level and tags (models.js), and its edit form or the custom add under it. */
+.model-tags { display: flex; flex-wrap: wrap; gap: var(--space-1); padding-top: var(--space-1); }
+.model-edit { flex: 1 0 100%; max-width: var(--size-prose); display: flex; flex-direction: column; gap: var(--space-2); padding-block: var(--space-2); }
+form.model-edit { padding-inline: var(--space-4); }
+.model-tags .button[aria-pressed="true"] { background: var(--color-raised); color: var(--color-accent); }
+.model-line { margin: 0; padding: var(--space-1) var(--space-4); }
+.option-row .model-line { flex: 1 0 100%; padding-inline: 0; }
+.model-manage { align-self: flex-start; }
+/* A model whose harness has no sign-in on this Mac: still pickable, quieter. */
+[data-signed-out] .model-option-top > span:first-child, .option-row[data-signed-out] > .option-text { color: var(--color-muted); }
 .check-row { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-control); font-size: var(--font-size-sm); }
 .check-row input { flex: none; width: var(--space-4); height: var(--space-4); margin: 0; accent-color: var(--color-accent); }
 @media (prefers-reduced-motion: no-preference) {

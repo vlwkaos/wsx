@@ -47,6 +47,23 @@ workspace_ms = 30000     # full workspace read, stale collapse, routines
 usage_ms = 30000         # spend screen
 ```
 
+## Models
+
+The global `[[agents]]` entries with a chat adapter (`claude`, `opencode` or `pi`) and a `model` are the owner's favorite models: the web pickers list them in file order, and Settings > Models edits them ([web-client-tasks.md](web-client-tasks.md) "Models"). Three keys are for the pickers; the rest of an entry is the agent's ([tasks.md](tasks.md) "Agents").
+
+```toml
+[[agents]]
+name = "claude-opus"
+command = ["claude"]
+adapter = "claude"
+model = "opus"
+effort = "high"          # the reasoning effort a chat on it asks for
+tags = ["plan"]          # at most 8 lowercase words of 1 to 24 letters, digits or -
+level = 5                # the owner's rating, 1 to 5; a chat started on it keeps it as its level
+```
+
+A wsx older than these keys refuses a config that has them (`[[agents]]` is read strictly).
+
 ## Profiles
 
 A profile owns projects and, through them, their lead, chats and tasks. It chooses the agents' Claude account and is a web site's grant ([web client](web-client.md) "Site file"). Groups stay filters inside the active profile.

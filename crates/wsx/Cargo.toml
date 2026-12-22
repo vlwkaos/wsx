@@ -42,3 +42,4 @@ crossterm = { workspace = true, features = ["use-dev-tty"] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"
+toml = { workspace = true }

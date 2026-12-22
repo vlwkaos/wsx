@@ -61,7 +61,7 @@ pub struct WorktreeRemoved {
 }
 
 /// Load, change and save of the config run one at a time: two calls would lose one change.
-static CONFIG: Mutex<()> = Mutex::new(());
+pub(crate) static CONFIG: Mutex<()> = Mutex::new(());
 
 /// Only a site that reaches every project and types into a terminal: a shell already gives
 /// that power, so a host path adds none. A profile or path grant never manages projects.

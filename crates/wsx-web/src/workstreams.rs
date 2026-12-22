@@ -25,24 +25,6 @@ const MAX_TEXT: usize = 60 * 1024;
 const MAX_ATTACHMENTS: usize = 16;
 const MAX_TITLE: usize = 160;
 const MAX_GOAL: usize = 8000;
-/// Model presets offered in the chat model picker. OpenCode Go models use the OpenCode CLI adapter.
-const MODEL_PRESETS: &[(&str, &str, &str, &str)] = &[
-    (
-        "DeepSeek V4.1 Flash 1214",
-        "opencode",
-        "opencode-go/deepseek-v4.1-flash",
-        "OpenCode Go",
-    ),
-    (
-        "Muse Ember 1.1",
-        "opencode",
-        "opencode-go/muse-ember-1.1",
-        "OpenCode Go",
-    ),
-    ("Claude Opus", "claude", "opus", "Claude"),
-    ("Claude Sonnet", "claude", "sonnet", "Claude"),
-];
-
 /// A granted project and its unified workstream store.
 pub struct Scope {
     pub project: u64,
@@ -130,20 +112,6 @@ pub struct WorkstreamLastMessage {
     pub author: Value,
     pub body: String,
     pub created_ms: u64,
-}
-
-#[derive(Clone, Serialize, TS)]
-pub struct WorkstreamModelsReply {
-    pub presets: Vec<WorkstreamModelOption>,
-    pub configured: Vec<WorkstreamModelOption>,
-}
-
-#[derive(Clone, Serialize, TS)]
-pub struct WorkstreamModelOption {
-    pub label: String,
-    pub adapter: String,
-    pub model: String,
-    pub hint: String,
 }
 
 #[derive(Clone, Serialize, TS)]
@@ -913,6 +881,7 @@ pub fn create_workstream(
     adapter: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
+    level: Option<u8>,
     private: bool,
 ) -> Outcome<WorkstreamActionReply> {
     let title = title.trim();
@@ -945,6 +914,9 @@ pub fn create_workstream(
             agent.model = model.to_string();
             if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
                 agent.effort = effort.to_string();
+            }
+            if let Some(level) = level.filter(|level| *level != 0) {
+                agent.level = level;
             }
         }
         (None, None) => {}
@@ -984,6 +956,7 @@ pub fn create_companion(
     adapter: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
+    level: Option<u8>,
 ) -> Outcome<WorkstreamActionReply> {
     let title = title.trim();
     if title.is_empty() {
@@ -1023,6 +996,9 @@ pub fn create_companion(
             agent.model = model.to_string();
             if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
                 agent.effort = effort.to_string();
+            }
+            if let Some(level) = level.filter(|level| *level != 0) {
+                agent.level = level;
             }
         }
         (None, None) => {}
@@ -1145,7 +1121,7 @@ pub fn set_lanes(
     app: &App,
     scope: &Scope,
     lanes: Option<usize>,
-    worker: Option<(&str, &str, Option<&str>)>,
+    worker: Option<(&str, &str, Option<&str>, Option<u8>)>,
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
@@ -1164,58 +1140,15 @@ pub fn set_lanes(
         }
         state.settings.lanes = lanes;
     }
-    if let Some((adapter, model, effort)) = worker {
+    if let Some((adapter, model, effort, level)) = worker {
         state.settings.worker_agent = if adapter.trim().is_empty() {
             None
         } else {
-            Some(empty_agent(adapter, model, effort, None)?)
+            Some(empty_agent(adapter, model, effort, level)?)
         };
     }
     save(&store, &mut state, now)?;
     action(app, scope, state, view, view_companion, None, None, None)
-}
-
-/// Whether this adapter/model's harness is signed in on this machine, cheaply: its key in
-/// the environment, or its credential file/database present. The model picker shows it so a
-/// missing login is fixed before a turn fails, not discovered from an error bubble.
-/// ref: docs/design/unified-workstreams.md "Providers"
-fn signed_in(adapter: &str, model: &str) -> Option<bool> {
-    let provider = provider::for_model(adapter, model)?;
-    if !provider.key_env.is_empty()
-        && std::env::var_os(provider.key_env).is_some_and(|v| !v.is_empty())
-    {
-        return Some(true);
-    }
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let present = match adapter {
-        "opencode" => std::env::var_os("OPENCODE_DB")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                home.as_ref()
-                    .map(|h| h.join(".local/share/opencode/opencode.db"))
-            })
-            .is_some_and(|p| p.exists()),
-        "claude" => std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| home.as_ref().map(|h| h.join(".claude")))
-            .is_some_and(|d| d.join(".credentials.json").exists()),
-        "pi" => home
-            .as_ref()
-            .map(|h| h.join(".pi/agent/auth.json"))
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .is_some_and(|v| v.get(provider.id).is_some()),
-        _ => false,
-    };
-    Some(present)
-}
-
-fn hint_with_signin(adapter: &str, model: &str, hint: &str) -> String {
-    match signed_in(adapter, model) {
-        Some(true) => format!("{hint} · signed in"),
-        Some(false) => format!("{hint} · no sign-in found"),
-        None => hint.to_string(),
-    }
 }
 
 #[derive(Clone, Serialize, TS)]
@@ -1531,48 +1464,6 @@ pub fn skills(scope: &Scope) -> Outcome<WorkstreamSkillsReply> {
     Ok(WorkstreamSkillsReply {
         skills: by_name.into_values().collect(),
     })
-}
-
-pub fn models() -> WorkstreamModelsReply {
-    let mut presets: Vec<WorkstreamModelOption> = MODEL_PRESETS
-        .iter()
-        .map(|(label, adapter, model, hint)| WorkstreamModelOption {
-            label: (*label).to_string(),
-            adapter: (*adapter).to_string(),
-            model: (*model).to_string(),
-            hint: hint_with_signin(adapter, model, hint),
-        })
-        .collect();
-    let mut configured = Vec::new();
-    if let Ok((config, _)) = GlobalConfig::load() {
-        for agent in config.agents {
-            let (Some(adapter), Some(model)) = (agent.adapter, agent.model) else {
-                continue;
-            };
-            if adapter != "claude" && adapter != "pi" && adapter != "opencode" {
-                continue;
-            }
-            let exists = presets
-                .iter()
-                .chain(configured.iter())
-                .any(|option| option.adapter == adapter && option.model == model);
-            if !exists {
-                let hint = hint_with_signin(&adapter, &model, "Config");
-                configured.push(WorkstreamModelOption {
-                    label: agent.name,
-                    adapter,
-                    model,
-                    hint,
-                });
-            }
-        }
-    }
-    presets.truncate(32);
-    configured.truncate(32);
-    WorkstreamModelsReply {
-        presets,
-        configured,
-    }
 }
 
 fn routine_reply(views: &[routine::RoutineView]) -> WorkstreamRoutinesReply {
@@ -2109,18 +2000,6 @@ mod tests {
             skill_description("---\nname: x\n---\nReal first line"),
             "Real first line"
         );
-    }
-
-    #[test]
-    fn model_presets_include_opencode_go_deepseek_v4_1_flash() {
-        let models = models();
-        let preset = models
-            .presets
-            .iter()
-            .find(|option| option.model == "opencode-go/deepseek-v4.1-flash")
-            .expect("OpenCode Go DeepSeek preset");
-        assert_eq!(preset.adapter, "opencode");
-        assert_eq!(preset.label, "DeepSeek V4.1 Flash 1214");
     }
 
     #[test]

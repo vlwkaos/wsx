@@ -88,9 +88,10 @@ pub(crate) fn routes() -> Table {
         .post("/api/chat/{session}/queue/{id}/retry", queue_edit)
         .post("/api/chat/{session}/queue/{id}/steer", queue_steer)
         .get("/api/workstreams", ws_projects)
+        .get("/api/models", models)
+        .put("/api/models/favorites", favorites_save)
         .get("/api/usage", usage)
         .get("/api/workstreams/{project}", ws_overview)
-        .get("/api/workstreams/{project}/models", ws_models)
         .get("/api/workstreams/{project}/skills", ws_skills)
         .post("/api/harness/login/opencode", ws_opencode_login_start)
         .get("/api/harness/login/opencode", ws_opencode_login_status)
@@ -2620,13 +2621,35 @@ async fn ws_opencode_login_cancel(
     Ok(Json(crate::workstreams::opencode_login_cancel()))
 }
 
-async fn ws_models(
+async fn models(
     State(app): State<Shared>,
     Paired(_): Paired,
-    UrlPath(project): UrlPath<u64>,
-) -> Outcome<Json<crate::workstreams::WorkstreamModelsReply>> {
+) -> Outcome<Json<crate::models::ModelsReply>> {
     tasks_allowed(&app, false)?;
-    with_scope(&app, project, |_scope| Ok(crate::workstreams::models())).map(Json)
+    Ok(Json(crate::models::models()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FavoritesInput {
+    /// The names of the favorites the page read, in order.
+    expected: Vec<String>,
+    favorites: Vec<crate::models::FavoriteInput>,
+}
+
+async fn favorites_save(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    Json(input): Json<FavoritesInput>,
+) -> Outcome<Json<crate::models::ModelsReply>> {
+    tasks_allowed(&app, true)?;
+    // ^ The `[[agents]]` are the owner's for every profile: only a site that manages projects
+    // (every project and a terminal) writes them, as it writes the project registry.
+    if !app.site.manages_projects() {
+        return Err(Fault::forbidden("changing the favorite models"));
+    }
+    act_budget(&app, &device)?;
+    crate::models::save_favorites(&input.expected, input.favorites).map(Json)
 }
 
 async fn ws_skills(
@@ -2730,6 +2753,7 @@ struct WsCreateInput {
     adapter: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    level: Option<u8>,
     private: bool,
 }
 
@@ -2750,6 +2774,7 @@ async fn ws_create_workstream(
             input.adapter.as_deref(),
             input.model.as_deref(),
             input.effort.as_deref(),
+            input.level,
             input.private,
         )
     })
@@ -2773,6 +2798,7 @@ async fn ws_create_companion(
             input.adapter.as_deref(),
             input.model.as_deref(),
             input.effort.as_deref(),
+            input.level,
         )
     })
     .map(Json)
@@ -2823,6 +2849,7 @@ struct WsWorkerInput {
     #[serde(default)]
     model: String,
     effort: Option<String>,
+    level: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -2844,10 +2871,14 @@ async fn ws_lanes(
     tasks_allowed(&app, true)?;
     act_budget(&app, &device)?;
     with_scope(&app, project, |scope| {
-        let worker = input
-            .worker
-            .as_ref()
-            .map(|w| (w.adapter.as_str(), w.model.as_str(), w.effort.as_deref()));
+        let worker = input.worker.as_ref().map(|w| {
+            (
+                w.adapter.as_str(),
+                w.model.as_str(),
+                w.effort.as_deref(),
+                w.level,
+            )
+        });
         crate::workstreams::set_lanes(
             &app,
             scope,

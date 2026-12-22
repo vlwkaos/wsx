@@ -10,6 +10,7 @@ mod compact;
 mod devices;
 mod events;
 mod http;
+mod models;
 mod open;
 mod panels;
 mod projects;

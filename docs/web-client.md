@@ -217,7 +217,7 @@ A page opens one `EventSource` (`api/events`) and has no polling timer for its v
 
 ### Settings sections
 
-`#/settings` is *General* (notifications and the reminder, *Pair a new device* with `terminal_input`, version, this device), `#/settings/ui` is *UI* (appearance, header, bottom bar) and `#/settings/usage` is *Usage* (only with `task_view`). The sections are links under the title (`.subtabs`), so Back and a shared link work; an unknown section is General.
+`#/settings` is *General* (notifications and the reminder, *Pair a new device* with `terminal_input`, version, this device), `#/settings/ui` is *UI* (appearance, header, bottom bar), `#/settings/models` is *Models* (harness sign-ins and favorite models, only with `task_view`; [web-client-tasks.md](web-client-tasks.md) "Models") and `#/settings/usage` is *Usage* (only with `task_view`). The sections are links under the title (`.subtabs`), so Back and a shared link work; an unknown section is General.
 
 Every setting is kept per device (the reminder is the owner's), so titles and options are short words (*Appearance*, *Header*, *Bottom bar*, *Notifications*) and the notification switches carry hints of about five words. Errors and the iPhone Home Screen hint keep their full text.
 
