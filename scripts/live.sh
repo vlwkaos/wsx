@@ -6,6 +6,7 @@
 #   scripts/live.sh           build this checkout now and make it the live wsx
 #   scripts/live.sh deploy    tasks.deploy.command, run by `wsx project deploy` in a temporary copy
 #   scripts/live.sh rollback  back to the wsx before the last install
+#   WSX_LIVE_OLDER=1 scripts/live.sh [deploy]  install a commit that lacks the live one
 #   scripts/live.sh status    what runs where
 # The first run on a Mac makes .work/web-live, links wsx, wsxd and wsx-live in ~/.local/bin (so
 # `wsx-live` runs this script from any folder), and starts wsx-web on the site file.
@@ -31,7 +32,21 @@ sign() {
   sh "$repo/scripts/codesign-local.sh" "$1" "$2"
 }
 
-# $1: the folder with the release wsx and wsxd.
+# ^ $live/commit names the commit the live wsx was built from. A build whose commit does not contain
+# it would take commits away from the live wsx (a deploy of the default branch while live runs
+# another branch), so update and deploy refuse it before they build. Only rollback goes back.
+# $1: the checkout, $2: the commit to install.
+guard() {
+  [ -f "$live/commit" ] && [ -z "${WSX_LIVE_OLDER:-}" ] || return 0
+  was=$(cat "$live/commit")
+  git -C "$1" merge-base --is-ancestor "$was" "$2" 2>/dev/null && return 0
+  echo "refused: the live wsx is $(echo "$was" | cut -c1-10)$(git -C "$1" branch --format=' (%(refname:short))' --contains "$was" 2>/dev/null | head -1)," >&2
+  echo "and $(echo "$2" | cut -c1-10) does not contain it: installing it would take those commits out of the live wsx." >&2
+  echo "Move the default branch to contain it, or run with WSX_LIVE_OLDER=1. Nothing was built." >&2
+  exit 1
+}
+
+# $1: the folder with the release wsx and wsxd, $2: the commit they were built from.
 install_build() {
   mkdir -p "$live"
   # ^ wsxd sits next to wsx so the web build and the daemon it hands off to stay one revision.
@@ -42,9 +57,11 @@ install_build() {
   sign dev.wsx.wsx "$live/wsx.new"
   # ^ Replace, never overwrite in place: hosts exec the new file. The rename over wsx is atomic, so
   # the path never goes missing (a host or `wsx task new` that starts then finds a file to run).
-  rm -f "$live/wsx.previous"
+  rm -f "$live/wsx.previous" "$live/commit.previous"
   if [ -e "$live/wsx" ]; then ln "$live/wsx" "$live/wsx.previous"; fi
+  if [ -f "$live/commit" ]; then mv "$live/commit" "$live/commit.previous"; fi
   mv "$live/wsx.new" "$live/wsx"
+  echo "$2" >"$live/commit"
 }
 
 # $1 target, $2 link. A file that is not a link is the owner's own: left as it is.
@@ -117,10 +134,11 @@ login_agent() {
 
 update() {
   need cargo
+  guard "$main" "$(git -C "$main" rev-parse HEAD)"
   step "release build of $(git -C "$main" rev-parse --short HEAD)$(git -C "$main" diff --quiet HEAD || echo ' with uncommitted changes')"
   (cd "$main" && cargo build --release --locked -p wsx -p wsx-daemon)
   step install
-  install_build "$main/target/release"
+  install_build "$main/target/release" "$(git -C "$main" rev-parse HEAD)"
   echo "installed at $live/wsx"
   links
   login_agent || echo "dev.wsx.login was not installed" >&2
@@ -145,10 +163,11 @@ deploy() {
 
   # ^ No test gate: every land already passed `tasks.checks` (fmt, clippy, nextest), and
   # `scripts/live.sh rollback` takes a bad build back (AGENTS.md "Test placement").
+  guard . "$(git rev-parse HEAD)"
   step "release build"
   cargo build --release --locked -p wsx -p wsx-daemon
   step install
-  install_build target/release
+  install_build target/release "$(git rev-parse HEAD)"
   echo "installed ${WSX_DEPLOY_COMMIT:-this commit} at $live/wsx"
   login_agent || echo "dev.wsx.login was not installed" >&2
 
@@ -175,12 +194,23 @@ deploy() {
 rollback() {
   test -e "$live/wsx.previous" || { echo "no earlier build at $live/wsx.previous" >&2; exit 1; }
   mv "$live/wsx.previous" "$live/wsx"
+  if [ -f "$live/commit.previous" ]; then mv "$live/commit.previous" "$live/commit"; else rm -f "$live/commit"; fi
   sh -c "$web_restart"
   echo "back to $("$live/wsx" --version); wsxd stays, an older client never downgrades it"
 }
 
 status() {
   echo "live: $live/wsx ($([ -x "$live/wsx" ] && "$live/wsx" --version || echo missing))"
+  if [ -f "$live/commit" ]; then
+    was=$(cat "$live/commit")
+    tip=$(git -C "$main" rev-parse HEAD)
+    if [ "$was" = "$tip" ]; then where="the default branch tip"
+    elif git -C "$main" merge-base --is-ancestor "$was" "$tip"; then where="behind the default branch"
+    else where="not on the default branch: a deploy refuses until it is"; fi
+    echo "built from: $(echo "$was" | cut -c1-10), $where"
+  else
+    echo "built from: not recorded (an install before $live/commit)"
+  fi
   for name in wsx wsxd wsx-live; do echo "$bin/$name -> $(readlink "$bin/$name" 2>/dev/null || echo none)"; done
   echo "wsx on PATH: $(command -v wsx || echo none)"
   [ -x "$live/wsx" ] && clean_env "$live/wsx" daemon status | sed -n '1,5p'
