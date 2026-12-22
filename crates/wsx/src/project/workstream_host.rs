@@ -1057,9 +1057,12 @@ fn complete_failed_batch(
 /// The host's lane admission for one dispatch: the load-adaptive budget (absolute cap),
 /// the gate's hard max, and its starvation wait — sampled now, from this machine.
 pub(crate) fn lane_admission(state: &ProjectState, project_path: &Path) -> (usize, usize, u64) {
-    let gate = wsx_core::config::project::load_project_config(project_path)
-        .tasks
-        .turns;
+    let gate = wsx_core::workstream::lanes::owner_gate(
+        state,
+        wsx_core::config::project::load_project_config(project_path)
+            .tasks
+            .turns,
+    );
     let (load, cores) = wsx_core::workstream::lanes::sample_load();
     (
         wsx_core::workstream::lanes::lane_budget(state, &gate, load, cores, now_ms()),

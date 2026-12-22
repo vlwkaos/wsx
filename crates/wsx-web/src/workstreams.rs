@@ -1070,6 +1070,42 @@ pub fn switch_model(
     Ok(reply)
 }
 
+/// The owner's lanes: how many work chats run at once (1 to `MAX_LANES`) and the model the next
+/// new work chat starts with (`worker` with an empty adapter: the Front's). Running batches go on
+/// when the count drops; the queued ones wait for a free lane.
+pub fn set_lanes(
+    app: &App,
+    scope: &Scope,
+    lanes: Option<usize>,
+    worker: Option<(&str, &str, Option<&str>)>,
+    view: Option<u64>,
+    view_companion: Option<u64>,
+) -> Outcome<WorkstreamActionReply> {
+    let store = store()?;
+    let now = now_ms();
+    let mut state =
+        load(scope)?.unwrap_or_else(|| ProjectState::new(scope.store.clone(), scope.name.clone()));
+    if let Some(lanes) = lanes {
+        if !(1..=wsx_core::workstream::MAX_LANES).contains(&lanes) {
+            return Err(Fault::new(
+                400,
+                "lanes",
+                format!("lanes runs from 1 to {}", wsx_core::workstream::MAX_LANES),
+            ));
+        }
+        state.settings.lanes = lanes;
+    }
+    if let Some((adapter, model, effort)) = worker {
+        state.settings.worker_agent = if adapter.trim().is_empty() {
+            None
+        } else {
+            Some(empty_agent(adapter, model, effort, None)?)
+        };
+    }
+    save(&store, &mut state, now)?;
+    action(app, scope, state, view, view_companion, None, None, None)
+}
+
 /// Whether this adapter/model's harness is signed in on this machine, cheaply: its key in
 /// the environment, or its credential file/database present. The model picker shows it so a
 /// missing login is fixed before a turn fails, not discovered from an error bubble.

@@ -387,6 +387,13 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 /* ^ The lead's project list is the only part that shrinks; the state and the model keep their width, cut only when they alone outgrow the line. */
 .bar-line .bar-state, .bar-line .bar-model { flex-shrink: 0; max-width: 100%; }
 .bar-line .bar-projects ~ .bar-model::before { content: "· "; }
+/* Hook: button.bar-model — the header's model and lanes words: plain text that opens its sheet. */
+button.bar-model { border: 0; padding: 0; background: none; font: inherit; font-size: var(--font-size-sm); color: var(--color-muted); cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+@media (hover: hover) { button.bar-model:hover { color: var(--color-text); } }
+.lanes-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.lanes-step { display: inline-flex; align-items: center; gap: var(--space-1); }
+.lanes-count { min-width: var(--space-4); text-align: center; font-variant-numeric: tabular-nums; font-weight: var(--font-weight-medium); }
+.lanes-head { margin: var(--space-3) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--color-muted); }
 /* A running deploy's words are longer than the other states: on a phone they take the second line whole. */
 .app:not([data-wide]) .manager .bar-title:has(.bar-state[data-run]) .bar-projects { display: none; }
 /* A session's model shows in the wide layout only, as the project chat's tag: on a phone the switch leaves no room for it. */

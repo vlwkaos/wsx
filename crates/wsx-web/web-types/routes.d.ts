@@ -23,6 +23,7 @@ export type Routes = [
   ["GET", `api/workstreams/${string}/skills`, WorkstreamSkillsReply],
   ["POST", `api/chat/${string}/queue/${string}/retry`, Queue],
   ["POST", `api/chat/${string}/queue/${string}/steer`, Queue],
+  ["POST", `api/workstreams/${string}/lanes`, WorkstreamActionReply],
   ["POST", `api/workstreams/${string}/model`, WorkstreamActionReply],
   ["GET", `api/projects/${string}/panels/${string}`, PanelView],
   ["POST", `api/secrets/challenge`, SecretChallenge],

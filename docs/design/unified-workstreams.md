@@ -147,6 +147,17 @@ conversation, durable **workstreams**, a single active worker lane, grouped **ba
 - **Terminal**: ordinary wsxd shell sessions remain first-class outside triage/queue, including
   main-checkout terminals for fixing wsx itself.
 
+## Lanes
+
+`settings.lanes` (default 2, 1 to 8) is how many work chats run at once: `lanes::owner_gate` caps
+the host's load gate (`tasks.turns`) by it, the wait override included, for the web runner and
+`wsx workstream dispatch`/`run` alike. Lowering it stops no running batch; queued work waits for a
+free lane. `settings.worker_agent` is the model a new work chat starts with (the Lead's routing
+and New work chat); unset, it is the Front's (`default_agent`). The Front's header shows the
+model and `running/lanes`; each opens its sheet (Model, Work lanes), which `POST
+api/workstreams/<project>/model` and `POST api/workstreams/<project>/lanes {lanes?, worker?}`
+(`worker.adapter` empty: same as Front) write (`crates/wsx/tests/workstream_lanes.rs`).
+
 ## Storage and automatic migration
 
 `wsx_core::workstream::Store` keeps `$state/workstreams/schema.json` (version 1) and one

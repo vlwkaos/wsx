@@ -495,7 +495,22 @@ pub struct CoordinatorSettings {
     pub default_agent: AgentSpec,
     #[serde(default)]
     pub lead: LeadSettings,
+    /// The most work chats that run at once: the owner's cap under the host's load gate
+    /// (`lanes::owner_gate`). Lowering it stops no running batch; the rest wait their turn.
+    #[serde(default = "default_lanes")]
+    pub lanes: usize,
+    /// The model a new work chat starts with; `None`: the Front's (`default_agent`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_agent: Option<AgentSpec>,
 }
+
+/// Two work chats at once unless the owner asks for more (docs/design/unified-workstreams.md).
+pub fn default_lanes() -> usize {
+    2
+}
+
+/// The most lanes an owner may ask for.
+pub const MAX_LANES: usize = 8;
 
 pub fn default_evidence_ttl_ms() -> u64 {
     7 * 24 * 60 * 60 * 1000
@@ -524,6 +539,8 @@ impl Default for CoordinatorSettings {
             idle_park_ms: default_idle_park_ms(),
             default_agent: default_agent(),
             lead: LeadSettings::default(),
+            lanes: default_lanes(),
+            worker_agent: None,
         }
     }
 }

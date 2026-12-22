@@ -110,6 +110,7 @@ pub(crate) fn routes() -> Table {
         )
         .post("/api/workstreams/{project}/companions", ws_create_companion)
         .post("/api/workstreams/{project}/model", ws_switch_model)
+        .post("/api/workstreams/{project}/lanes", ws_lanes)
         .post("/api/workstreams/{project}/items/{item}/route", ws_route)
         .post(
             "/api/workstreams/{project}/items/{item}/backlog",
@@ -2798,6 +2799,50 @@ async fn ws_switch_model(
             &input.model,
             input.effort.as_deref(),
             input.level,
+            input.view,
+            input.companion_view,
+        )
+    })
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WsWorkerInput {
+    adapter: String,
+    #[serde(default)]
+    model: String,
+    effort: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WsLanesInput {
+    lanes: Option<usize>,
+    /// The next new work chat's model; an empty adapter: the Front's.
+    worker: Option<WsWorkerInput>,
+    view: Option<u64>,
+    companion_view: Option<u64>,
+}
+
+async fn ws_lanes(
+    State(app): State<Shared>,
+    Paired(device): Paired,
+    UrlPath(project): UrlPath<u64>,
+    Json(input): Json<WsLanesInput>,
+) -> Outcome<Json<crate::workstreams::WorkstreamActionReply>> {
+    tasks_allowed(&app, true)?;
+    act_budget(&app, &device)?;
+    with_scope(&app, project, |scope| {
+        let worker = input
+            .worker
+            .as_ref()
+            .map(|w| (w.adapter.as_str(), w.model.as_str(), w.effort.as_deref()));
+        crate::workstreams::set_lanes(
+            &app,
+            scope,
+            input.lanes,
+            worker,
             input.view,
             input.companion_view,
         )

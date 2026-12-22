@@ -23,6 +23,15 @@ pub fn sample_load() -> (f64, usize) {
     (load1.max(0.0), cores)
 }
 
+/// The host's gate under the owner's cap: at most `settings.lanes` batches run at once, the
+/// wait override included. Fewer lanes than run now stops none of them; new starts wait.
+pub fn owner_gate(state: &ProjectState, mut gate: TurnGate) -> TurnGate {
+    gate.max = gate
+        .max
+        .min(state.settings.lanes.clamp(1, super::model::MAX_LANES));
+    gate
+}
+
 /// The absolute lane cap admission may use right now: `gate.max` when a new batch fits
 /// under the headroom projection, otherwise only the lanes already running (no new starts).
 /// A machine with nothing running always admits one batch, so a busy external load cannot

@@ -562,6 +562,74 @@ function EpicDialog({ project, defaultAgent, onClose, onCreated }) {
     </dialog>`;
 }
 
+// How many work chats run at once, and the model the next new one starts with. Fewer lanes
+// than run now stops nothing: the running ones finish and the rest wait (`lanes::owner_gate`).
+function LanesDialog({ project, settings, running, onClose, onApplied }) {
+  const dialog = useRef();
+  const { close, cancel } = useOverlay(dialog, onClose);
+  const [lanes, setLanes] = useState(settings?.lanes ?? 2);
+  const [models, setModels] = useState(/** @type {any} */ (null));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api(`api/workstreams/${project}/models`).then((answer) => setModels(answer), () => setModels({ presets: [], configured: [] }));
+  }, [project]);
+  const worker = settings?.worker_agent ?? null;
+  const picked = worker ? `${worker.adapter}/${worker.model}` : "";
+  const apply = async (body) => {
+    setBusy(true);
+    setError("");
+    try {
+      const answer = await api(`api/workstreams/${project}/lanes`, { method: "POST", json: body });
+      onApplied(answer);
+      if (body.worker) await close();
+    } catch (failure) {
+      setError(messageOf(failure));
+    }
+    setBusy(false);
+  };
+  const step = (by) => {
+    const next = Math.min(8, Math.max(1, lanes + by));
+    if (next === lanes) return;
+    setLanes(next);
+    apply({ lanes: next });
+  };
+  const options = [...(models?.presets ?? []), ...(models?.configured ?? [])];
+  return html`
+    <dialog class="sheet" ref=${dialog} aria-labelledby="lanes-title" onCancel=${cancel} onClose=${close}>
+      <div class="dialog-form">
+      <h2 class="sheet-title" id="lanes-title">Work lanes</h2>
+      <div class="lanes-row">
+        <span class="lanes-words">${plural(lanes, "chat")} at once · ${running} running</span>
+        <span class="lanes-step">
+          <button class="icon-button" type="button" aria-label="One lane fewer" disabled=${busy || lanes <= 1} onClick=${() => step(-1)}>−</button>
+          <span class="lanes-count" aria-live="polite">${lanes}</span>
+          <button class="icon-button" type="button" aria-label="One lane more" disabled=${busy || lanes >= 8} onClick=${() => step(1)}>+</button>
+        </span>
+      </div>
+      ${running > lanes && html`<p class="note">${plural(running - lanes, "running chat")} finish${running - lanes === 1 ? "es" : ""} first; queued work waits for a free lane.</p>`}
+      <h3 class="lanes-head">Next new chat's model</h3>
+      <div class="model-list" role="group" aria-label="Next new chat's model">
+        <button class="model-option" type="button" aria-pressed=${!worker} disabled=${busy} onClick=${() => apply({ worker: { adapter: "" } })}>
+          <span class="model-option-top"><span>Same as Front</span></span>
+          <span class="model-option-model">${agentWords(settings?.default_agent) || "Front's model"}</span>
+        </button>
+        ${options.map((option) => {
+          const key = `${option.adapter}/${option.model}`;
+          return html`
+            <button key=${key} class="model-option" type="button" aria-pressed=${picked === key} disabled=${busy}
+              onClick=${() => apply({ worker: { adapter: option.adapter, model: option.model } })}>
+              <span class="model-option-top"><span>${option.label}</span><span class="muted">${option.hint}</span></span>
+              <span class="model-option-model">${key}</span>
+            </button>`;
+        })}
+      </div>
+      ${error && html`<p class="error" role="alert">${error}</p>`}
+      <div class="actions"><button class="button" type="button" onClick=${() => close()}>Done</button></div>
+      </div>
+    </dialog>`;
+}
+
 function ModelDialog({ project, target, companion = null, current, onClose, onApplied }) {
   const dialog = useRef();
   const { close, cancel } = useOverlay(dialog, onClose);
@@ -626,7 +694,7 @@ function ModelDialog({ project, target, companion = null, current, onClose, onAp
     <dialog class="sheet" ref=${dialog} aria-labelledby="model-title" onCancel=${cancel} onClose=${close}>
       <div class="dialog-form">
       <h2 class="sheet-title" id="model-title">Model</h2>
-      <p class="note">${target == null ? "Front and the default for new chats." : "This chat only."}</p>
+      <p class="note">${target != null ? "This chat only." : companion != null ? "This epic only." : "The Front, and new chats unless Work lanes names another model."}</p>
       <div class="model-list" role="group" aria-label="Model presets">
         ${options.map((option) => {
           const key = `${option.adapter}/${option.model}`;
@@ -1087,6 +1155,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const [epicOpen, setEpicOpen] = useState(Boolean(epic));
   const [skills, setSkills] = useState(/** @type {{ list: any[], note: string, failed?: boolean }} */ ({ list: [], note: "Reading skills…" }));
   const [modelOpen, setModelOpen] = useState(false);
+  const [lanesOpen, setLanesOpen] = useState(false);
   const projectName = store.projects.find((item) => item.id === project)?.name ?? "Project";
   const target = workstream ?? null;
   const companionId = companion ?? null;
@@ -1171,6 +1240,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     setNewChatOpen(false);
     setEpicOpen(Boolean(epic));
     setModelOpen(false);
+    setLanesOpen(false);
   }, [project, target, companionId, epic]);
 
   const ready = Boolean(data) && loadedKey === viewKey;
@@ -1280,6 +1350,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const workingBatch = activeTarget != null ? (selected?.batches ?? []).find((batch) => !batch.done) ?? null : null;
   const workingHere = !stopped && activeTarget != null && Boolean(workingBatch || selected?.state === "active");
   const atFront = activeTarget == null && companionId == null;
+  const lanesRunning = workstreams.filter((ws) => ws.state === "active").length;
+  const lanesMax = data?.settings?.lanes ?? 2;
   const frontBusy = !stopped && atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
   const frontDelivered = atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && message.state === "delivered");
   const companionBusy = !stopped && companionId != null && (data?.messages ?? []).some((message) => message.conversation?.kind === "companion" && message.conversation?.id === companionId && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
@@ -1390,7 +1462,10 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
           <span class="bar-line">
             <span class="bar-projects" data-peer=${leadColor(selected ? selected.id : project)}><span class="lead-name">${selected ? selectedLabel : companionTitle ?? "Front"}</span></span>
             ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
-            <span class="bar-model" title=${`Model · ${agentWords(modelAgent) || "Model"} · change from ⋯ → Model…`}>${modelShort(modelAgent) || "Model"}</span>
+            <button class="bar-model" type="button" title=${`Model: ${agentWords(modelAgent) || "default"}`} aria-label=${`Model: ${agentWords(modelAgent) || "default"}. Change`}
+              onClick=${() => setModelOpen(true)}>${modelShort(modelAgent) || "Model"}</button>
+            ${atFront && html`<button class="bar-model" type="button" aria-label=${`Work lanes: ${lanesRunning} of ${lanesMax} running. Change`}
+              title="Work lanes" onClick=${() => setLanesOpen(true)}>${lanesRunning}/${lanesMax} lanes</button>`}
           </span>
         </div>
         <div class="bar-tools">
@@ -1447,10 +1522,12 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
       ${chatsOpen && html`<${ChatsDialog} project=${project} projectName=${projectName} data=${data} target=${activeTarget} companion=${companionId} companions=${companions}
         proposals=${proposals} items=${items} busy=${busy} run=${run}
         onOpen=${openTarget} onOpenCompanion=${openCompanion} onNew=${() => setNewChatOpen(true)} onNewEpic=${() => setEpicOpen(true)} onClose=${() => setChatsOpen(false)} />`}
-      ${newChatOpen && html`<${NewChatDialog} project=${project} defaultAgent=${data.settings?.default_agent}
+      ${newChatOpen && html`<${NewChatDialog} project=${project} defaultAgent=${data.settings?.worker_agent ?? data.settings?.default_agent}
         onClose=${() => setNewChatOpen(false)} onCreated=${onChatCreated} />`}
       ${epicOpen && html`<${EpicDialog} project=${project} defaultAgent=${data.settings?.default_agent}
         onClose=${() => setEpicOpen(false)} onCreated=${(answer) => { if (answer?.state) adopt(answer.state); if (answer?.workstream != null) openCompanion(answer.workstream); }} />`}
+      ${lanesOpen && html`<${LanesDialog} project=${project} settings=${data.settings} running=${lanesRunning}
+        onClose=${() => setLanesOpen(false)} onApplied=${(answer) => { if (answer?.state) adopt(answer.state); }} />`}
       ${modelOpen && html`<${ModelDialog} project=${project} target=${activeTarget} companion=${companionId} current=${modelAgent}
         onClose=${() => setModelOpen(false)} onApplied=${onModelApplied} />`}
       ${opened && html`<${ProposalSheet} key=${opened.id} proposal=${opened} busy=${busy} labels=${labels} project=${project}

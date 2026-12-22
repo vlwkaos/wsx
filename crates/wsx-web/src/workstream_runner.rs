@@ -318,9 +318,12 @@ fn observe(app: Arc<App>) {
                         continue;
                     };
                     let now_ms = wsx_core::workstream::migrate::now_ms();
-                    let gate = wsx_core::config::project::load_project_config(&scope.path)
-                        .tasks
-                        .turns;
+                    let gate = wsx_core::workstream::lanes::owner_gate(
+                        &state,
+                        wsx_core::config::project::load_project_config(&scope.path)
+                            .tasks
+                            .turns,
+                    );
                     match earliest_wake(&state, now_ms, &gate) {
                         Some(until) => {
                             wakes.insert(scope.store.clone(), until);

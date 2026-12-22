@@ -705,7 +705,11 @@ impl ProjectState {
         now_ms: u64,
     ) -> ObjectId {
         let title = group.clone().unwrap_or_else(|| item.title.clone());
-        let mut agent = self.settings.default_agent.clone();
+        let mut agent = self
+            .settings
+            .worker_agent
+            .clone()
+            .unwrap_or_else(|| self.settings.default_agent.clone());
         if agent.level == 0 {
             agent.level = default_level();
         }
