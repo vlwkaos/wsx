@@ -111,6 +111,8 @@ pub struct WorkstreamProjectSummary {
     pub queue: usize,
     /// Proposals that wait for an owner action (ready to land or pending review).
     pub proposals: usize,
+    /// The owner stopped the project (`wsx project stop`): nothing runs until their next message.
+    pub stopped: bool,
     pub last_message: Option<WorkstreamLastMessage>,
     pub last_at_ms: u64,
 }
@@ -196,6 +198,9 @@ fn state_json(
 ) -> Outcome<Value> {
     let mut value = serde_json::to_value(state)
         .map_err(|error| Fault::new(500, "workstream_store", error.to_string()))?;
+    // ^ The owner's stop (`wsx project stop`): nothing runs until their next message, so the
+    // page shows Stopped instead of a working or waiting state the store still records.
+    value["stopped"] = Value::Bool(wsx_core::project_ops::project_stopped(&state.project_id));
     // Messages store attachment hashes; the web contract wants the media entries to draw them.
     if let Some(messages) = value.get_mut("messages").and_then(Value::as_array_mut) {
         for message in messages {
@@ -401,6 +406,7 @@ fn project_summary(project: &Scope, state: &ProjectState, front: bool) -> Workst
                 )
             })
             .count(),
+        stopped: wsx_core::project_ops::project_stopped(&state.project_id),
         last_message: last.map(|message| WorkstreamLastMessage {
             author: serde_json::to_value(&message.author).unwrap_or(Value::Null),
             body: preview_line(&message.body),

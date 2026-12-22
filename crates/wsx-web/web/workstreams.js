@@ -3,7 +3,7 @@
 // composer), with proposals carried as cards and sheets and archived chats kept out of the way.
 import { api, messageOf, resolve } from "./api.js";
 import { ago, clock, elapsed, html, Icon, keepIn, Loading, plural, readMap, useFlip, useFollowEnd, useMemo, useNow, useEffect, useRef, useState } from "./lib.js";
-import { can, replaceHash, sessionLink, shows, touch, useStore } from "./store.js";
+import { can, leaveFor, replaceHash, sessionLink, shows, touch, useStore } from "./store.js";
 import { Back, MoreMenu, PrivateMark, toast, useOverlay } from "./ui.js";
 import { Markdown } from "./markdown.js";
 import { Attachments, ComposerBox, Frame, JumpButton, Suggestions, grow, useDraft, useListKeys, useRecent } from "./chat.js";
@@ -728,10 +728,10 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
   const shown = search ? matches : recent;
   const routeOptions = workstreams.slice(0, 20);
   const row = (ws) => html`
-    <${ListRow} key=${ws.id} rowKey=${`chat-${ws.id}`} icon="streams" tone=${workstreamTone(ws.state)}
+    <${ListRow} key=${ws.id} rowKey=${`chat-${ws.id}`} icon="streams" tone=${data.stopped && ws.state === "active" ? null : workstreamTone(ws.state)}
       label=${titleOf(ws)} id=${ws.id}
       current=${target === ws.id} time=${ago(now - (ws.updated_ms ?? now))}
-      context=${`${workstreamStateWord(ws.state)} · ${agentWords(ws.agent)}${ws.privacy === "private" ? " · private" : ""}`}
+      context=${`${data.stopped && ws.state === "active" ? "Stopped" : workstreamStateWord(ws.state)} · ${agentWords(ws.agent)}${ws.privacy === "private" ? " · private" : ""}`}
       openLabel=${`Open chat #${ws.id}: ${titleOf(ws)}`}
       onClick=${async () => { await close(); onOpen(ws.id); }} />`;
   const shownItems = companion != null
@@ -831,7 +831,7 @@ function ChatsDialog({ projectName, data, target, companion = null, companions =
 // into the site's media store and sent as attachment hashes, quotes above the field, @ mentions
 // of another chat, Enter to send on a hardware keyboard, the pills over the field and the open
 // reservoir as the card's top.
-function WorkstreamComposer({ project, target, companion = null, chats, skills = [], pills, tray, reply, onUnquote, onSent }) {
+function WorkstreamComposer({ project, target, companion = null, chats, skills = [], skillsNote = "", onSkillsRetry = /** @type {(() => void) | null} */ (null), pills, tray, reply, onUnquote, onSent }) {
   const key = `${project}/${companion != null ? `companion-${companion}` : target ?? "front"}`;
   const [text, setText] = useState(() => {
     const saved = readMap(DRAFTS_KEY)[key];
@@ -899,7 +899,9 @@ function WorkstreamComposer({ project, target, companion = null, chats, skills =
         description: skill.description || "",
       }));
   }, [skillQuery, skills]);
-  const skillOpen = skillQuery != null && skillOptions.length > 0;
+  // ^ A bare `/` with nothing to list says why (still reading, none, or the read's failure).
+  const skillOpen = skillQuery != null && (skillOptions.length > 0 || (skillQuery === "" && Boolean(skillsNote)));
+  useEffect(() => { if (skillQuery === "" && onSkillsRetry) onSkillsRetry(); }, [skillQuery === ""]);
   const pickSkill = (option) => {
     const node = field.current;
     const name = option.name.replace(/^\//, "");
@@ -1000,7 +1002,8 @@ function WorkstreamComposer({ project, target, companion = null, chats, skills =
     ? html`<${Suggestions} label="Chats to mention" options=${mentionOptions} active=${active} onHover=${setActive} onPick=${pickMention}
         notes=${[mentionQuery && !mentionOptions.length && "No other chat matches."]} />`
     : skillOpen
-      ? html`<${Suggestions} label="Skills" options=${skillOptions} active=${active} onHover=${setActive} onPick=${pickSkill} />`
+      ? html`<${Suggestions} label="Skills" options=${skillOptions} active=${active} onHover=${setActive} onPick=${pickSkill}
+          notes=${[!skillOptions.length && skillsNote]} />`
       : null;
   const trayNode = html`${mentionBar}${tray}`;
   const targetTitle = companion != null ? (chats?.companions?.find((c) => c.id === companion)?.title ?? "epic") : target == null ? "Front" : (chats?.list?.find((ws) => ws.id === target)?.title ?? `chat #${target}`);
@@ -1066,7 +1069,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const [chatsOpen, setChatsOpen] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [epicOpen, setEpicOpen] = useState(Boolean(epic));
-  const [skills, setSkills] = useState(/** @type {any[]} */ ([]));
+  const [skills, setSkills] = useState(/** @type {{ list: any[], note: string, failed?: boolean }} */ ({ list: [], note: "Reading skills…" }));
   const [modelOpen, setModelOpen] = useState(false);
   const projectName = store.projects.find((item) => item.id === project)?.name ?? "Project";
   const target = workstream ?? null;
@@ -1116,10 +1119,20 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     return () => { live = false; clearTimeout(timer); };
   }, [project]);
 
+  // ^ A failed read says why in the `/` list, and the next `/` reads again.
+  const skillsLive = useRef(project);
+  const loadSkills = () => {
+    const asked = project;
+    api(`api/workstreams/${project}/skills`).then(
+      (answer) => { if (skillsLive.current === asked) setSkills({ list: answer.skills ?? [], note: answer.skills?.length ? "" : "No skills found on the host." }); },
+      (error) => { if (skillsLive.current === asked) setSkills({ list: [], note: `Skills could not be read: ${messageOf(error)}`, failed: true }); },
+    );
+  };
   useEffect(() => {
-    let live = true;
-    api(`api/workstreams/${project}/skills`).then((answer) => { if (live) setSkills(answer.skills ?? []); }, () => {});
-    return () => { live = false; };
+    skillsLive.current = project;
+    setSkills({ list: [], note: "Reading skills…" });
+    loadSkills();
+    return () => { skillsLive.current = null; };
   }, [project]);
   useEffect(() => {
     setReply(null);
@@ -1177,14 +1190,17 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const firstNew = since == null ? null : timeline.rows.find((row) => row.kind === "message" && !row.owner && row.at > since);
   const [recent, earlier] = useRecent(place, timeline.rows, firstNew, { keyOf: (row) => row.key, away });
 
-  const openTarget = (id) => {
+  // ^ From the Front a work chat or epic opens as a new entry, so Back returns to the Front;
+  // between work chats it replaces the entry, so Back still leads to the Front, not each chat.
+  const front = `#/w/${project}`;
+  const open = (hash) => {
     setTray(null);
-    replaceHash(id == null ? `#/w/${project}` : `#/w/${project}/ws/${id}`);
+    if (hash === front) leaveFor(front);
+    else if (activeTarget == null && companionId == null) location.hash = hash;
+    else replaceHash(hash);
   };
-  const openCompanion = (id) => {
-    setTray(null);
-    replaceHash(`#/w/${project}/companion/${id}`);
-  };
+  const openTarget = (id) => open(id == null ? front : `${front}/ws/${id}`);
+  const openCompanion = (id) => open(`${front}/companion/${id}`);
 
   const run = async (path, body) => {
     setBusy(true);
@@ -1234,15 +1250,19 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
     if (answer?.workstream != null) openTarget(answer.workstream);
   };
 
-  const activeWs = selected ? null : activeWorkstream;
+  // ^ A stopped project runs nothing: no working or waiting state, whatever the store recorded.
+  const stopped = data?.stopped === true;
+  const stoppedWork = stopped && (activeWorkstream != null
+    || (data?.messages ?? []).some((message) => message.author?.kind === "owner" && ["queued", "delivered"].includes(message.state)));
+  const activeWs = selected || stopped ? null : activeWorkstream;
   const modelAgent = selectedCompanion?.agent ?? selected?.agent ?? data?.settings?.default_agent;
-  const tone = selected ? workstreamTone(selected.state) : null;
+  const tone = selected && data?.stopped !== true ? workstreamTone(selected.state) : null;
   const workingBatch = activeTarget != null ? (selected?.batches ?? []).find((batch) => !batch.done) ?? null : null;
-  const workingHere = activeTarget != null && Boolean(workingBatch || selected?.state === "active");
+  const workingHere = !stopped && activeTarget != null && Boolean(workingBatch || selected?.state === "active");
   const atFront = activeTarget == null && companionId == null;
-  const frontBusy = atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
+  const frontBusy = !stopped && atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
   const frontDelivered = atFront && (data?.messages ?? []).some((message) => message.conversation?.kind === "front" && message.author?.kind === "owner" && message.state === "delivered");
-  const companionBusy = companionId != null && (data?.messages ?? []).some((message) => message.conversation?.kind === "companion" && message.conversation?.id === companionId && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
+  const companionBusy = !stopped && companionId != null && (data?.messages ?? []).some((message) => message.conversation?.kind === "companion" && message.conversation?.id === companionId && ["owner", "peer"].includes(message.author?.kind) && ["queued", "delivered"].includes(message.state));
   const companionDelivered = companionId != null && (data?.messages ?? []).some((message) => message.conversation?.kind === "companion" && message.conversation?.id === companionId && message.author?.kind === "owner" && message.state === "delivered");
   const frontWait = atFront ? data?.front_context?.wait ?? null : null;
   const companionWait = companionId != null ? selectedCompanion?.context?.wait ?? null : null;
@@ -1255,7 +1275,7 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const frontWaitLine = waitLine(frontWait);
   const companionWaitLine = waitLine(companionWait);
   const selectedLabel = selected ? labels.get(selected.id) ?? chatTitle(selected) : companionTitle ?? projectName;
-  const stateText = selected ? workstreamStateWord(selected.state) : companionId != null ? (companionWaitLine ? "Waiting" : companionBusy ? "Working" : null) : null;
+  const stateText = stopped ? "Stopped" : selected ? workstreamStateWord(selected.state) : companionId != null ? (companionWaitLine ? "Waiting" : companionBusy ? "Working" : null) : null;
   const queuedHere = activeTarget != null && !workingHere && !selectedWaitLine && (selected?.state === "queued" || items.some((item) => item.placement?.workstream === activeTarget));
   const draw = (row, isNew) => row.kind === "proposal"
     ? html`<${ProposalCard} key=${row.key} proposal=${row.proposal} busy=${busy} labels=${labels} onOpen=${(id) => setOpenedProposal(id)}
@@ -1336,14 +1356,15 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
   const pills = html`<${Pills} proposals=${needs} routines=${routines} open=${tray} onToggle=${toggleTray} />`;
   const opened = openedProposal != null ? proposals.find((proposal) => proposal.id === openedProposal) ?? null : null;
   const composer = can("task_act") && html`
-    <${WorkstreamComposer} key=${viewKey} project=${project} target=${activeTarget} companion=${companionId} chats=${chats} skills=${skills}
+    <${WorkstreamComposer} key=${viewKey} project=${project} target=${activeTarget} companion=${companionId} chats=${chats} skills=${skills.list} skillsNote=${skills.note}
+      onSkillsRetry=${skills.failed ? loadSkills : null}
       pills=${pills} tray=${reservoir} reply=${reply} onUnquote=${() => setReply(null)}
       onSent=${(answer) => { if (answer?.state) { setData(answer.state); setLoadedKey(viewKey); } toEnd(); }} />`;
 
   return html`
     <div class="page manager">
       <header class="bar">
-        <${Back} fallback="#/" />
+        <${Back} fallback=${atFront ? "#/" : front} />
         <div class="bar-title">
           <span class="bar-name"><span class="bar-label">${companionTitle ? `${projectName} · ${companionTitle}` : headerTitle(projectName, selected)}</span>${selected?.privacy === "private" && html`<${PrivateMark} />`}</span>
           <span class="bar-line">
@@ -1378,7 +1399,8 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
             ${rowNodes}
             ${(workingHere || selectedWaitLine) && html`<${TypingBubble} name=${selectedLabel} peer=${leadColor(selected?.id ?? 0)}
               line=${selectedWaitLine || latestProgress || `Working${workingBatch?.id != null ? ` · batch #${workingBatch.id}` : ""}${workingBatch?.started_ms ? ` · ${elapsed(Math.max(0, now - workingBatch.started_ms))}` : ""}`} />`}
-            ${queuedHere && html`<p class="status-line" role="status">Queued for the next worker turn.</p>`}
+            ${stoppedWork && html`<p class="status-line" role="status">Stopped. Your next message resumes the work.</p>`}
+            ${!stopped && queuedHere && html`<p class="status-line" role="status">Queued for the next worker turn.</p>`}
             ${atFront && activeWs && html`
               <div role="status" aria-busy="true">
                 <button class="replying" type="button" onClick=${() => openTarget(activeWs.id)}
@@ -1418,12 +1440,16 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
 // The Home chat list: one project row each with the newest message preview, activity time and
 // the same trays the chat composer uses; server summaries keep it to one small reply. Quiet
 // projects fold away so the current work stays at a glance.
+let homeSummaries = /** @type {any[] | null} */ (null);
 function ProjectRow({ summary, project, now }) {
   const name = summary?.name ?? project.name;
   const last = summary?.last_message ?? null;
   const lastAt = summary?.last_at_ms ?? 0;
+  const stopped = summary?.stopped === true;
   const preview = !summary
     ? "Reading…"
+    : stopped && summary.active != null
+      ? `Stopped in #${summary.active}${summary.active_title ? ` ${summary.active_title}` : ""}`
     : summary.active != null
       ? `Working in #${summary.active}${summary.active_title ? ` ${summary.active_title}` : ""}`
       : last
@@ -1432,7 +1458,7 @@ function ProjectRow({ summary, project, now }) {
           ? [summary.workstreams && plural(summary.workstreams, "chat"), summary.queue && plural(summary.queue, "queued item")].filter(Boolean).join(" · ")
           : "No messages yet";
   const needs = summary?.proposals ?? 0;
-  const working = summary?.active != null;
+  const working = !stopped && summary?.active != null;
   const queue = summary?.queue ?? 0;
   return html`
     <li class="row" data-key=${project.id}>
@@ -1453,7 +1479,7 @@ function ProjectRow({ summary, project, now }) {
                 ${queue > 0 && html`<span class="tray" data-kind="queue" role="img" aria-label=${plural(queue, "open queue item")}><${Icon} name="inbox" /><span class="tray-count">${queue}</span></span>`}
               </span>`}
             ${lastAt > 0 && html`<span class="time">${ago(now - lastAt)}</span>`}
-            <span class="icon-button" role="button" tabindex="0" title="New epic" aria-label=${`New epic in ${name}`}
+            <span class="row-more" role="button" tabindex="0" title="New epic" aria-label=${`New epic in ${name}`}
               onClick=${(event) => { event.preventDefault(); location.hash = `#/w/${project.id}/epic`; }}
               onKeyDown=${(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); location.hash = `#/w/${project.id}/epic`; } }}><${Icon} name="plus" /></span>
           </span>
@@ -1467,7 +1493,9 @@ function ProjectRow({ summary, project, now }) {
 export function WorkstreamHome({ rail }) {
   const store = useStore();
   const now = useNow(true, 60_000);
-  const [summaries, setSummaries] = useState(/** @type {any[] | null} */ (null));
+  // ^ The last reply, kept for the next visit: Home opens in the order it was left, and draws
+  // no rows before the first reply, so rows never jump from registry order to activity order.
+  const [summaries, setSummaries] = useState(/** @type {any[] | null} */ (homeSummaries));
   const [failure, setFailure] = useState("");
   const list = useRef(null);
   useFlip(list);
@@ -1479,6 +1507,7 @@ export function WorkstreamHome({ rail }) {
       try {
         const answer = await api("api/workstreams");
         if (!live) return;
+        homeSummaries = answer.projects;
         setSummaries(answer.projects);
         setFailure("");
       } catch (error) {
@@ -1519,6 +1548,7 @@ export function WorkstreamHome({ rail }) {
   if (!store.daemon) body = html`<p class="empty">wsx is not running on the host.</p>`;
   else if (!store.loaded) body = html`<${Loading} />`;
   else if (!store.projects.length) body = html`<p class="empty">wsx manages no project that this site may reach.</p>`;
+  else if (summaries == null && !failure) body = html`<${Loading} />`;
   else if (summaries != null && rows.length === 0) body = html`<p class="empty">No project Fronts opened yet. Open a project to start its Front.</p>`;
   else body = html`
     <ul class="rows home-rows list" ref=${list} aria-label="Projects">

@@ -217,7 +217,11 @@ front: boolean, project: number, name: string, project_id: string, workstreams: 
 /**
  * Proposals that wait for an owner action (ready to land or pending review).
  */
-proposals: number, last_message: WorkstreamLastMessage | null, last_at_ms: number, };
+proposals: number, 
+/**
+ * The owner stopped the project (`wsx project stop`): nothing runs until their next message.
+ */
+stopped: boolean, last_message: WorkstreamLastMessage | null, last_at_ms: number, };
 export type WorkstreamProjectsReply = { projects: Array<WorkstreamProjectSummary>, };
 export type WorkstreamRoutineRow = { name: string, enabled: boolean, trigger: string, running: boolean, next_run_epoch: number | null, agent: boolean, workstream: number | null, last_status: string | null, last_exit: number | null, last_finished_epoch: number | null, };
 export type WorkstreamRoutinesReply = { routines: Array<WorkstreamRoutineRow>, counts: Counts, error: string | null, };

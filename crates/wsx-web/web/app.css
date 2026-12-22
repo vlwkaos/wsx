@@ -1288,6 +1288,9 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .boot .row-typing { margin: 0; }
 .notice-timer { display: none; }
 .home-rows { position: relative; padding-inline: var(--space-2); }
+/* A Home row is two text lines in the 52 px row: the New epic + sits over the first line's end (.row-more), not in it. */
+.home-rows .row-link { padding-block: calc(var(--space-1) * 1.5); }
+.home-rows .row-more .icon { width: var(--size-icon-sm); height: var(--size-icon-sm); }
 .home-rows .row-more { right: var(--space-1); }
 .rail-tabs { margin-bottom: var(--space-2); }
 .home-rows > [data-ghost] { position: absolute; top: 0; left: 0; right: 0; pointer-events: none; }

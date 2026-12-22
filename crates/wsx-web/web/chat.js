@@ -418,7 +418,7 @@ function tokenOf(listing, text) {
 // `{ key, name, project, state, tone, handle, description }`, `handle` the word its pick types,
 // boxed at the start of line 2. `notes` are muted lines at the end of its box.
 // ^ `inline`: every row on one line on every width (names and paths, as Add project lists them); else a phone puts the description under the name.
-export const Suggestions = ({ label, options, active, onPick, onHover, notes, inline }) => html`
+export const Suggestions = ({ label, options, active, onPick, onHover, notes = [], inline }) => html`
   <div class="slash list-box" data-inline=${inline ? "" : null}>
     <ul class="slash-list" id="slash-list" role="listbox" aria-label=${label}>
       ${options.map((option, index) => html`
