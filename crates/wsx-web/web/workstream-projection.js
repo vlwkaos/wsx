@@ -171,6 +171,7 @@ function markRuns(rows) {
  */
 // A worker's or the lead's tool step ("shell cargo test", "grep foo", "execute") in the reader's
 // words; null for a sentence it wrote. The step itself stays in the opened activity list.
+/** @type {[RegExp, string][]} */
 const STEPS = [
   [/^(shell|bash|execute|run)\b/i, "Running a command"],
   [/^(grep|glob|search|find|list|ls)\b/i, "Searching the code"],
