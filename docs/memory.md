@@ -16,7 +16,7 @@ One command surface for stored knowledge: `wsx memory <command>` (wsx, projects 
 | `text`, `title` | the claim, at most `limits.text_bytes` bytes of the store (see "Limits"); optional title, one line |
 | `source` | required on every write: `msg:<id>`, `task:<n>`, `path:<file>`, `url:<URL>`, `transcript:<ref>` |
 | `updated` | unix ms of the last write; a store that has no write time may give its file's time |
-| `verified_by` | required for `rule` and `fact`, else exit 2. Forms: `owner:<msg id>` (digits, a wsx message), `owner:transcript:<ref>` (the owner's words outside wsx), or a relative path with no `..` that exists under the project root. `url:<URL>` (a page that says it: `http` or `https` only, a host name or IPv4 address, no user name, no spaces, at most 2048 bytes; it is checked as text and never fetched). wsx also takes `task:<n>` (a landed task of the project), `task:<project>#<n>` (a landed task of another registered project, which the lead of this one ran there). `episode` needs none |
+| `verified_by` | required for `rule` and `fact`, else exit 2. Forms: `owner:<msg id>` (digits, a wsx message), `owner:transcript:<ref>` (the owner's words outside wsx), or a relative path with no `..` that exists under the project root. `url:<URL>` (a page that says it: `http` or `https` only, a host name or IPv4 address, no user name, no spaces, at most 2048 bytes; it is checked as text and never fetched). wsx also takes `task:<n>` (a landed proposal of the project), `task:<project>#<n>` (a landed proposal of another registered project). `episode` needs none |
 | `commit` | facts: the commit it was true at |
 | `superseded_by` | in the answer of `supersede`: slug of the newer record |
 | `lesson` | why a `failed` record failed |
@@ -35,7 +35,7 @@ A reader ignores fields it does not know, and a program keeps the fields of its 
 
 `slug`, `scope`, `path` (the file the record lives in), `kind`, `status`, `score` 0..1 (higher is better), `excerpt` (at most 240 characters), and `description` and `keywords` when the record has them.
 
-wsx also searches the transcripts of a project scope (a chat message or reply, a task's prompt, result and story, the lead's decision and memo lines; "Search" in [tasks.md](tasks.md)) and returns them as hits: `slug` is the line's `reference` (`<project>:<id>`, `<project>#<task>`, `<project>:notes/decisions.md`), `kind` one of `message`, `reply`, `task`, `result`, `history`, `decision`, `memo`, `status` `active`, `path` the log or note file it was read from, and the keys of a `wsx chat search` hit (`project`, `chat`, `id`, `task`, `unix_ms`, `by`, `line`, `reference`, `quote`, `outcome`); both commands print the same `Hit`. A reader ignores the keys it does not know and treats a `kind` it does not know as opaque. `--kind` takes any of these kinds.
+wsx also searches the transcripts of a project scope (the messages of the Front, epics and work chats, and each proposal's title and summary, read from the workstream store) and returns them as hits: `slug` is the line's `reference` (`<project>:<id>` for a message, `<project>#<n>` for a proposal), `kind` one of `message` (an owner, worker, peer or system message), `reply` (a lead's: the Front's or an epic's), `task` (a proposal's title) and `result` (its summary), `status` `active`, `path` the file it was read from, and the keys `project`, `id`, `task`, `unix_ms`, `by`, `line`, `reference`, `quote` and `outcome`. A reader ignores the keys it does not know and treats a `kind` it does not know as opaque. `--kind` also accepts `history`, `decision` and `memo`; nothing is stored under them now.
 
 ## Commands
 
@@ -62,7 +62,7 @@ wsx also searches the transcripts of a project scope (a chat message or reply, a
 
 ## Search backend
 
-A private chat has no doc in the digest ([tasks.md](tasks.md) "Private chats"). The engine ranks a scope. `memory.engine` in the global config picks it: `builtin` (default), the index of `wsx_core::memory::index` (the digest both `wsx chat search` and `wsx memory search` read), or `ir`:
+The engine ranks a scope. `memory.engine` in the global config picks it: `builtin` (default), the index of `wsx_core::memory::index` (the digest of the workstream store that `wsx memory search` reads), or `ir`:
 
 ```toml
 [memory]
@@ -71,7 +71,7 @@ engine = "ir"   # needs the ir command (brew install vlwkaos/tap/ir, or cargo in
 
 - With `ir`, wsx writes the scope's records and its project's transcripts as markdown into the store folder's `corpus/` (`records/`, `lines/`; each file named by its content's digest, `kind` and `status` in its frontmatter) and runs `ir` with its own `IR_CONFIG_DIR` (`$XDG_STATE_HOME/wsx/ir`, collection `wsx-<scope>`), BM25 only: no daemon, no model. The owner's ir folder is read for its `ko` preprocessor alone, copied once into wsx's ir config.
 - Each search first brings the corpus up to the truths: it writes missing files, deletes the ones no record or transcript names (a superseded or deleted record leaves no file), registers the collection when wsx's ir has none or its index file is gone, and runs `ir update` when anything changed. `reindex` drops the corpus and the collection and builds both again.
-- It answers `wsx memory search|recall|status|reindex`, the records an owner message gets ([tasks.md](tasks.md) "Notes budget") and `wsx chat search` (the transcript lines only, `-f path~lines/`, `--task` as `meta.task`; each project's collection ranks apart, so `--all` merges 0..1 scores). The `similar` check of `add` keeps the built-in until ir's scores are measured for it.
+- It answers `wsx memory search|recall|status|reindex` (the transcript lines have their own collection, `-f path~lines/`; each project's collection ranks apart, so a search over several merges 0..1 scores). The `similar` check of `add` keeps the built-in until ir's scores are measured for it.
 - An ir that is missing, too old or failing leaves the answer to the built-in, with `wsx: memory engine ir unavailable (<why>); the built-in answered` on stderr; `status` names it as `backend_error`. A query with no words is exit 2 as for the built-in.
 
 The global config can also add one program that follows this contract's `search`, `reindex` and `status` (wsx names no tool):
@@ -85,12 +85,12 @@ backend = ["python3", "/path/to/ir-memory.py"]   # a program and its arguments; 
 - `wsx memory search` runs the built-in, then `<backend> search --scope S --limit N [--include-inactive] [--kind k] --json -- <query>`. The hits of both merge: one hit per `(scope, slug)` with the higher score, best first, at most `--limit`. A hit of the backend with another `kind` than `--kind`, or not `active` without `--include-inactive`, is dropped.
 - The built-in always answers. The backend adds hits; when it exits 3 or any other code than 0, does not answer in 10 s, cannot start or prints no list of hits, wsx prints `wsx: memory backend <command> unavailable (<why>); the built-in answered` on stderr and returns the built-in hits (exit 0, clean JSON on stdout).
 - `status` runs `<backend> status` for its `search` flags and reports `backend` (the command; `builtin` with none) and those flags. A backend that cannot be reached gives `backend_error` and `network` and `model` false: only the built-in answers.
-- `recall` and the broker's `search` use the same merge.
-- A backend runs in the process of `wsx memory` (for an agent, its host) with the owner's rights, not inside the agent's boundary. An agent supplies only the query, which goes after `--` in the arguments with no shell. Set a backend that declares `network` only if the owner wants a strict agent's query to reach it.
+- `recall` uses the same merge.
+- A backend runs in the process of `wsx memory` with the owner's rights, not inside an agent's boundary. An agent supplies only the query, which goes after `--` in the arguments with no shell. Set a backend that declares `network` only if the owner wants a strict agent's query to reach it.
 
 ## Notes
 
-The lead's notes are views of the project scope's records ([tasks.md](tasks.md) "Notes budget"). The records are the truth; `chats/<name>/notes/` holds two files that wsx writes from them after each write, so the lead prompt reads the same text as before.
+A project scope has two readable views of its records. The records are the truth; `notes/` in the scope's memory folder (`workstreams/data/<project-id>/memory/notes/`) holds two files that wsx writes from them after each write.
 
 | File | Holds |
 |---|---|
@@ -98,19 +98,19 @@ The lead's notes are views of the project scope's records ([tasks.md](tasks.md) 
 | `context.md` | the active `fact` records whose slug starts `section-` (the project section, in order), then the memos: records whose slug is `memo-<task>-<hash>`, as `- #<task>: <text>`. No size ceiling: the deletion rule keeps it short, and a fresh conversation names the lines it leaves out |
 
 - **Old notes**: notes files from before the memory store are not read any more. A rule or fact write (`add`, `update`, `supersede`) is refused while a view file exists that no render has hashed (no entry in `views.json`), and no view is written; an episode is stored (no view is written either); run `wsx memory import` with wsx v0.43.0 once. The files stay as they are.
-- **Write path**, records first: `wsx memory add|update|supersede` store the record and then write the two files, under the store's lock. A memo is stored by the chat host when a task leaves. A view that cannot be written is a notice on stderr; the record stays and the next write renders again.
-- **Owner's words**: `add --kind rule --words W` needs `--source msg:<id>` and `--verified-by owner:<id>`, and W must stand in that message, which the owner wrote (white space ignored), else exit 2. Message ids are per chat: the message is read in the calling chat (`WSX_TASK_ACTOR=chat:<name>`), else in the repo's main chat. The record still goes to the project scope, and a chat records a rule only in the scope of a repo it is part of (its `chat.json` `repos`), else exit 2. The lead's own wording may be the `text`.
+- **Write path**, records first: `wsx memory add|update|supersede` store the record and then write the two files, under the store's lock. A landed proposal's knowledge is stored by the host ("Capture"). A view that cannot be written is a notice on stderr; the record stays and the next write renders again.
+- **Owner's words**: `add --kind rule --words W` needs `--source msg:<id>` and `--verified-by owner:<id>`, and W must stand in that message, which the owner wrote (white space ignored), else exit 2. The message is an owner message of the project's workstream store (the Front, an epic or a work chat), else exit 2. The lead's own wording may be the `text`.
 - **Top 5**: a new `rule` or `fact` first searches the active records of its kind (built-in index, records only, no model). The close ones (top 5, score 0.09 or more) come back as `similar` in the JSON, or as lines in the text form. They are never replaced by score alone: `add --supersedes <old>` stores the new record and supersedes `<old>` in one call, `supersede` does it later. An unknown `<old>` is exit 1 and stores nothing.
 - **Threshold, measured**: 0.09, on a copy of real notes: it names the old rule for about half of the rules restated in other words and gives a new rule no false hit; at 0.07 false hits start. A lexical check misses a restatement that shares no terms: the owner's words and `wsx memory search` stay the second look.
-- **Drift**: wsx keeps the hash of each file it wrote (`views.json` in the store's folder). A file that differs is a hand edit. `wsx memory status` lists it under `drift` (`view`, `added` lines the records do not hold, `removed` lines they do), the chat host says so once in its progress, and the next write keeps the edited file as `<file>.drift`, prints a notice, and writes the file again from the records. Nothing is merged and nothing is lost.
+- **Drift**: wsx keeps the hash of each file it wrote (`views.json` in the store's folder). A file that differs is a hand edit. `wsx memory status` lists it under `drift` (`view`, `added` lines the records do not hold, `removed` lines they do), and the next write keeps the edited file as `<file>.drift`, prints a notice, and writes the file again from the records. Nothing is merged and nothing is lost.
 - A search of the project no longer reads the lines of a file that is a view: the records are searched themselves.
 
 ## Start set
 
-The first prompt of a worker holds a block from the memory, built by `wsx_core::memory::start` for every adapter (`host.rs` `task_context`; `wsx memory start` prints the same block). No other start loads memory: a Claude chat outside wsx gets nothing. In order, within 4 KiB:
+The first prompt of a worker holds a block from the memory, built by `wsx_core::memory::start` for every adapter (`turn_support.rs` `memory_context`; `wsx memory start` prints the same block). No other start loads memory: a Claude chat outside wsx gets nothing. In order, within 4 KiB:
 
-1. **Area briefs**: `memory.areas` of the project's `wsx.config.yml` is `{"<glob>": "<brief file>"}`. Each brief whose glob meets one of the task's `--files` is read from the project (a relative path inside it, at most 8 KiB) and shown whole.
-2. **Rules**: each active `rule` whose `paths` meet one of the task's `--files` (the same match as for areas), newest decision first, as `Rule <slug> (paths …), the owner's words: "…"` and the record text. Rules are the owner's decisions, few, and stay until the owner replaces them; a rule is shown whole or named, never cut. A rule with no `paths` joins no block: it would crowd out the briefs and the rules that fit the task (a store holds about 40, more than the budget), and the lead already reads them all in `decisions.md`. `--paths '**'` makes a rule project-wide: it joins every block, so give it only to a rule every task needs (`add` of a rule with no paths says this on stderr). A failed rule never joins (a superseded one is deleted).
+1. **Area briefs**: `memory.areas` of the project's `wsx.config.yml` is `{"<glob>": "<brief file>"}`. Each brief whose glob meets one of the batch's files is read from the project (a relative path inside it, at most 8 KiB) and shown whole.
+2. **Rules**: each active `rule` whose `paths` meet one of the batch's files (the same match as for areas), newest decision first, as `Rule <slug> (paths …), the owner's words: "…"` and the record text. Rules are the owner's decisions, few, and stay until the owner replaces them; a rule is shown whole or named, never cut. A rule with no `paths` joins no block: it would crowd out the briefs and the rules that fit the batch (a store holds about 40, more than the budget), and `decisions.md` lists them all. `--paths '**'` makes a rule project-wide: it joins every block, so give it only to a rule every task needs (`add` of a rule with no paths says this on stderr). A failed rule never joins (a superseded one is deleted).
 
 No fact records: a paid evaluation found that fact records in the start block gave no gain and likely harm. A worker finds records on demand with `wsx memory recall` and `search`.
 
@@ -118,28 +118,24 @@ Nothing is cut silently: a piece that does not fit is named on a last line (`Not
 
 ## Capture
 
-When a task leaves, the repo host (`repo.rs` `fold_memo`) stores its result memo, with no model turn:
+When a workstream proposal lands, the host (`workstream::knowledge::apply_landed`) writes each `knowledge` delta of the worker's result to the project's scope, with no model turn. Pending, failed and open-PR proposals write nothing.
 
-| Task | Record |
+| Delta | Record |
 |---|---|
-| landed | `fact`, `verified_by` and `source` `task:<n>`, `commit` = the landed commit (the log's `landed`), `paths` = the files of its diff (the task record's `paths`, capped) |
-| landed, run by another project's lead | the same fact in the scope of that lead's project: `verified_by` and `source` `task:<project>#<n>`, slug `memo-in-<project>-<n>-<digest>` (no number, so the notes views skip it). Its paths are the other project's, so the deletion rule of this scope leaves it. Its own scope keeps the usual record. |
-| closed or failed | `episode`, no `commit`, no `paths` |
+| `fact` (also an empty or `knowledge` kind) or `rule` | slug `ws-<proposal>-<index>`, `source` and `verified_by` `task:<proposal>`, `paths` = the proposal's changed paths, the text one line cut at the text limit, `description` "Workstream proposal #<n>" |
+| `episode` | the same, with no `verified_by` and no `paths` |
 
-The slug is `memo-<n>-<digest>`, so the same memo is one record. A memo is one line of at most 240 characters. `wsx memory capture` does the same for a replay. A task created by a chat keeps its memo in the chat's own notes (not captured). When a worker's conversation ends for its size, its host also stores the handoff notes as an episode `rotation-<n>-<digest>` (cut at the text limit, with the path of the whole), with no turn of its own; it is deleted when the task ends (see "Deletion"). The handover a chat's fresh conversation opens with is not stored: its lines are the chat log's, which search reads.
+An invalid delta is reported in the land's answer (`failed`) and never blocks the rest; the same text is one record (a near duplicate is a NOOP). `wsx memory capture --task N --memo TEXT [--commit SHA] [--paths a,b]` (hidden) stores one memo line of at most 240 characters as a `fact` verified by the landed proposal `N`, else an `episode`, with slug `memo-<n>-<digest>`.
 
 ## Deletion
 
-wsx deletes what is past by rule; no lead decides. One function holds the rule (`wsx_core::memory::manage::sweep`); the repo's service (`wsx task repo-host`) runs it at its start and each time a task of the repo ends (lands or closes). A store with nothing past is read, not written.
+wsx deletes what is past by rule; no lead decides. One function holds the rule (`wsx_core::memory::manage::sweep`). The service that called it at each land (the old repo service) is gone and no host calls it now, so only `supersede` deletes today. A store with nothing past is read, not written.
 
 | What | Deleted when |
 |---|---|
 | `supersede`'s `<old>` (also `add --supersedes`) | at once, by `supersede` |
-| A task's handoff notes record (`rotation-<n>-…`) | the task has ended. `rotate-notes.md` in the task folder is deleted once inline or by the next request |
 | A record an older release kept: a `superseded` rule, a chat handover (`handover-…`) | the next sweep |
 | A fact of an earlier task of this project (`verified_by` `task:<n>`) with `paths` | a land: every path is gone from the tree of the landed commit (`git ls-tree`; git that cannot answer in 10 s deletes nothing), or the land's own memo fact holds every path |
-| Files no code reads: `notes/decisions-archive.md`, `notes/context-archive.md`, `notes/*.pre-memory` and `threads-placed` of a chat of the repo; `batch-check-*.log`, `trial.lock` and `grants.json` of the repo's folder | the next sweep |
-| A file in a chat's `notes/` (not a view) whose name holds a task number (2 to 4 digits, a `YYYY-MM-DD` date left out) of a repo of the chat, where every task it names has ended | the next sweep |
 
 `Store::delete` is the one rewrite of the log: it drops every line of the deleted slugs, under the store's lock, by a temp file renamed over `records.jsonl`. The search digest holds no record, so nothing else changes.
 
@@ -158,22 +154,13 @@ Errors go to stderr as `<program>: <message>`.
 
 - Two writes at once both land.
 - The old text of an `update` stays readable (wsx: in the log, until the record is deleted).
-- wsx's store is `tasks/<project-id>/memory/records.jsonl` (scope `default` and unbound names: `$XDG_STATE_HOME/wsx/memory/<name>/records.jsonl`): one JSON object per line, appended and folded into current records; a deletion ("Deletion") rewrites it without the lines of the deleted slugs. A last line cut short by a crash is skipped with a notice on stderr and never fails a command; the next write starts on a new line.
+- wsx's store is `workstreams/data/<project-id>/memory/records.jsonl` (scope `default` and unbound names: `$XDG_STATE_HOME/wsx/memory/<name>/records.jsonl`): one JSON object per line, appended and folded into current records; a deletion ("Deletion") rewrites it without the lines of the deleted slugs. A last line cut short by a crash is skipped with a notice on stderr and never fails a command; the next write starts on a new line.
 
 ## Agents
 
-A task agent calls `wsx memory` through its host's broker (`WSX_TASK_BROKER`), which runs the command for it. The one rule is `wsx_core::task::policy` ([tasks.md](tasks.md) "Permissions"):
+An agent that runs `wsx memory` inside its boundary ([tasks.md](tasks.md) "Permissions") can read: `search`, `recall`, `status`, `list` and `get` write nothing. It cannot write the store, because the boundary denies writes to wsx's state folder. A worker proposes knowledge in its result instead, and the host writes it when the proposal lands ("Capture").
 
-| Command | Who |
-|---|---|
-| `search`, `recall`, `status`, `list`, `get` | every agent, also an untrusted one; a read may name any scope |
-| `add`, `update`, `supersede`, `reindex` | the lead, a named chat and a worker, in the agent's own project scope only (`--scope` defaults to it, another one is refused) |
-| a `rule` record (add, change, replace) | the lead and a named chat: it needs `owner:<id>`, and a worker's call is refused by the store |
-| any write | not an untrusted agent (strict profile): read only |
-
-The host, not the agent, writes the fact of a task that its lead ran in another project, in that lead's scope ("Capture"); an agent's own writes stay in its own scope. A read may name any scope, but an agent's search finds the transcripts (chats, task stories, notes) of its own project only; of another project's scope it finds the records. (The host sets `WSX_TASK_FROM` to the agent's project; the owner's own call sets none.)
-
-A refusal exits 2 and names the cause. The host sets `WSX_MEMORY_RULES=deny` for an agent without `decide`; the owner's own call sets none.
+The CLI cuts a call down when its environment says so (`crates/wsx/src/cli/memory.rs`): `WSX_MEMORY_RULES=deny` leaves out `rule` writes, and `WSX_TASK_FROM=<project>` limits the transcripts a search finds to that project (the records of any scope stay readable). A refusal exits 2 and names the cause. No host sets either variable now; the broker that did is gone, and the owner's own call sets none.
 
 ## Proof
 

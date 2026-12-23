@@ -1,6 +1,6 @@
 //! `wsx worktree delete` refuses uncommitted work before it closes anything, ignores build
 //! output, and keeps a branch with unmerged commits. Real wsxd and its worktree session.
-//! ref: docs/cli.md "worktree"
+//! ref: docs/cli.md "Worktrees and sessions"
 
 mod common;
 

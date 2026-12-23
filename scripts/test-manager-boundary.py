@@ -121,7 +121,7 @@ def run(wsx, wsxd, claude, model, work, owned):
         entries = cli('chat', 'read')['entries']
         reply = next((e for e in entries if e['kind'] == 'reply' and asked['id'] in e['answers']), None)
         # ^ An account at its usage limit says nothing about this tree: EX_TEMPFAIL, whose result a
-        # check-run never keeps (docs/tasks.md "Check-run").
+        # check-run never keeps (the removed task host, docs/tasks.md "Checks").
         if reply is None and any(e['kind'] == 'limit' and e.get('until') for e in entries):
             print('cannot run now: the lead hit its usage limit\n' + no_reply_detail(stream, state))
             sys.exit(75)

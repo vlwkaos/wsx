@@ -1112,7 +1112,7 @@ struct WorktreeQuery {
 }
 
 /// Deleting a worktree removes files, so a site needs both starting sessions and writing files
-/// (docs/web-client.md "Sessions").
+/// (docs/web-client.md "Screens").
 fn may_delete_worktree(app: &App) -> Outcome<()> {
     need(app, Panel::Chat)?;
     allow(app, Capability::SessionStart, "deleting a worktree")?;

@@ -1,6 +1,6 @@
 # CLI and runtime
 
-Every command, and the details of sessions, worktrees, the daemon and the runtime rules. Agent exchanges: [agent-orchestration.md](agent-orchestration.md). Tasks and the lead: [tasks.md](tasks.md). Memory: [memory.md](memory.md).
+Every command, and the details of sessions, worktrees, the daemon and the runtime rules. Agent exchanges: [agent-orchestration.md](agent-orchestration.md). Workstreams: [design/unified-workstreams.md](design/unified-workstreams.md); the project's code side: [tasks.md](tasks.md). Memory: [memory.md](memory.md).
 
 ## All commands
 
@@ -30,18 +30,15 @@ wsx secret set [<NAME>] (-p <project>|--global)
 wsx secret remove <NAME> (-p <project>|--global)
 wsx secret sessions on|off -p <project>
 wsx web vapid
-wsx task new|list|show|why|review|add|stop|land|move|after|hold|close|hand [-p <project>] [--json]
-wsx chat say|read|new|list|close|main|goal|rename|search|approve|deny|dismiss|checkin|lead|ledger
-wsx project add|push|sync|commit|deploy|release|deployed|check|run|routine
+wsx workstream plan|cutover|status|say|switch-model|dispatch|run|lead|maintain|epic|complete|land|review [-p <project>] [--json]
+wsx project add|push|sync|commit|deploy|release|deployed|stop|workflow|routine [-p <project>] [--json]
+wsx skill ...                      # docs/skills.md
+wsx local-model ...                # docs/local-model.md
 ```
 
-Hidden from `--help`, still run: `wsx task check-run` (a worker's), `digest` and `post` (the routines'), and `wsx memory capture|start` (the task host's). A `wsx task` command that moved to `wsx chat` or `wsx project` is refused with its new form.
+Hidden from `--help`, still run: `wsx workstream agent-guard` (the guard each agent's host starts) and `wsx memory capture|start` (a memo as a record, and a worker's start block). The old `wsx task` and `wsx chat` commands are removed: their work is `wsx workstream` ([design/unified-workstreams.md](design/unified-workstreams.md) "CLI"), and `wsx workstream plan` and `cutover` migrate an old store.
 
-Chats ([tasks.md](tasks.md) "Chats"): `wsx chat new <name> [--goal <file>|-] [--agent <entry>]`, `chat close <name>`, `chat main <name>`, `chat goal <name>` and `chat move <id>... --to <thread key|main>` (messages and replies to another place, stored as one event) are the owner's, or a chat's agent's on the owner's message of its turn. `wsx chat read [--chat <name>] [--after <id>|--around <id>]` reads a chat. `wsx chat say [--to <name>] "<text>"` writes to a chat (the main chat when `--to` is missing). `wsx task move <n>... --chat <name>` hands tasks to another open chat of the repo: their events, waits and looks go there. A chat's agent adds `--from-chat [--reply]` to write to another chat of its project (`--to`), or with `-p <project>` to that project's main chat.
-
-`wsx project workflow show [--global]` and `wsx project workflow step <name> <prompt>|-|--prompt-file <file> [--global]` show and change the worker's workflow steps; `step` is the owner's, or a chat's on the owner's message of its turn ([tasks.md](tasks.md) "Workflow").
-
-The lead passes `--after <n>` with `--owner-said <id>` to `wsx task land` and `wsx project deploy|release|push`: the owner's go is checked now and the action runs when #n lands ([tasks.md](tasks.md) "Approvals").
+`wsx workstream say` adds an owner message to the Front (`--workstream <id>` queues it for one work chat, `--companion <id>` writes in an epic); `lead` has the Front or an epic answer its pending messages; `dispatch` and `run` start the next batch on the single lane; `complete`, `land` and `review` record a worker's result and decide its proposal; `switch-model` changes a conversation's model; `maintain` removes finished worktrees; `epic` opens an epic. `wsx project` holds the code side: `add`, `push`, `sync`, `commit`, `deploy`, `release`, `deployed`, `stop`, `workflow show|step` and `routine` ([tasks.md](tasks.md)).
 
 ## Worktrees and sessions
 
@@ -70,7 +67,7 @@ The contract is [agent-orchestration.md](agent-orchestration.md): context select
 
 ## Routines
 
-A routine runs on `--cron <expr>`, on `--event <kind>` (`task.landed`, `deploy.failed`, ...); a routine always recurs, and a one-time command goes through its approved action, not a routine. Each routine `--arg` is one direct argv item. wsx never invokes a shell for routine argv. Inspect untrusted routines with `wsx routine show <name>` before enabling or running them. In the TUI, `u` creates one: choose a documented one-shot agent template or Custom. A template replaces the command argv shown in the next form. The argv remains editable; Custom starts empty. On a routine row `r` runs it now (`wsx routine run`) and Space turns it on or off (`wsx routine enable|disable`: the stored routine edited with `enabled` flipped, at the revision the row was read at); `Enter` shows its runs. The shipped `wsxd` binary runs the routines; at its first start it takes over the routines and run history of an earlier asched scheduler. The lead's use of routines and check-ins: [tasks.md](tasks.md) "Routines".
+A routine runs on `--cron <expr>` or on `--event <kind>` (a namespaced kind such as `deploy.failed`, fired by `wsx routine fire`; wsx fires none by itself); a routine always recurs. It runs either an argv or, with `--agent --prompt <text>`, posts its prompt into a workstream (the project's Front, or `--workstream <id>`). Each routine `--arg` is one direct argv item. wsx never invokes a shell for routine argv. Inspect untrusted routines with `wsx routine show <name>` before enabling or running them. In the TUI, `u` creates one: choose a documented one-shot agent template or Custom. A template replaces the command argv shown in the next form. The argv remains editable; Custom starts empty. On a routine row `r` runs it now (`wsx routine run`) and Space turns it on or off (`wsx routine enable|disable`: the stored routine edited with `enabled` flipped, at the revision the row was read at); `Enter` shows its runs. The shipped `wsxd` binary runs the routines; at its first start it takes over the routines and run history of an earlier asched scheduler. Details and the scheduler: [tasks.md](tasks.md) "Routines".
 
 ## Secrets
 
@@ -86,7 +83,7 @@ See [Executable plugins](plugins.md) for the versioned event, Terminal-sidecar, 
 
 ## Daemon
 
-Plain `wsx`, `wsx --mobile` and a bare `wsx chat` (chat mode, [tasks.md](tasks.md) "TUI") reject nested TUI startup in a wsx-managed terminal. Explicit subcommands remain available. `wsx daemon status`, `restart` and `stop` never start the daemon. Status distinguishes a stopped daemon from one that is running but incompatible, awaiting an upgrade, deferring replacement, or ready, with the daemon version and revision when the daemon reports them. `close-exited` closes the sessions whose panes have all exited.
+Plain `wsx` and `wsx --mobile` reject nested TUI startup in a wsx-managed terminal. Explicit subcommands remain available. `wsx daemon status`, `restart` and `stop` never start the daemon. Status distinguishes a stopped daemon from one that is running but incompatible, awaiting an upgrade, deferring replacement, or ready, with the daemon version and revision when the daemon reports them. `close-exited` closes the sessions whose panes have all exited.
 
 `wsx daemon adopt` starts wsxd if it is missing and moves it, sessions kept, into the caller's launchd context when that ranks higher (a boot job's or the desktop login's); the launchd jobs of [Boot without login](design/boot-without-login.md) run it. A wsxd update, and `wsx daemon restart`, transfer the live terminals to the new daemon: shells, agents, foreground jobs and listening servers keep running, and open wsx windows follow. `wsx daemon stop` ends the programs in every session, so it refuses while sessions are running and needs `--force`. When it waits, what a starting `wsx` shows and what an older daemon does: [Daemon live upgrade](daemon-live-upgrade.md).
 

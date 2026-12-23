@@ -57,7 +57,7 @@ Add a provider to `~/.pi/agent/models.json` (wsx copies only this file into each
 }
 ```
 
-Add an agent to `config-v2.toml`, then list its name in `tasks.chats.standIns`, the stand-ins ([tasks.md](tasks.md) "Registry"):
+Add an agent to `config-v2.toml`, then set it as the `stand_in` role in Settings > Models, or in `[roles]` ([web-client-tasks.md](web-client-tasks.md) "Models"):
 
 ```toml
 [[agents]]

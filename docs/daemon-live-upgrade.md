@@ -87,9 +87,8 @@ A TUI records the file it was started from. When the daemon connection changes, 
 1. The file at that path is now another file: a package manager replaced the install.
 2. The running daemon is the `wsxd` beside that file. The packages ship both binaries together, so the installed `wsx` is the daemon's own release.
 
-When both hold, the TUI saves its cursor, restores the shell's terminal modes and replaces its own process with the installed `wsx` (`exec`). The process ID and the terminal stay the same. The new process restores the selected row from the cache. `--followed-from` and `--follow-pane` carry what the cache lacks: the old version for the notice, and the pane that was open in Terminal mode. A window in chat mode (`wsx chat`) adds `chat` to the arguments, so the new process opens chat mode again, also behind a shell: leaving that shell goes back to the chat screen.
-
-The TUI waits while a form, a prompt, a search, a pending operation or a half-typed prefix is open, and follows when that closes. In chat mode that is a form, a popup, a close waiting for `y` or an unsent message line, on Home or in the chat.
+When both hold, the TUI saves its cursor, restores the shell's terminal modes and replaces its own process with the installed `wsx` (`exec`). The process ID and the terminal stay the same. The new process restores the selected row from the cache. `--followed-from` and `--follow-pane` carry what the cache lacks: the old version for the notice, and the pane that was open in Terminal mode.
+The TUI waits while a form, a prompt, a search, a pending operation or a half-typed prefix is open, and follows when that closes.
 
 When the installed `wsx` cannot start, the TUI enters its terminal modes again, keeps running the old code and shows a notice. It does not try the same file again.
 
@@ -120,11 +119,11 @@ A caller-started handoff is now or never: when a blocker defers it, the daemon r
 
 ## Who may stop or replace wsxd
 
-wsxd decides this itself, from the kernel's peer of the connection (`peer::Peer`: `LOCAL_PEERPID`, then `sandbox_check`), so a caller cannot drop it as it drops `WSX_TASK_ACTOR`.
+wsxd decides this itself, from the kernel's peer of the connection (`peer::Peer`: `LOCAL_PEERPID`, then `sandbox_check`), so a caller cannot drop it as it could an environment variable.
 
-An agent under a wsx task boundary gets `sandboxed_peer` for **every** request: a command wsxd starts runs outside the caller's sandbox, and an agent's `wsx` commands go to its host.
+An agent under a wsx agent boundary gets `sandboxed_peer` for **every** request: a command wsxd starts runs outside the caller's sandbox.
 
-- Every agent profile (`task/boundary.rs`) denies the Mach lookup of `AGENT_MARK` (`wsx.agent-boundary`), which nothing serves. wsxd asks `sandbox_check` whether the peer is denied it, and not denied every name (someone else's deny-by-default sandbox).
+- Every agent profile (`project/boundary.rs`) denies the Mach lookup of `AGENT_MARK` (`wsx.agent-boundary`), which nothing serves. wsxd asks `sandbox_check` whether the peer is denied it, and not denied every name (someone else's deny-by-default sandbox).
 - This does not depend on the socket's path. A path rule in the profile would not hold: macOS hard-links a Unix socket, and Seatbelt matches paths.
 - A peer that is already gone when wsxd asks counts as an agent: one can send its hello and leave the connection to a child.
 
@@ -138,8 +137,8 @@ Any other Seatbelt-sandboxed peer gets `sandboxed_peer` for:
 - Every other request answers it as any peer (secrets: [secrets.md](secrets.md)), so it can start a terminal that runs outside its sandbox.
 - Its own sandbox is every process under the first confined one (that process's pid and start time). wsxd keeps who started a pane in memory only: after a restart or handoff a sandboxed peer closes none.
 - A client whose automatic upgrade is refused works with the running wsxd and shows the reason as a failed upgrade.
-- A wsxd that is itself sandboxed (a test inside a task's boundary) treats every peer as the owner.
-- The trusted lead still signals any process, wsxd included ([tasks.md](tasks.md) "Permissions").
+- A wsxd that is itself sandboxed (a test inside an agent's boundary) treats every peer as the owner.
+- A trusted Front or epic still signals any process, wsxd included ([tasks.md](tasks.md) "Permissions").
 
 ## Transition marker
 

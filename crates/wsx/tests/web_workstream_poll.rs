@@ -1,4 +1,4 @@
-//! A Front page polls `GET api/workstreams/<project>` (docs/web-client.md "Front"): the reply
+//! A Front page polls `GET api/workstreams/<project>` (docs/web-client-tasks.md "Routes"): the reply
 //! carries the conversation's newest `limit` messages and how many are left, and a poll that
 //! sends back the reply's `rev` gets `unchanged` with no state while nothing it depends on
 //! changed; the owner's stop is one of those things. Real wsxd, `wsx workstream say`,

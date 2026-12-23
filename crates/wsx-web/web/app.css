@@ -629,7 +629,7 @@ div.steps .steps-summary { cursor: default; }
 .working { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-muted); }
 .working-activity { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Motion only under no-preference: the pulse and the typing dots loop, and only while an agent
-   works or writes; the rest plays once on entry or exit. Under reduce none of it is there (docs/web-client-tasks.md "Motion"). */
+   works or writes; the rest plays once on entry or exit. Under reduce none of it is there (docs/web-client.md "Motion"). */
 .pulse { flex: 0 0 auto; width: var(--space-2); height: var(--space-2); border-radius: 50%; background: var(--color-working); }
 @media (prefers-reduced-motion: no-preference) {
   .pulse, .mark[data-running] { animation: pulse calc(var(--motion-duration) * 8) ease-in-out infinite; }
@@ -1043,9 +1043,6 @@ a.bubble-author > span { text-decoration: underline; text-underline-offset: var(
 .bubble-body[data-parts] { display: flex; flex-direction: column; gap: var(--space-2); }
 /* The task sheet's report (docs/design/task-asks/README.md): the whole title under a short bar, the landed facts,
    short lists of what changed, what proves it and what is left, and a running task's blocks. */
-.story-title { margin: 0; font-size: var(--font-size-md); font-weight: var(--font-weight-strong); line-height: 1.3; text-wrap: balance; }
-.story-meta { font-size: var(--font-size-sm); color: var(--color-muted); }
-p.story-meta { margin: 0; }
 .report-proof .icon { flex: none; width: var(--space-3); height: var(--space-3); color: var(--color-accent); }
 .report-list { margin: 0; padding: 0 var(--space-4) 0 calc(var(--space-4) * 2); display: flex; flex-direction: column; gap: var(--space-2); }
 .report-list p { margin: 0; }
@@ -1371,23 +1368,13 @@ body[data-keyboard] .task-sheet { padding-bottom: 0; }
 .task-heading { padding: var(--space-4) var(--space-4) var(--space-1); font-size: var(--font-size-sm); font-weight: var(--font-weight-strong); }
 
 .visually-hidden { position: absolute; width: var(--border-width); height: var(--border-width); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* Hook: .story — where a task stands, in words (docs/web-client-tasks.md "Task in its topic"): one sentence
-   of what changed, and what the owner should know next. */
-.story { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--column-inset, var(--space-4)); border-bottom: var(--border-width) solid var(--color-hairline); overflow-wrap: anywhere; }
-.story .link-action { align-self: flex-start; }
 /* How an open task is doing: its word and age, what it is about, its workflow steps, what it does now. */
-.story-state { margin: 0; }
-.story-state .mark { display: inline-block; margin-inline-end: var(--space-2); vertical-align: middle; }
-.story-state .progress-age { margin: 0; white-space: nowrap; }
-.story-ask, .story-next { margin: 0; }
 .progress-health { font-weight: var(--font-weight-strong); }
 .progress-age { margin-left: auto; flex: none; font-size: var(--font-size-sm); color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .progress-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--font-size-sm); color: var(--color-muted); }
 .progress-steps li { display: flex; align-items: center; gap: var(--space-1); }
 .progress-steps [aria-current="step"] { color: var(--color-text); font-weight: var(--font-weight-strong); text-decoration: underline; }
 .progress-now { margin: 0; font-size: var(--font-size-sm); color: var(--color-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* Where a task goes (story.js `Flow`): the facts grid inside the story's own inset. */
-.story .task-flow { padding: 0; }
 
 /* Hook: .code, .crumbs — a project's files. */
 .crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }

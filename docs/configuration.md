@@ -14,14 +14,9 @@ terminal_sidebar = "compact"
 terminal_title_position = "bottom"
 port_visibility = "non_agentic"
 attention_priority = "blocked_first"
-
-[chat]
-wide_columns = 110   # `wsx chat`: from this width the chat list is a sidebar and the selected chat shows beside it
-window_margin = 40   # `wsx chat`: the rows beyond the view a long chat keeps laid out
-page_entries = 40    # `wsx chat`: the older entries one scroll to the top of a long chat reads from the log
-picture_rows = 16    # `wsx chat`: the most rows a look's picture takes; it keeps its proportions in them and the width
-composer_lines = 5   # `wsx chat`: the lines a typed message, a find and the New chat name grow to
 ```
+
+A `[chat]` table (`wide_columns`, `window_margin`, `page_entries`, `picture_rows`, `composer_lines`) of the removed TUI chat mode still parses, so an old file loads, and nothing reads it.
 
 ## Refresh
 
@@ -36,7 +31,7 @@ input_batch = 64         # most queued inputs handled before one frame
 selection_ms = 500       # selected session's preview, selected worktree's git and fetch
 animation_ms = 500       # working spinner
 cursor_ms = 500          # save of a moved cursor
-chats_ms = 1000          # chat mode's stores
+chats_ms = 1000          # parsed; no screen reads it
 panels_ms = 1000         # a running panel and its age
 retry_ms = 10000         # a failed panel read
 probe_ms = 1000          # outer terminal mode check, after this long without input
@@ -44,7 +39,7 @@ asks_ms = 2000           # Workspace attention counts
 review_ms = 3000         # worktree review files
 git_ms = 15000           # every worktree's git state
 workspace_ms = 30000     # full workspace read, stale collapse, routines
-usage_ms = 30000         # spend screen
+usage_ms = 30000         # parsed; no screen reads it
 ```
 
 ## Models
@@ -78,7 +73,7 @@ stand_in = "sonnet"       # answers you while a model waits on its limit; unset:
 
 ## Profiles
 
-A profile owns projects and, through them, their lead, chats and tasks. It chooses the agents' Claude account and is a web site's grant ([web client](web-client.md) "Site file"). Groups stay filters inside the active profile.
+A profile owns projects and, through them, their Front, chats and workstreams. It chooses the agents' Claude account and is a web site's grant ([web client](web-client.md) "Site file"). Groups stay filters inside the active profile.
 
 ```toml
 [[profiles]]
@@ -93,7 +88,7 @@ profile = "work"                       # absent: the default profile
 
 With no `[[profiles]]` there is one implicit `default` profile that holds every project and uses wsxd's environment; wsx rewrites no file. A project names exactly one profile. An unknown profile, a name declared twice or a relative `claude_config_dir` makes the file invalid, and wsx names the error. A `claude_config_dir` that is missing stops each agent start in that profile with that reason; no agent falls back to another account.
 
-The account is the agent's `CLAUDE_CONFIG_DIR`. Task workers, the lead and chats get it in the environment their host builds ([tasks](tasks.md) "Permissions"), and the owner's skills they read come from `<root>/skills` ([tasks](tasks.md) "Skills"). A session or split pane started from the TUI, `wsx session create`, `wsx task hand` or a web site runs its shell or agent as `env CLAUDE_CONFIG_DIR=<root> ...`, so an agent typed in it uses the account and a restore resumes it there. Such an agent reports to wsx through the hooks of its own root: `wsx agent install claude` and the TUI's integration install put them in each profile's `claude_config_dir` as well as in the default root. A project that moves to another profile keeps its open tasks; their next turns use the new root.
+The account is the agent's `CLAUDE_CONFIG_DIR`. A workstream's agents (the Front, epics and workers) get it in the environment their host builds ([tasks](tasks.md) "Permissions"), and the owner's skills they read come from `<root>/skills` ([tasks](tasks.md) "Skills"). A session or split pane started from the TUI, `wsx session create` or a web site runs its shell or agent as `env CLAUDE_CONFIG_DIR=<root> ...`, so an agent typed in it uses the account and a restore resumes it there. Such an agent reports to wsx through the hooks of its own root: `wsx agent install claude` and the TUI's integration install put them in each profile's `claude_config_dir` as well as in the default root. A project that moves to another profile keeps its workstreams; their next turns use the new root.
 
 The Workspace header shows the active profile (`work ▾`) when the config has `[[profiles]]`. `P` or a click on it switches to the next profile. The choice is kept beside the active group in the cache file `group-selection-v1.toml`.
 

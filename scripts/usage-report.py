@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Token, time and quality report for one project's manager-mode tasks.
 
-Reads only the task state folder (docs/tasks.md "Task logs", "Chat host"):
+Reads only the task state folder (the removed task and chat store, docs/tasks.md "Store"):
   <dir>/<n>/task.json, <dir>/<n>/log*.jsonl   worker results, checks, revisions
   <dir>/home.json, <dir>/../chats/<name>/log*.jsonl   the repo's chats (the main chat is the manager): messages and replies
 Usage fields are documented in docs/tasks.md ("Usage").
@@ -138,7 +138,7 @@ def mask(text):
 
 def task_turns(task, events):
     """One row per worker turn with its step and trigger. A result that names them
-    (docs/tasks.md "Usage") is read as logged; an older one replays docs/tasks.md "Steps":
+    (docs/tasks.md "Usage") is read as logged; an older one replays the removed task host's steps:
     a `done` result moves to the next step; turns after the last step are `after`."""
     steps = [s["name"] for s in task.get("steps") or []] or ["build"]
     idx, rot_next, limit_next, last_end, trigger, turns = 0, False, False, None, None, []

@@ -56,7 +56,7 @@ export function SessionRow({ session, now, current, place }) {
 // Starts a session in `worktree`, or in the project's main checkout without one.
 // A + icon. Where the page can type into a terminal it starts a plain shell in the terminal:
 // the owner starts any agent there, and the chat follows the agent that reports. Without
-// terminal input it starts the site's agent (docs/web-client.md "Sessions").
+// terminal input it starts the site's agent (docs/web-client.md "Screens").
 export function NewSession({ project, worktree }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

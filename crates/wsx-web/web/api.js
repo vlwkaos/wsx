@@ -72,7 +72,7 @@ export async function api(path, options = {}) {
 
 /** @typedef {import("../web-types/replies").ServerEvent} ServerEvent */
 // handlers: { workspace, history, exchange, daemon, resync, revoked, tasks, task, manager, page, down, up }
-// ^ This page's id for its event stream and its presence (docs/web-client-tasks.md "Task notifications").
+// ^ This page's id for its event stream and its presence (docs/web-client.md "Notifications").
 export const pageId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 // ^ The server sends `ping` every 10 s on a quiet stream. A stream that says nothing for

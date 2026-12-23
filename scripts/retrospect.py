@@ -301,7 +301,7 @@ def summary(state_dir, after, asked, repeated, pairs, judged, replies):
     if top:
         line += "; costliest " + ", ".join(f"#{n} ${usage.usd(c)}" for n, c in top)
     lines = [line]
-    # ^ A quote the manager wrote (docs/tasks.md "A quote"): is it used? The host's own is not counted.
+    # ^ A quote the manager wrote (the removed task and chat model, docs/tasks.md): is it used? The host's own is not counted.
     recent = [e for e in replies if e["unix_ms"] > after]
     if recent:
         lines.append(f"Quotes: {sum(1 for e in recent if usage.own_quote(e))} of {len(recent)} replies")
