@@ -2,6 +2,9 @@
 //! copied legacy task -> automatic cutover -> `wsx workstream run` through the fake Claude
 //! adapter -> proposal persisted -> land on main. No wsxd or real model is used.
 
+// ^ Every scenario runs a real agent host, which runs only inside the macOS Seatbelt boundary.
+#![cfg(target_os = "macos")]
+
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

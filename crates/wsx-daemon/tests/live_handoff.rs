@@ -739,6 +739,9 @@ fn daemon_handoff_restores_a_legacy_sized_history_cohort() {
 
 // docs/daemon-live-upgrade.md: an explicit restart hands off into the running build, a TUI
 // that follows does not defer it, and a deferred handoff continues when the blocker leaves.
+// ^ macOS only: on Linux wsxd is not dumpable (`guard_memory`), so no other process reads its
+// working folder.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_started_daemon_does_not_keep_the_folder_it_was_started_from() {
     let mut fixture = Fixture::new();
@@ -1141,28 +1144,19 @@ fn serving_pid(socket: &Path) -> libc::pid_t {
 
 /// How many descriptors of `pid` are open on the PTY multiplexer: one per master, plus the
 /// duplicates its reader and writer hold.
+#[cfg(target_os = "macos")]
 fn ptmx_fds(pid: libc::pid_t) -> usize {
-    #[cfg(target_os = "linux")]
-    {
-        fs::read_dir(format!("/proc/{pid}/fd"))
-            .unwrap()
-            .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
-            .filter(|target| target == Path::new("/dev/ptmx"))
-            .count()
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let listed = Command::new("lsof")
-            .args(["-n", "-p", &pid.to_string()])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .filter(|line| line.ends_with(" /dev/ptmx"))
-            .count()
-    }
+    let listed = Command::new("lsof")
+        .args(["-n", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.ends_with(" /dev/ptmx"))
+        .count()
 }
 
+#[cfg(target_os = "macos")]
 fn wait_for_ptmx_fds(socket: &Path, done: impl Fn(usize) -> bool) -> usize {
     loop {
         let count = ptmx_fds(serving_pid(socket));
@@ -1175,6 +1169,9 @@ fn wait_for_ptmx_fds(socket: &Path, done: impl Fn(usize) -> bool) -> usize {
 
 // ^ The machine has `kern.tty.ptmx_max` masters (macOS 511) for every process. A session whose
 // program ended, or that was closed, must not keep its master, and a handoff must not add any.
+// ^ macOS only: on Linux wsxd is not dumpable (`guard_memory`), so no other process lists its
+// open descriptors.
+#[cfg(target_os = "macos")]
 #[test]
 fn ended_and_closed_sessions_give_their_pty_back_also_through_a_handoff() {
     // ^ More ended sessions than `MAX_HANDOFF_PANES`: they must not block the handoff.

@@ -3,6 +3,9 @@
 //! (lines past 40 days and the oldest past the size cap go), and `GET /api/usage` sums the lines
 //! per day, harness and model, per subscription, with Claude's limit windows.
 
+// ^ Its turns run a real agent host, which runs only inside the macOS Seatbelt boundary.
+#![cfg(target_os = "macos")]
+
 mod common;
 
 use common::{web, Fixture};

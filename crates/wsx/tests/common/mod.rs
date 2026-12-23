@@ -55,7 +55,12 @@ impl Fixture {
             NEXT_ROOT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&root);
-        let config = root.join("home/Library/Application Support/wsx");
+        // ^ Where wsx reads its config: macOS follows HOME, Linux XDG_CONFIG_HOME (set below).
+        let config = if cfg!(target_os = "macos") {
+            root.join("home/Library/Application Support/wsx")
+        } else {
+            root.join("config/wsx")
+        };
         let project = root.join("project");
         for dir in [&config, &project, &root.join("bin"), &root.join("t")] {
             fs::create_dir_all(dir).expect("create a fixture folder");

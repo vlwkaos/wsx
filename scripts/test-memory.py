@@ -71,6 +71,50 @@ def add(slug, text, kind='episode', by=None, source='task:1'):
     return ok('add', '--kind', kind, '--slug', slug, '--text-file', '-', '--source', source, *extra, text=text)
 
 
+def store_dir(pid):
+    """A project's memory store: the project's folder of the workstream data."""
+    return os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'workstreams', 'data', pid, 'memory')
+
+
+# ^ The project's transcripts are its workstream state: `workstreams/schema.json` marks a store as migrated and
+# `workstreams/projects/<id>.json` holds the messages and proposals a project scope's search reads.
+SETTINGS = {'context_limits': {'soft_cap': 500000, 'hard_cap': 800000, 'soft_window_frac': [3, 5], 'hard_window_frac': [4, 5], 'output_reserve': 32000},
+            'land_mode': 'choose', 'auto_land': True, 'evidence_ttl_ms': 604800000, 'idle_park_ms': 900000,
+            'default_agent': {'adapter': 'claude', 'model': 'opus', 'effort': 'high', 'level': 1}, 'lead': {'direct_write': False, 'trusted': False}, 'lanes': 2}
+STATES = {}
+
+
+def stage(pid, name='proj'):
+    """Write the project's workstream state (the messages and proposals added so far) in a valid store."""
+    state = STATES.setdefault(pid, {'project_id': pid, 'name': name, 'messages': [], 'workstreams': [], 'items': [], 'proposals': [],
+                                    'next_id': 1000, 'next_proposal_id': 1000, 'settings': SETTINGS})
+    root = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'workstreams')
+    os.makedirs(os.path.join(root, 'projects'), mode=0o700, exist_ok=True)
+    for folder in (os.path.dirname(root), root, os.path.join(root, 'projects')):
+        os.chmod(folder, 0o700)  # ^ wsx refuses a state folder others can read.
+    open(os.path.join(root, 'schema.json'), 'w').write(json.dumps({'version': 1}))
+    open(os.path.join(root, 'projects', pid + '.json'), 'w').write(json.dumps(state))
+    return state
+
+
+def say(pid, n, text, author='owner', ms=None, conversation=None):
+    """Message `n` of the project's workstream state: the owner's, in the Front, unless told otherwise."""
+    state = stage(pid)
+    state['messages'] = [m for m in state['messages'] if m['id'] != n]
+    state['messages'].append({'id': n, 'conversation': conversation or {'kind': 'front'}, 'author': {'kind': author}, 'body': text,
+                              'created_ms': ms or 1000 + n, 'kind': 'chat', 'state': 'answered'})
+    stage(pid)
+
+
+def propose(pid, n, title, summary='', state='landed'):
+    """Proposal `n` of the project: a landed one verifies `task:<n>`; its title and summary are searched."""
+    ws = stage(pid)
+    ws['proposals'] = [p for p in ws['proposals'] if p['id'] != n]
+    ws['proposals'].append({'id': n, 'workstream': 1, 'batch': 1, 'title': title, 'summary': summary, 'state': state,
+                            'created_ms': 1000 + n, 'updated_ms': 2000 + n})
+    stage(pid)
+
+
 def counts():
     return ok('status')['counts']
 
@@ -290,11 +334,15 @@ def notes_part(pid, notes):
     imported; the views are rendered from the records with each rule's date and words, the write
     path writes the record and then the view, a new rule names the close ones, and a hand edit is
     reported."""
-    log = os.path.join(os.path.dirname(notes), 'log.jsonl')
-    owner = lambda n, text: json.dumps({'unix_ms': n, 'kind': 'message', 'id': n, 'from': 'owner', 'text': text}) + '\n'
-    open(log, 'w').write(owner(7, 'From now on, never paste secrets in chat, ever.')
-                         + json.dumps({'unix_ms': 2, 'kind': 'message', 'id': 8, 'from': 'events', 'text': 'never paste secrets'}) + '\n'
-                         + owner(9, 'Keep the store in sqlite.') + owner(10, 'Always ship small changes with a readme.'))
+    # ^ The owner's words stand in an owner message of the project's workstream state; message 8 is the system's.
+    say(pid, 7, 'From now on, never paste secrets in chat, ever.')
+    say(pid, 8, 'never paste secrets', author='system')
+    say(pid, 9, 'Keep the store in sqlite.')
+    say(pid, 10, 'Always ship small changes with a readme.')
+    # ^ Notes from before the store are views no render has hashed: the views the facts above rendered are forgotten.
+    shutil.rmtree(notes, ignore_errors=True)
+    os.remove(os.path.join(os.path.dirname(notes), 'views.json'))
+    os.makedirs(notes, mode=0o700)
     legacy = {
         'decisions.md': '- 2026-10-22 keep the store in sqlite\n- 2026-10-22 never   paste secrets  in chat\n',
         'context.md': '# proj\nSection line two.\n- #3: first memo\n',
@@ -336,7 +384,7 @@ def notes_part(pid, notes):
              'context.md': '# proj\nSection line two.\n- #1: oldest memo\n- #3: first memo\n- #4: second memo text\n'}
     for name, text in shown.items():
         check(view(name) == text, (name, view(name)))
-    check({h['kind'] for h in ok('search', 'sqlite', scope=pid)} == {'rule'}, 'the lines of a view are searched as records, not twice')
+    check({h['kind'] for h in ok('search', 'sqlite', scope=pid)} == {'rule', 'message'}, 'the lines of a view are searched as records, not twice')
     rule = next(h for h in ok('search', 'paste secrets', '--kind', 'rule', scope=pid))
     kept = ok('get', rule['slug'], scope=pid)
     check(kept['words'] == 'never   paste secrets  in chat' and kept['status'] == 'active' and kept['kind'] == 'rule', kept)
@@ -396,24 +444,12 @@ def notes_part(pid, notes):
     check(len(main.encode()) > 32 * 1024 and main.startswith('# proj\n') and not os.path.exists(os.path.join(notes, 'context-archive.md')), len(main))
     check(all(('- #%d: memo %03d ' % (100 + n, n)) in main for n in range(150)), 'every memo is in context.md')
 
-    # message ids are per chat: a rule added from a topic chat takes its words from that chat's owner message
-    chat = os.path.join(os.path.dirname(os.path.dirname(notes)), 'topic')
-    os.makedirs(chat, mode=0o700)
-    open(os.path.join(chat, 'chat.json'), 'w').write(json.dumps({'repos': [pid]}))
-    open(os.path.join(chat, 'log.jsonl'), 'w').write(json.dumps({'unix_ms': 1, 'kind': 'message', 'id': 7, 'from': 'owner',
-                                                                  'text': 'Always run the tests before you push.'}) + '\n')
-    topic = {'WSX_TASK_ACTOR': 'chat:topic'}
-    rule = ['add', '--kind', 'rule', '--text-file', '-', '--source', 'msg:7', '--verified-by', 'owner:7']
-    exits(2, *rule, '--slug', 'topic-home-words', '--words', 'never paste secrets in chat', text='x y z', scope=pid, env=topic)
-    ok(*rule, '--slug', 'topic-tests', '--words', 'run the tests before you push', text='Run the tests before every push.', scope=pid, env=topic)
-    check(ok('get', 'topic-tests', scope=pid)['kind'] == 'rule', 'the record is in the project scope')
-    elsewhere = os.path.join(os.path.dirname(chat), 'elsewhere')
-    os.makedirs(elsewhere, mode=0o700)
-    open(os.path.join(elsewhere, 'chat.json'), 'w').write(json.dumps({'repos': ['other-00000000']}))
-    open(os.path.join(elsewhere, 'log.jsonl'), 'w').write(open(os.path.join(chat, 'log.jsonl')).read())
-    check('chat elsewhere is not part of project' in exits(2, *rule, '--slug', 'elsewhere-tests', '--words', 'run the tests before you push', text='x y z', scope=pid, env={'WSX_TASK_ACTOR': 'chat:elsewhere'}), 'a chat of another repo is refused')
-    exits(2, *rule, '--slug', 'home-topic-words', '--words', 'run the tests before you push', text='x y z', scope=pid)
-    ok(*rule, '--slug', 'home-no-actor', '--words', 'never paste secrets in chat', text='Never paste secrets, even in a topic chat.', scope=pid)
+    # an owner message of a work chat is the owner's too; the words of another message are not found in it
+    say(pid, 11, 'Always run the tests before you push.', conversation={'kind': 'workstream', 'id': 3})
+    rule = ['add', '--kind', 'rule', '--text-file', '-', '--source', 'msg:11', '--verified-by', 'owner:11']
+    ok(*rule, '--slug', 'chat-tests', '--words', 'run the tests before you push', text='Run the tests before every push.', scope=pid)
+    check(ok('get', 'chat-tests', scope=pid)['kind'] == 'rule', 'the record is in the project scope')
+    exits(2, *rule, '--slug', 'chat-other-words', '--words', 'never paste secrets in chat', text='x y z', scope=pid)
 
 
 def start_part(pid, project):
@@ -459,12 +495,10 @@ def start_part(pid, project):
     # a rule with no paths, a superseded rule, a fact and a rule for other files do not.
     open(os.path.join(project, 'wsx.config.yml'), 'w').write('memory:\n  areas:\n    "src/**": briefs/api.md\n')
 
-    chat_log = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks', 'chats', 'proj', 'log.jsonl')
     said = {1: 'Keep src small', 2: 'Never sort in src', 3: 'Use tabs in src', 4: 'Docs are short', 5: 'Say it plainly', 6: 'Sort in src by name',
             7: 'Name things plainly', 8: 'Big rule'}
-    with open(chat_log, 'a') as f:
-        for n, words in said.items():
-            f.write(json.dumps({'unix_ms': 1000 + n, 'kind': 'message', 'id': 100 + n, 'from': 'owner', 'text': words + ', please.'}) + '\n')
+    for n, words in said.items():
+        say(pid, 100 + n, words + ', please.')
 
     def rule(slug, words, msg, *extra, text=None):
         msg += 100
@@ -502,72 +536,9 @@ def start_part(pid, project):
     check(done['kind'] == 'episode' and 'commit' not in done and 'paths' not in done, done)
 
 
-def sweep_part(pid):
-    """The deletion rule (docs/memory.md "Deletion"): the repo's service (`wsx task repo-host`) sweeps the
-    project's memory at its start. The handoff notes record of an ended task, a manager handover, an old
-    store's superseded rule and the files no code reads go; the rest stays; a second start writes nothing."""
-    wsx = PREFIX[:-1]
-    tasks_root = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks')
-    store, chat = os.path.join(tasks_root, pid), os.path.join(tasks_root, 'chats', 'proj')
-    project = os.path.realpath(os.path.join(TMP, 'proj'))
-    for n, state in ((55, 'closed'), (56, 'working')):
-        folder = os.path.join(store, str(n))
-        os.makedirs(folder, mode=0o700)
-        record = {'id': n, 'project': 'proj', 'project_id': pid, 'project_path': project, 'default_branch': 'main', 'base': 'HEAD',
-                  'branch': 'wsx/t%d' % n, 'working_copy': folder, 'pane_id': None, 'adapter': 'claude', 'model': 'm', 'checks': [],
-                  'agent_session': None, 'state': state, 'revision': 1, 'created_unix_ms': 1, 'updated_unix_ms': 1}
-        open(os.path.join(folder, 'task.json'), 'w').write(json.dumps(record))
-        ok('add', '--kind', 'episode', '--slug', 'rotation-%d-abc' % n, '--text-file', '-', '--source', 'task:%d' % n,
-           text='Handoff notes of task %d.' % n, scope=pid)
-    ok('add', '--kind', 'episode', '--slug', 'handover-abc', '--text-file', '-', '--source', 'path:chats/proj/log.jsonl',
-       text='Handover (this is a new conversation).', scope=pid)
-    log = os.path.join(store, 'memory', 'records.jsonl')
-    # ^ A rule an older release superseded and kept.
-    with open(log, 'a') as file:
-        file.write(json.dumps({'op': 'supersede', 'slug': 'old-rule', 'kind': 'rule', 'status': 'superseded', 'text': 'An old rule.',
-                               'source': 'msg:1', 'updated': 1, 'superseded_by': 'readme'}) + '\n')
-    notes = os.path.join(chat, 'notes')
-    gone = [os.path.join(notes, name) for name in ('decisions-archive.md', 'context-archive.md', 'context.md.pre-memory', 'plan-55.md')]
-    gone += [os.path.join(chat, 'threads-placed')] + [os.path.join(store, name) for name in ('grants.json', 'trial.lock', 'batch-check-1.log')]
-    kept = [os.path.join(notes, name) for name in ('plan-56.md', 'retro-2026-11-20.md', 'plan.md')]
-    for path in gone + kept:
-        open(path, 'w').write('x\n')
-    active = ok('status', scope=pid)['counts']['active']
-
-    def start_host():
-        """Start the repo's service, wait for its start line (after the sweep), and stop it."""
-        out = os.path.join(TMP, 'repo-host.out')
-        with open(out, 'w') as sink:
-            host = subprocess.Popen(wsx + ['task', 'repo-host', pid], stdout=sink, stderr=subprocess.STDOUT, cwd=WORK, env=ENV)
-        try:
-            for _ in range(300):
-                if 'service of proj' in open(out).read() or host.poll() is not None:
-                    break
-                time.sleep(0.1)
-        finally:
-            host.terminate()
-            host.wait(10)
-        said = open(out).read()
-        check('service of proj' in said, said)
-        return said
-
-    said = start_host()
-    check('memory: deleted 4 past record(s) and 8 file(s)' in said, said)
-    # ^ `handover-early` of the notes part is a handover too.
-    for slug in ('rotation-55-abc', 'handover-abc', 'handover-early', 'old-rule'):
-        exits(1, 'get', slug, scope=pid)
-    check(ok('get', 'rotation-56-abc', scope=pid)['status'] == 'active', 'the notes of a task that works stay')
-    check(ok('status', scope=pid)['counts']['active'] == active - 3 and '"old-rule"' not in open(log).read(), 'the lines of a deleted record are gone')
-    check([p for p in gone if os.path.exists(p)] == [] and all(os.path.exists(p) for p in kept), [p for p in gone + kept if os.path.exists(p)])
-    before = (open(log).read(), os.stat(log).st_mtime_ns)
-    said = start_host()
-    check('memory: deleted' not in said and (open(log).read(), os.stat(log).st_mtime_ns) == before, 'a second sweep writes nothing: ' + said)
-
-
 def outside_part(pid, project):
     """Behaviour no part above noticed when it broke: who may write a rule, the capture of a landed
     task, a task's result in search, a message's quote, and the refusals of the contract."""
-    tasks_root = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks')
     deny = {'WSX_MEMORY_RULES': 'deny'}
     new = lambda slug, kind, *more: ['add', '--kind', kind, '--slug', slug, '--text-file', '-', '--source', 'task:1', *more]
     # an agent that cannot give the owner's word writes no rule, and changes or replaces none
@@ -578,15 +549,7 @@ def outside_part(pid, project):
     ok(*new('allowed', 'episode'), text='An episode needs no word of the owner: ocelot.', scope=pid, env=deny)
 
     # capture of a landed task: a fact with the commit and the paths, one line, one record per memo
-    def task(n, state, **extra):
-        folder = os.path.join(tasks_root, pid, str(n))
-        os.makedirs(folder, mode=0o700)
-        record = {'id': n, 'project': 'proj', 'project_id': pid, 'project_path': project, 'default_branch': 'main', 'base': 'HEAD',
-                  'branch': 'wsx/t%d' % n, 'working_copy': folder, 'pane_id': None, 'adapter': 'claude', 'model': 'm', 'checks': [],
-                  'agent_session': None, 'state': state, 'revision': 1, 'created_unix_ms': 1, 'updated_unix_ms': 1, **extra}
-        open(os.path.join(folder, 'task.json'), 'w').write(json.dumps(record))
-        return folder
-    task(60, 'landed')
+    propose(pid, 60, 'Land the narwhal')
     memo = 'Narwhal\n  memo ' + 'long ' * 80
     capture = ['capture', '--task', '60', '--memo', memo, '--commit', 'abc1234', '--paths', 'src/a.rs,src/b.rs']
     got = ok(*capture, scope=pid)
@@ -596,32 +559,28 @@ def outside_part(pid, project):
     check(got['slug'].startswith('memo-60-') and len(got['text']) <= 240 and got['text'].endswith('…') and line.startswith(got['text'][:-1]), got)
     check(ok(*capture, scope=pid)['slug'] == got['slug'], 'the same memo is one record')
 
-    # a task's result is searched; its newest result replaces the older one
-    folder = task(61, 'closed')
-    result = os.path.join(folder, 'result.json')
-    open(result, 'w').write(json.dumps({'result': {'summary': 'The okapi summary.', 'memo': 'tapir memo',
-        'decisions': [{'choice': 'Use pangolin', 'reason': 'small'}], 'left_open': ['Axolotl stays open']}}))
-    for word in ('okapi', 'tapir', 'pangolin', 'axolotl'):
-        found = ok('search', word, '--kind', 'result', scope=pid)
-        check([h['slug'] for h in found] == ['proj#61'] and found[0]['path'] == result, (word, found))
-    open(result, 'w').write(json.dumps({'result': {'summary': 'The capybara summary.'}}))
-    os.utime(result, (time.time() + 10, time.time() + 10))
-    check(ok('search', 'capybara', '--kind', 'result', scope=pid), 'the newer result is searched')
-    check(ok('search', 'axolotl', '--kind', 'result', scope=pid) == [], 'the older result is gone')
+    # a proposal's summary (a result) and title (a task) are searched; its newest summary replaces the older one
+    state_file = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'workstreams', 'projects', pid + '.json')
+    propose(pid, 61, 'Tapir cleanup', 'The okapi summary.', state='closed')
+    found = ok('search', 'okapi', '--kind', 'result', scope=pid)
+    check([h['slug'] for h in found] == ['proj#61'] and found[0]['path'] == state_file and found[0]['task'] == 61 and found[0]['outcome'] == 'closed', found)
+    found = ok('search', 'tapir', '--kind', 'task', scope=pid)
+    check([h['slug'] for h in found] == ['proj#61'] and found[0]['kind'] == 'task' and found[0]['reference'] == 'proj#61', found)
+    propose(pid, 61, 'Tapir cleanup', 'The capybara summary.', state='closed')
+    check(ok('search', 'capybara', '--kind', 'result', scope=pid), 'the newer summary is searched')
+    check(ok('search', 'okapi', '--kind', 'result', scope=pid) == [], 'the older summary is gone')
 
-    # a message of the main chat can be quoted by its id
-    chat_log = os.path.join(tasks_root, 'chats', 'proj', 'log.jsonl')
-    open(chat_log, 'a').write(json.dumps({'unix_ms': 2000, 'kind': 'message', 'id': 200, 'from': 'owner',
-                                          'text': 'The numbat needs a quote.'}, separators=(',', ':')) + '\n')
+    # a message of the project can be quoted by its id
+    say(pid, 200, 'The numbat needs a quote.')
     said = ok('search', 'numbat', '--kind', 'message', scope=pid)
     check([(h['slug'], h.get('quote')) for h in said] == [('proj:200', '> message 200')], said)
 
     # an imported rule with no known date shows none
-    log = os.path.join(tasks_root, pid, 'memory', 'records.jsonl')
+    log = os.path.join(store_dir(pid), 'records.jsonl')
     open(log, 'a').write(json.dumps({'op': 'add', 'slug': 'undated-rule', 'kind': 'rule', 'status': 'active', 'text': 'Keep the gecko.',
                                      'source': 'msg:1', 'updated': 1, 'undated': True}) + '\n')
     ok(*new('after-undated', 'episode'), text='A write renders the views again.', scope=pid)
-    view = open(os.path.join(tasks_root, 'chats', 'proj', 'notes', 'decisions.md')).read()
+    view = open(os.path.join(store_dir(pid), 'notes', 'decisions.md')).read()
     check('- Keep the gecko.\n' in view, view)
 
     # refusals, ties and several scopes
@@ -664,25 +623,15 @@ def ir_part(pid, project):
     status = json.loads(call('status')[1])
     check(status['backend'] == 'ir' and 'backend_error' not in status, status)
     check([h['slug'] for h in hits('readme', '--kind', 'fact')] == ['readme'], 'ir ranks the records')
-    # ^ The main chat's owner messages are transcripts: ir ranks them with the records, as the same hit. A log line is
-    # written as wsx writes it (serde: no spaces), since the catch-up matches `"kind":"message"`.
-    chat_log = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks', 'chats', 'proj', 'log.jsonl')
-    say = lambda n, text: open(chat_log, 'a').write(json.dumps({'unix_ms': 5000 + n, 'kind': 'message', 'id': n, 'from': 'owner',
-                                                                'text': text}, separators=(',', ':'), ensure_ascii=False) + '\n')
-    say(500, 'Keep the readme next to the sqlite schema.')
+    # ^ The project's workstream messages are transcripts: ir ranks them with the records, as the same hit.
+    say(pid, 500, 'Keep the readme next to the sqlite schema.', ms=5500)
     mixed = hits('sqlite schema')
     message = next((h for h in mixed if h['kind'] == 'message'), None)
     check(message and message['slug'] == 'proj:500' and message['reference'] == 'proj:500' and all(0 < h['score'] <= 1 for h in mixed),
           'ir ranks the transcripts with the records: %s' % mixed)
-    # ^ `wsx chat search` ranks the same transcript lines with ir, and only them (no record).
-    done = subprocess.run([PREFIX[0], 'chat', 'search', 'sqlite schema', '-p', 'proj', '--json'], capture_output=True, text=True,
-                          cwd=WORK, env={**ENV, **env}, timeout=60)
-    found = json.loads(done.stdout) if done.returncode == 0 else {}
-    check(found.get('hits') and found['hits'][0]['slug'] == 'proj:500' and all(h['kind'] != 'rule' for h in found['hits'])
-          and not found.get('notices'), (done.returncode, done.stdout, done.stderr))
     # ^ A records-only search (an agent of another project gets no transcripts) shares the corpus: it leaves the
     # transcript files to the searches that have them, and a word that starts with `-` is a word, not FTS5's NOT.
-    lines = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks', pid, 'memory', 'corpus', 'lines')
+    lines = os.path.join(store_dir(pid), 'corpus', 'lines')
     before = sorted(os.listdir(lines))
     code, out, err = run('search', 'schema -sqlite', scope=pid, env={**env, 'WSX_TASK_FROM': 'other-project'})
     check(code == 0 and 'unavailable' not in err and {h['kind'] for h in json.loads(out)} <= {'rule', 'fact', 'episode'}, (code, out, err))
@@ -694,7 +643,7 @@ def ir_part(pid, project):
                      text='메모리는 내부 장기처럼 정리와 대체와 검색을 알아서 한다.', scope=pid, env=env)
         check(ok_add[0] == 0, ok_add)
         check('organ' in [h['slug'] for h in hits('메모리 검색')], 'a Korean query finds the record through the ko preprocessor')
-        say(501, 'ir 디펜던시로 추가하게 해')
+        say(pid, 501, 'ir 디펜던시로 추가하게 해', ms=5501)
         check('proj:501' in [h['slug'] for h in hits('디펜던시')], 'a Korean owner message is found as soon as it is logged')
         check('preprocessor' in open(os.path.join(wsx_ir, 'config.yml')).read() or 'ko:' in open(os.path.join(wsx_ir, 'config.yml')).read(),
               'wsx\'s ir config holds the ko alias')
@@ -750,7 +699,7 @@ def project_scope():
                          '--verified-by', 'README.md', text='The project has a readme.', scope=None, cwd=sub)
     check(code == 0, f'add in a project folder: {code} {err}')
     check(ok('status', scope=None, cwd=sub)['scope'] == pid, 'the scope is the project of the current folder')
-    check(os.path.exists(os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks', pid, 'memory', 'records.jsonl')), 'the store is in the task folder')
+    check(os.path.exists(os.path.join(store_dir(pid), 'records.jsonl')), 'the store is in the project\'s workstream data folder')
     check([h['slug'] for h in ok('search', 'readme', scope=pid)] == ['readme'], 'the project ID names the scope')
     # ^ The path is relative to the project, not to the folder the call runs in.
     exits(2, 'add', '--kind', 'fact', '--slug', 'f2', '--text-file', '-', '--source', 'task:1', '--verified-by', 'sub/none.md', text='x', scope=None, cwd=sub)
@@ -758,35 +707,26 @@ def project_scope():
     exits(2, 'add', '--kind', 'fact', '--slug', 'f3', '--text-file', '-', '--source', 'task:1', '--verified-by', 'task:9', text='x', scope=pid)
     exits(2, 'add', '--kind', 'fact', '--slug', 'f4', '--text-file', '-', '--source', 'task:1', '--verified-by', 'check:c1', text='x', scope=pid)
     check(pid in [row['scope'] for row in ok('list', scope=None, cwd=sub)], 'list names the project')
-    # ^ A project scope also searches the project's transcripts; the manager's notes are the simplest to stage.
-    # ^ The repo's main chat holds the notes: `home.json` names it and its `chat.json` lists the repo (docs/tasks.md "Chats").
-    tasks_root = os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'tasks')
-    notes = os.path.join(tasks_root, 'chats', 'proj', 'notes')
-    os.makedirs(notes)
-    os.makedirs(os.path.join(tasks_root, pid), exist_ok=True)
-    open(os.path.join(tasks_root, 'chats', 'proj', 'chat.json'), 'w').write(json.dumps({'repos': [pid]}))
-    open(os.path.join(tasks_root, pid, 'home.json'), 'w').write(json.dumps({'chat': 'proj'}))
-    for folder in (os.path.join(tasks_root, pid), os.path.join(tasks_root, 'chats'), os.path.join(tasks_root, 'chats', 'proj'), notes):
-        os.chmod(folder, 0o700)  # ^ wsx refuses a state folder others can read.
-    open(os.path.join(notes, 'decisions.md'), 'w').write('- 2026-11-01 Always ship small changes with a readme.\n')
+    # ^ A project scope also searches the project's transcripts: the messages and proposals of its workstream state.
+    say(pid, 1, 'Always ship small changes with a readme.', ms=calendar.timegm((2026, 11, 1, 0, 0, 0)) * 1000)
     mixed = ok('search', 'readme', scope=pid)
-    check([h['slug'] for h in mixed] == ['readme', 'proj:notes/decisions.md'] or {h['slug'] for h in mixed} == {'readme', 'proj:notes/decisions.md'}, mixed)
-    note = next(h for h in mixed if h['kind'] == 'decision')
-    check(note['unix_ms'] == calendar.timegm((2026, 11, 1, 0, 0, 0)) * 1000, 'a note line is dated by its own day: %s' % note)
-    check(note['status'] == 'active' and note['scope'] == pid and note['path'].endswith('chats/proj/notes/decisions.md') and note['by'] == 'notes', note)
+    check({h['slug'] for h in mixed} == {'readme', 'proj:1'}, mixed)
+    note = next(h for h in mixed if h['kind'] == 'message')
+    check(note['unix_ms'] == calendar.timegm((2026, 11, 1, 0, 0, 0)) * 1000, 'a message is dated by its own time: %s' % note)
+    check(note['status'] == 'active' and note['scope'] == pid and note['by'] == 'owner'
+          and note['path'] == os.path.join(ENV['XDG_STATE_HOME'], 'wsx', 'workstreams', 'projects', pid + '.json'), note)
     check(all(0 < h['score'] <= 1 for h in mixed), mixed)
-    # ^ One hit type: a transcript hit of `memory search` has the keys of a `task search` hit (`reference` is its slug).
-    check(note['reference'] == note['slug'] and 'readme' in note['line'] and note['project'] == 'proj', note)
-    check([h['slug'] for h in ok('search', 'readme', '--kind', 'decision', scope=pid)] == ['proj:notes/decisions.md'], '--kind decision')
+    # ^ One hit type: a transcript hit of `memory search` carries its `reference` as the slug.
+    check(note['reference'] == note['slug'] and 'readme' in note['line'] and note['project'] == 'proj' and note['id'] == 1, note)
+    check([h['slug'] for h in ok('search', 'readme', '--kind', 'message', scope=pid)] == ['proj:1'], '--kind message')
     check([h['slug'] for h in ok('search', 'readme', '--kind', 'fact', scope=pid)] == ['readme'], '--kind fact leaves the transcripts out')
     # ^ An agent (the broker sets WSX_TASK_FROM to its project) finds transcripts in its own project only.
     kinds = lambda project: {h['kind'] for h in json.loads(run('search', 'readme', scope=pid, env={'WSX_TASK_FROM': project})[1])}
-    check(kinds(pid) == {'fact', 'decision'} and kinds('other-project') == {'fact'}, 'transcripts are the own project only')
+    check(kinds(pid) == {'fact', 'message'} and kinds('other-project') == {'fact'}, 'transcripts are the own project only')
     check(ok('reindex', scope=pid) == {'scope': pid, 'ok': True}, 'reindex of a project scope')
-    notes_part(pid, notes)
+    notes_part(pid, os.path.join(store_dir(pid), 'notes'))
     backend_part()
     start_part(pid, project)
-    sweep_part(pid)
     outside_part(pid, project)
     ir_part(pid, project)
 

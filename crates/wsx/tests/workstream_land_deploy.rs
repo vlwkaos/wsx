@@ -2,6 +2,9 @@
 //! `tasks.deploy.auto` (docs/tasks.md "Deploy and release"): the owner lands, the deploy command
 //! runs in a copy of that commit through the fixture's wsxd, and the record names it.
 
+// ^ Its batch runs a real agent host, which runs only inside the macOS Seatbelt boundary.
+#![cfg(target_os = "macos")]
+
 mod common;
 
 use common::Fixture;

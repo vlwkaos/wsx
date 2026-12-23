@@ -156,7 +156,7 @@ pub struct Store {
 }
 
 impl Store {
-    /// The store of a registered project: `tasks/<project-id>/memory/`.
+    /// The store of a registered project: `workstreams/data/<project-id>/memory/`.
     pub fn project(project_id: &str, name: &str, root: &Path) -> Result<Self> {
         validate_scope(project_id)?;
         let dir = crate::workspace::project_data_dir(project_id)
