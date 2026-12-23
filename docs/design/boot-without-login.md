@@ -142,7 +142,7 @@ then resumes within 5 minutes.
 After a deploy that carries this build, once, with sudo:
 
 ```sh
-sudo /Users/vlwkaos/ws/wsx/scripts/launchd/install.sh
+sudo <wsx checkout>/scripts/launchd/install.sh
 ```
 
 It renders `dev.wsx.wsxd` and `dev.wsx.web` for the owner into `/Library/LaunchDaemons` (root:wheel

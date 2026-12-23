@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+# ^ The published crate carries what builds it: its sources and the agent integrations they embed.
+include = ["src/**", "integrations/**"]
 
 [lib]
 path = "src/lib.rs"

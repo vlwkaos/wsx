@@ -155,21 +155,27 @@ pub fn private_dir(dir: &Path) -> io::Result<()> {
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    let metadata = fs::symlink_metadata(dir)?;
-    let own = !metadata.file_type().is_symlink()
-        && metadata.is_dir()
-        && metadata.uid() == unsafe { libc::geteuid() };
-    // ^ The owner's own folder that an older wsx or another tool made with the umask's group
-    // and other bits: take them away rather than refuse it (only the owner could have made it).
-    if own && metadata.mode() & 0o077 != 0 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-        return Ok(());
-    }
-    if !own {
-        return Err(io::Error::new(
+    // ^ Checked and changed through one handle that refuses a symlink, so the folder that is
+    // checked is the folder that is changed.
+    let unsafe_dir = || {
+        io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!("unsafe wsx state directory {}", dir.display()),
-        ));
+        )
+    };
+    let handle = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(dir)
+        .map_err(|_| unsafe_dir())?;
+    let metadata = handle.metadata()?;
+    if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+        return Err(unsafe_dir());
+    }
+    // ^ The owner's own folder that an older wsx or another tool made with the umask's group
+    // and other bits: take them away rather than refuse it (only the owner could have made it).
+    if metadata.mode() & 0o077 != 0 {
+        handle.set_permissions(fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }

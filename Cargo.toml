@@ -47,3 +47,8 @@ debug = "line-tables-only"
 # ^ QuickJS is C that runs the mermaid renderer: unoptimized, one drawing takes many times longer.
 [profile.dev.package.rquickjs-sys]
 opt-level = 3
+
+# ^ A release binary carries no symbol table (the shipped wsx and wsxd are about 14% smaller);
+# a panic still names its file and line.
+[profile.release]
+strip = "symbols"

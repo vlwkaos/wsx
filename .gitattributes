@@ -2,3 +2,25 @@
 vendor/libghostty-vt/** -whitespace
 # Parallel tasks append bullets to the same changelog list; keep both sides instead of conflicting.
 CHANGELOG.md merge=union
+# ^ GitHub's "Source code" archives of a release (git archive) carry what builds wsx and its
+# licenses: the crates, vendored sources, xtask, the Cargo files and the README, CHANGELOG and
+# notices. Docs, scripts, CI, agent and editor files stay in the repository only.
+/docs export-ignore
+/scripts export-ignore
+/goose export-ignore
+/examples export-ignore
+/.github export-ignore
+/.agents export-ignore
+/.claude export-ignore
+/.config export-ignore
+/AGENTS.md export-ignore
+/CLAUDE.md export-ignore
+/wsx.config.yml export-ignore
+/skiller.config.json export-ignore
+/package.json export-ignore
+/pnpm-lock.yaml export-ignore
+/pnpm-workspace.yaml export-ignore
+/tsconfig.json export-ignore
+/tsconfig.sw.json export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
