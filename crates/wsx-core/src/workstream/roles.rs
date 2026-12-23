@@ -48,10 +48,6 @@ pub fn favorites(config: &GlobalConfig) -> Vec<(String, AgentSpec)> {
 /// The model the owner set for `job`, read now (a change in Settings applies to the next turn).
 pub fn of(job: Job) -> Option<AgentSpec> {
     let (config, _) = GlobalConfig::load().ok()?;
-    of_in(&config, job)
-}
-
-pub fn of_in(config: &GlobalConfig, job: Job) -> Option<AgentSpec> {
     let roles = &config.roles;
     let name = match job {
         Job::Front => roles.front.as_ref(),
@@ -75,12 +71,7 @@ pub fn waits(agent: &AgentSpec, now_ms: u64) -> bool {
 /// The stand-in that answers for `waiting` now, if any: the stand-in role's model when it is
 /// another model and waits on nothing. (A Front or an epic is never private.)
 pub fn stand_in(waiting: &AgentSpec, now_ms: u64) -> Option<AgentSpec> {
-    let (config, _) = GlobalConfig::load().ok()?;
-    stand_in_in(&config, waiting, now_ms)
-}
-
-pub fn stand_in_in(config: &GlobalConfig, waiting: &AgentSpec, now_ms: u64) -> Option<AgentSpec> {
-    of_in(config, Job::StandIn).filter(|agent| {
+    of(Job::StandIn).filter(|agent| {
         let same = agent.adapter == waiting.adapter && agent.model == waiting.model;
         !same && !waits(agent, now_ms)
     })

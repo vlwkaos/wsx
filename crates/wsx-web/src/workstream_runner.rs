@@ -173,22 +173,15 @@ fn plan(
     }
     // ^ A conversation that waits on its account still gets its host when a stand-in can
     // answer meanwhile (`roles::stand_in`); the host answers with it.
-    // ^ The owner's config is read once, and only when a conversation waits.
-    let config = std::cell::OnceCell::new();
     let answers = |wait: Option<&wsx_core::workstream::ContextWait>, agent: &AgentSpec| {
-        !waiting(wait, now_ms)
-            || config
-                .get_or_init(|| {
-                    wsx_core::config::global::GlobalConfig::load()
-                        .map(|(config, _)| config)
-                        .ok()
-                })
-                .as_ref()
-                .is_some_and(|config| {
-                    wsx_core::workstream::roles::stand_in_in(config, agent, now_ms).is_some()
-                })
+        !waiting(wait, now_ms) || wsx_core::workstream::roles::stand_in(agent, now_ms).is_some()
     };
-    if front_pending(state) && answers(state.front_context.wait.as_ref(), &state.settings.default_agent) {
+    if front_pending(state)
+        && answers(
+            state.front_context.wait.as_ref(),
+            &state.settings.default_agent,
+        )
+    {
         jobs.push(HostJob::Lead);
     }
     for companion in &state.companions {
@@ -268,7 +261,10 @@ fn dispatch(store: &Store, scope: &crate::workstreams::Scope, now_ms: u64) -> Ve
     match started {
         Ok(started) => started,
         Err(error) => {
-            eprintln!("wsx web: cannot start queued work for {}: {error:#}", scope.name);
+            eprintln!(
+                "wsx web: cannot start queued work for {}: {error:#}",
+                scope.name
+            );
             Vec::new()
         }
     }
@@ -365,13 +361,9 @@ fn stop_lease_holders(store: &Store, project: &str) {
     }
 }
 
-/// Why a running job must end now, if it must: the project stopped, or its conversation's
-/// model is not the one it started on.
-fn end_reason(running: &Running, state: Option<&ProjectState>, stopped: bool) -> Option<String> {
-    if stopped {
-        return Some("Stopped".into());
-    }
-    let state = state?;
+/// Why a running job must end now, if it must: its conversation's model is not the one it
+/// started on (a stop ends every job before this is asked).
+fn end_reason(running: &Running, state: &ProjectState) -> Option<String> {
     let started_on = running.agent.as_ref()?;
     let now_on = state.agent_of(running.conversation?)?;
     (now_on != started_on).then(|| {
@@ -485,7 +477,7 @@ fn observe(app: Arc<App>) {
                         continue;
                     };
                     if let Some(jobs) = running.get_mut(&scope.store) {
-                        jobs.retain_mut(|job| match end_reason(job, Some(&state), false) {
+                        jobs.retain_mut(|job| match end_reason(job, &state) {
                             Some(why) => {
                                 end_job(&store, &scope.store, job, &why);
                                 false
@@ -514,8 +506,11 @@ fn observe(app: Arc<App>) {
                         .unwrap_or_default();
                     let mut plan = plan(&state, now_ms, &gate, &busy);
                     if plan.dispatch {
-                        plan.jobs
-                            .extend(dispatch(&store, &scope, now_ms).into_iter().map(HostJob::Run));
+                        plan.jobs.extend(
+                            dispatch(&store, &scope, now_ms)
+                                .into_iter()
+                                .map(HostJob::Run),
+                        );
                     }
                     if plan.jobs.is_empty() {
                         continue;
@@ -527,7 +522,10 @@ fn observe(app: Arc<App>) {
                     for job in plan.jobs {
                         // ^ Another process runs this turn (a CLI host, one left by a runner
                         // before a restart): leave it; its save rescans the project.
-                        if job.lease().is_some_and(|name| store.lease_held(&scope.store, &name)) {
+                        if job
+                            .lease()
+                            .is_some_and(|name| store.lease_held(&scope.store, &name))
+                        {
                             continue;
                         }
                         let conversation = job.conversation(latest);
@@ -539,14 +537,17 @@ fn observe(app: Arc<App>) {
                             .stdout(Stdio::null())
                             .stderr(Stdio::inherit());
                         match command.spawn() {
-                            Ok(child) => running.entry(scope.store.clone()).or_default().push(
-                                Running {
-                                    job,
-                                    child,
-                                    conversation,
-                                    agent,
-                                },
-                            ),
+                            Ok(child) => {
+                                running
+                                    .entry(scope.store.clone())
+                                    .or_default()
+                                    .push(Running {
+                                        job,
+                                        child,
+                                        conversation,
+                                        agent,
+                                    })
+                            }
                             Err(error) => {
                                 eprintln!(
                                     "wsx web: cannot start workstream host for {}: {error}",

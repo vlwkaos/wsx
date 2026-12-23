@@ -1048,10 +1048,35 @@ impl GlobalConfig {
     /// Returns `(config, warning)`. The v2 path isolates wsx 0.20 from older
     /// whole-file serializers; first load copies either legacy tabs or current
     /// group data without modifying the old path.
+    ///
+    /// A long-lived process reads it on every event (the web server on each change wsxd
+    /// reports, wsxd on each agent report): the files are parsed again only when one of them
+    /// changed (its time, length or file), so a write by any process is seen at the next call.
     pub fn load() -> Result<(Self, Option<String>)> {
+        type Identity = Option<(std::time::SystemTime, u64, u64)>;
+        type Loaded = (PathBuf, Identity, Identity, (GlobalConfig, Option<String>));
+        static LAST: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
         let canonical = Self::config_path().context("no config dir")?;
         let legacy = Self::legacy_config_path().context("no config dir")?;
-        Self::load_from_paths(&canonical, &legacy)
+        let identity = |path: &Path| {
+            use std::os::unix::fs::MetadataExt;
+            let meta = std::fs::metadata(path).ok()?;
+            Some((meta.modified().ok()?, meta.len(), meta.ino()))
+        };
+        // ^ Taken before the read: a write after it (another process's, or the migration's
+        // write-back below) changes the stamp, so it costs one more parse, never a stale config.
+        let (now, now_legacy) = (identity(&canonical), identity(&legacy));
+        if let Some((path, kept, kept_legacy, loaded)) =
+            LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        {
+            if *path == canonical && *kept == now && *kept_legacy == now_legacy {
+                return Ok(loaded.clone());
+            }
+        }
+        let loaded = Self::load_from_paths(&canonical, &legacy)?;
+        *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((canonical, now, now_legacy, loaded.clone()));
+        Ok(loaded)
     }
 
     fn load_from_paths(canonical: &Path, legacy: &Path) -> Result<(Self, Option<String>)> {

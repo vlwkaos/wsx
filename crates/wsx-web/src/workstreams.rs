@@ -136,8 +136,7 @@ pub struct WorkstreamRoutineRow {
 }
 
 fn store() -> Outcome<Store> {
-    Store::open_existing(wsx_core::folders::state_dir())
-        .map_err(|error| Fault::new(409, "workstream_store", format!("{error:#}")))
+    Store::open_existing(wsx_core::folders::state_dir()).map_err(refused("workstream_store"))
 }
 
 fn internal(error: anyhow::Error) -> Fault {
@@ -148,9 +147,117 @@ fn load(scope: &Scope) -> Outcome<Option<ProjectState>> {
     store()?.load(&scope.store).map_err(internal)
 }
 
-/// The project's write lock, taken before a load that ends in a save (`Store::lock`).
-fn lock(scope: &Scope) -> Outcome<wsx_core::workstream::StateLock> {
-    store()?.lock(&scope.store).map_err(internal)
+/// Load, change and save the project under its write lock (`Store::lock`), and give back the
+/// state as saved: the reply is built from it after the lock is gone. `start`: a project
+/// without state yet starts one (a first message, chat or model); otherwise it is refused.
+fn change<R>(
+    scope: &Scope,
+    start: bool,
+    apply: impl FnOnce(&mut ProjectState, u64) -> Outcome<R>,
+) -> Outcome<(ProjectState, R)> {
+    let store = store()?;
+    let now = now_ms();
+    let _lock = store.lock(&scope.store).map_err(internal)?;
+    let mut state = match store.load(&scope.store).map_err(internal)? {
+        Some(state) => state,
+        None if start => {
+            wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone())
+        }
+        None => {
+            return Err(Fault::new(
+                409,
+                "workstream_store",
+                "no workstream state for the project",
+            ))
+        }
+    };
+    let out = apply(&mut state, now)?;
+    store.save(&mut state, now).map_err(internal)?;
+    Ok((state, out))
+}
+
+/// A change the state refused, as `code` (409).
+fn refused(code: &'static str) -> impl Fn(anyhow::Error) -> Fault {
+    move |error| Fault::new(409, code, format!("{error:#}"))
+}
+
+/// The owner's uploads on the message they came with.
+fn attach(state: &mut ProjectState, message: u64, attachments: Vec<String>) {
+    if attachments.is_empty() {
+        return;
+    }
+    if let Some(target) = state.messages.iter_mut().find(|entry| entry.id == message) {
+        target.attachments = attachments;
+    }
+}
+
+/// The conversation a chat id or an epic id names, checked to exist; neither is the Front.
+fn conversation(
+    state: &ProjectState,
+    workstream: Option<u64>,
+    companion: Option<u64>,
+) -> Outcome<Conversation> {
+    match (workstream, companion) {
+        (_, Some(id)) if state.companion(id).is_none() => Err(Fault::new(
+            404,
+            "companion_not_found",
+            "companion not found",
+        )),
+        (_, Some(id)) => Ok(Conversation::Companion(id)),
+        (Some(id), None) if state.workstream(id).is_none() => {
+            Err(Fault::new(404, "workstream_not_found", "chat not found"))
+        }
+        (Some(id), None) => Ok(Conversation::Workstream(id)),
+        (None, None) => Ok(Conversation::Front),
+    }
+}
+
+/// A new chat's or epic's title and goal (the title when empty), checked for size.
+fn title_and_goal<'a>(title: &'a str, goal: &'a str, noun: &str) -> Outcome<(&'a str, &'a str)> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(Fault::new(
+            400,
+            "empty_title",
+            format!("{noun} title is empty"),
+        ));
+    }
+    if title.chars().count() > MAX_TITLE {
+        return Err(Fault::new(
+            400,
+            "title_too_long",
+            format!("{noun} title is too long"),
+        ));
+    }
+    let goal = Some(goal.trim())
+        .filter(|goal| !goal.is_empty())
+        .unwrap_or(title);
+    if goal.len() > MAX_GOAL {
+        return Err(Fault::new(
+            400,
+            "goal_too_long",
+            format!("{noun} goal is too long"),
+        ));
+    }
+    Ok((title, goal))
+}
+
+/// `base` with the model the owner picked: adapter and model always, effort and level when
+/// given.
+fn picked(base: &AgentSpec, requested: AgentSpec) -> AgentSpec {
+    AgentSpec {
+        effort: if requested.effort.is_empty() {
+            base.effort.clone()
+        } else {
+            requested.effort
+        },
+        level: if requested.level == 0 {
+            base.level
+        } else {
+            requested.level
+        },
+        ..requested
+    }
 }
 
 /// The newest messages of the open conversation a reply carries; the page asks for more with
@@ -200,10 +307,6 @@ pub(crate) fn load_shared(scope: &Scope) -> Outcome<(Option<Arc<ProjectState>>, 
         .unwrap_or_else(|e| e.into_inner())
         .insert(scope.store.clone(), (stamp, Arc::clone(&state)));
     Ok((Some(state), rev))
-}
-
-fn save(store: &Store, state: &mut ProjectState, now: u64) -> Outcome<()> {
-    store.save(state, now).map_err(internal)
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -721,36 +824,24 @@ pub fn say(
 ) -> Outcome<WorkstreamActionReply> {
     let text = check_text(text)?;
     let attachments = check_attachments(app, attachments)?;
-    let store = store()?;
-    let now = now_ms();
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
-    let _lock = lock(scope)?;
-    let mut state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
-    let (message_id, item) = if let Some(companion) = companion {
-        let message = state
-            .owner_message_companion(companion, text, reply_to, now)
-            .map_err(|error| Fault::new(409, "companion_refused", format!("{error:#}")))?;
-        (message, None)
-    } else if let Some(workstream) = workstream {
-        let (message, item) = state
-            .owner_message_workstream(workstream, text, reply_to, thread, tags, files, now)
-            .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
-        (message, Some(item))
-    } else {
-        (state.owner_message_front(text, reply_to, thread, now), None)
-    };
-    if !attachments.is_empty() {
-        if let Some(target) = state
-            .messages
-            .iter_mut()
-            .find(|entry| entry.id == message_id)
-        {
-            target.attachments = attachments;
-        }
-    }
-    save(&store, &mut state, now)?;
-    drop(_lock);
+    let (state, (message_id, item)) = change(scope, true, |state, now| {
+        let (message_id, item) = if let Some(companion) = companion {
+            let message = state
+                .owner_message_companion(companion, text, reply_to, now)
+                .map_err(refused("companion_refused"))?;
+            (message, None)
+        } else if let Some(workstream) = workstream {
+            let (message, item) = state
+                .owner_message_workstream(workstream, text, reply_to, thread, tags, files, now)
+                .map_err(refused("workstream_refused"))?;
+            (message, Some(item))
+        } else {
+            (state.owner_message_front(text, reply_to, thread, now), None)
+        };
+        attach(state, message_id, attachments);
+        Ok((message_id, item))
+    })?;
     action(
         app,
         scope,
@@ -781,87 +872,30 @@ pub fn peer_message(
     {
         return Err(Fault::new(400, "same_chat", "a chat cannot mention itself"));
     }
-    let store = store()?;
-    let now = now_ms();
     let _ = wsx_core::project_ops::set_project_stopped(&scope.store, false);
-    let _lock = lock(scope)?;
-    let mut state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
-    let from_conversation = match (from, from_companion) {
-        (_, Some(id)) => {
-            if state.companion(id).is_none() {
-                return Err(Fault::new(
-                    404,
-                    "companion_not_found",
-                    "companion not found",
-                ));
+    let (state, message_id) = change(scope, true, |state, now| {
+        let source = conversation(state, from, from_companion)?;
+        let target = conversation(state, to, to_companion)?;
+        let label = match source {
+            Conversation::Front => "Front".to_string(),
+            Conversation::Companion(id) => state
+                .companion(id)
+                .map(|c| format!("Chat · {}", truncate_chars(&c.title, 60)))
+                .unwrap_or_else(|| "Chat".into()),
+            Conversation::Workstream(id) => {
+                let title = state
+                    .workstream(id)
+                    .map(|ws| ws.title.as_str())
+                    .unwrap_or("Chat");
+                format!("Chat · {}", truncate_chars(title, 60))
             }
-            Conversation::Companion(id)
-        }
-        (Some(id), None) => {
-            if state.workstream(id).is_none() {
-                return Err(Fault::new(404, "workstream_not_found", "chat not found"));
-            }
-            Conversation::Workstream(id)
-        }
-        (None, None) => Conversation::Front,
-    };
-    let to_conversation = match (to, to_companion) {
-        (_, Some(id)) => {
-            if state.companion(id).is_none() {
-                return Err(Fault::new(
-                    404,
-                    "companion_not_found",
-                    "companion not found",
-                ));
-            }
-            Conversation::Companion(id)
-        }
-        (Some(id), None) => {
-            if state.workstream(id).is_none() {
-                return Err(Fault::new(404, "workstream_not_found", "chat not found"));
-            }
-            Conversation::Workstream(id)
-        }
-        (None, None) => Conversation::Front,
-    };
-    let label = match (from, from_companion) {
-        (_, Some(id)) => state
-            .companion(id)
-            .map(|c| format!("Chat · {}", truncate_chars(&c.title, 60)))
-            .unwrap_or_else(|| "Chat".into()),
-        (None, None) => "Front".to_string(),
-        (Some(id), None) => {
-            let title = state
-                .workstream(id)
-                .map(|ws| ws.title.as_str())
-                .unwrap_or("Chat");
-            format!("Chat · {}", truncate_chars(title, 60))
-        }
-    };
-    let message_id = state
-        .send_peer_message(
-            from_conversation,
-            to_conversation,
-            &label,
-            text,
-            true,
-            vec![],
-            vec![],
-            now,
-        )
-        .map_err(|error| Fault::new(409, "peer_refused", format!("{error:#}")))?;
-    if !attachments.is_empty() {
-        if let Some(target) = state
-            .messages
-            .iter_mut()
-            .find(|entry| entry.id == message_id)
-        {
-            target.attachments = attachments;
-        }
-    }
-    save(&store, &mut state, now)?;
-    drop(_lock);
+        };
+        let message_id = state
+            .send_peer_message(source, target, &label, text, true, vec![], vec![], now)
+            .map_err(refused("peer_refused"))?;
+        attach(state, message_id, attachments);
+        Ok(message_id)
+    })?;
     let mut reply = action(
         app,
         scope,
@@ -888,65 +922,25 @@ pub fn create_workstream(
     level: Option<u8>,
     private: bool,
 ) -> Outcome<WorkstreamActionReply> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err(Fault::new(400, "empty_title", "chat title is empty"));
-    }
-    if title.chars().count() > MAX_TITLE {
-        return Err(Fault::new(400, "title_too_long", "chat title is too long"));
-    }
-    let goal = if goal.trim().is_empty() {
-        title
-    } else {
-        goal.trim()
-    };
-    if goal.len() > MAX_GOAL {
-        return Err(Fault::new(400, "goal_too_long", "chat goal is too long"));
-    }
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
-    let mut agent = state.settings.default_agent.clone();
-    match (
-        adapter.map(str::trim).filter(|value| !value.is_empty()),
-        model.map(str::trim).filter(|value| !value.is_empty()),
-    ) {
-        (Some(adapter), Some(model)) => {
-            agent.adapter = adapter.to_string();
-            agent.model = model.to_string();
-            if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
-                agent.effort = effort.to_string();
-            }
-            if let Some(level) = level.filter(|level| *level != 0) {
-                agent.level = level;
-            }
-        }
-        (None, None) => {}
-        _ => {
-            return Err(Fault::new(
-                400,
-                "model_incomplete",
-                "adapter and model are both required",
-            ))
-        }
-    }
-    let privacy = if private {
-        if provider::is_remote(&agent.adapter, &agent.model) {
+    let (title, goal) = title_and_goal(title, goal, "chat")?;
+    let requested = optional_agent(adapter, model, effort, level)?;
+    let (state, id) = change(scope, true, |state, now| {
+        let base = &state.settings.default_agent;
+        let agent = requested.map_or_else(|| base.clone(), |requested| picked(base, requested));
+        if private && provider::is_remote(&agent.adapter, &agent.model) {
             return Err(Fault::new(
                 400,
                 "private_remote",
                 "a private chat only reaches local models",
             ));
         }
-        Privacy::Private
-    } else {
-        Privacy::Public
-    };
-    let id = state.create_workstream(title, goal, agent, privacy, now);
-    save(&store, &mut state, now)?;
-    drop(_lock);
+        let privacy = if private {
+            Privacy::Private
+        } else {
+            Privacy::Public
+        };
+        Ok(state.create_workstream(title, goal, agent, privacy, now))
+    })?;
     let mut reply = action(app, scope, state, None, None, None, None, None)?;
     reply.workstream = Some(id);
     Ok(reply)
@@ -963,61 +957,13 @@ pub fn create_companion(
     effort: Option<&str>,
     level: Option<u8>,
 ) -> Outcome<WorkstreamActionReply> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err(Fault::new(400, "empty_title", "companion title is empty"));
-    }
-    if title.chars().count() > MAX_TITLE {
-        return Err(Fault::new(
-            400,
-            "title_too_long",
-            "companion title is too long",
-        ));
-    }
-    let goal = if goal.trim().is_empty() {
-        title
-    } else {
-        goal.trim()
-    };
-    if goal.len() > MAX_GOAL {
-        return Err(Fault::new(
-            400,
-            "goal_too_long",
-            "companion goal is too long",
-        ));
-    }
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
-    let mut agent = state.settings.default_agent.clone();
-    match (
-        adapter.map(str::trim).filter(|value| !value.is_empty()),
-        model.map(str::trim).filter(|value| !value.is_empty()),
-    ) {
-        (Some(adapter), Some(model)) => {
-            agent.adapter = adapter.to_string();
-            agent.model = model.to_string();
-            if let Some(effort) = effort.map(str::trim).filter(|value| !value.is_empty()) {
-                agent.effort = effort.to_string();
-            }
-            if let Some(level) = level.filter(|level| *level != 0) {
-                agent.level = level;
-            }
-        }
-        (None, None) => {}
-        _ => {
-            return Err(Fault::new(
-                400,
-                "model_incomplete",
-                "adapter and model are both required",
-            ))
-        }
-    }
-    let id = state.create_companion(title, goal, agent, now);
-    save(&store, &mut state, now)?;
-    drop(_lock);
+    let (title, goal) = title_and_goal(title, goal, "companion")?;
+    let requested = optional_agent(adapter, model, effort, level)?;
+    let (state, id) = change(scope, true, |state, now| {
+        let base = &state.settings.default_agent;
+        let agent = requested.map_or_else(|| base.clone(), |requested| picked(base, requested));
+        Ok(state.create_companion(title, goal, agent, now))
+    })?;
     let mut reply = action(app, scope, state, None, Some(id), None, None, None)?;
     reply.workstream = Some(id);
     Ok(reply)
@@ -1046,6 +992,24 @@ fn empty_agent(
     })
 }
 
+/// The model a new chat or epic asks for, or `None` for the Front's (`empty_agent` when given).
+fn optional_agent(
+    adapter: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+    level: Option<u8>,
+) -> Outcome<Option<AgentSpec>> {
+    match (
+        adapter.map(str::trim).filter(|v| !v.is_empty()),
+        model.map(str::trim).filter(|v| !v.is_empty()),
+    ) {
+        (None, None) => Ok(None),
+        (adapter, model) => {
+            empty_agent(adapter.unwrap_or(""), model.unwrap_or(""), effort, level).map(Some)
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn switch_model(
     app: &App,
@@ -1060,61 +1024,25 @@ pub fn switch_model(
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
     let requested = empty_agent(adapter, model, effort, level)?;
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
-    let outcome: SwitchOutcome = if let Some(id) = companion {
-        let mut next = state
-            .companion(id)
-            .ok_or_else(Fault::not_found)?
-            .agent
-            .clone();
-        next.adapter = requested.adapter;
-        next.model = requested.model;
-        if !requested.effort.is_empty() {
-            next.effort = requested.effort;
-        }
-        if requested.level != 0 {
-            next.level = requested.level;
-        }
-        state
-            .switch_companion_agent(id, next, now)
-            .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
-    } else if let Some(id) = workstream {
-        let mut next = state
-            .workstream(id)
-            .ok_or_else(Fault::not_found)?
-            .agent
-            .clone();
-        next.adapter = requested.adapter;
-        next.model = requested.model;
-        if !requested.effort.is_empty() {
-            next.effort = requested.effort;
-        }
-        if requested.level != 0 {
-            next.level = requested.level;
-        }
-        state
-            .switch_workstream_agent(id, next, now)
-            .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
-    } else {
-        let mut next = state.settings.default_agent.clone();
-        next.adapter = requested.adapter;
-        next.model = requested.model;
-        if !requested.effort.is_empty() {
-            next.effort = requested.effort;
-        }
-        if requested.level != 0 {
-            next.level = requested.level;
-        }
-        state
-            .switch_lead_agent(next, now)
-            .map_err(|error| Fault::new(409, "model_refused", format!("{error:#}")))?
-    };
-    save(&store, &mut state, now)?;
-    drop(_lock);
+    let (state, outcome): (_, SwitchOutcome) = change(scope, true, |state, now| {
+        let switched = if let Some(id) = companion {
+            let next = picked(
+                &state.companion(id).ok_or_else(Fault::not_found)?.agent,
+                requested,
+            );
+            state.switch_companion_agent(id, next, now)
+        } else if let Some(id) = workstream {
+            let next = picked(
+                &state.workstream(id).ok_or_else(Fault::not_found)?.agent,
+                requested,
+            );
+            state.switch_workstream_agent(id, next, now)
+        } else {
+            let next = picked(&state.settings.default_agent, requested);
+            state.switch_lead_agent(next, now)
+        };
+        switched.map_err(refused("model_refused"))
+    })?;
     let mut reply = action(app, scope, state, view, view_companion, None, None, None)?;
     reply.workstream = outcome.workstream;
     reply.warning = outcome.warning;
@@ -1132,30 +1060,29 @@ pub fn set_lanes(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
-    if let Some(lanes) = lanes {
-        if !(1..=wsx_core::workstream::MAX_LANES).contains(&lanes) {
-            return Err(Fault::new(
-                400,
-                "lanes",
-                format!("lanes runs from 1 to {}", wsx_core::workstream::MAX_LANES),
-            ));
+    if lanes.is_some_and(|lanes| !(1..=wsx_core::workstream::MAX_LANES).contains(&lanes)) {
+        return Err(Fault::new(
+            400,
+            "lanes",
+            format!("lanes runs from 1 to {}", wsx_core::workstream::MAX_LANES),
+        ));
+    }
+    let worker = match worker {
+        Some((adapter, _, _, _)) if adapter.trim().is_empty() => Some(None),
+        Some((adapter, model, effort, level)) => {
+            Some(Some(empty_agent(adapter, model, effort, level)?))
         }
-        state.settings.lanes = lanes;
-    }
-    if let Some((adapter, model, effort, level)) = worker {
-        state.settings.worker_agent = if adapter.trim().is_empty() {
-            None
-        } else {
-            Some(empty_agent(adapter, model, effort, level)?)
-        };
-    }
-    save(&store, &mut state, now)?;
-    drop(_lock);
+        None => None,
+    };
+    let (state, ()) = change(scope, true, |state, _| {
+        if let Some(lanes) = lanes {
+            state.settings.lanes = lanes;
+        }
+        if let Some(worker) = worker {
+            state.settings.worker_agent = worker;
+        }
+        Ok(())
+    })?;
     action(app, scope, state, view, view_companion, None, None, None)
 }
 
@@ -1557,58 +1484,45 @@ pub fn retry_proposal(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
+    let (state, ()) = change(scope, false, |state, now| {
+        let failed = state.proposal(proposal).ok_or_else(Fault::not_found)?;
+        if failed.state != ProposalState::Failed {
+            return Err(Fault::new(
+                409,
+                "not_failed",
+                "only a failed proposal can be retried",
+            ));
+        }
+        let workstream_id = failed.workstream;
+        let item_ids = state
+            .workstream(failed.workstream)
+            .and_then(|ws| ws.batches.iter().find(|b| b.id == failed.batch))
+            .map(|b| b.item_ids.clone())
+            .unwrap_or_default();
+        if item_ids.is_empty() {
+            return Err(Fault::new(
+                409,
+                "nothing_to_retry",
+                "the failed batch held no items",
+            ));
+        }
+        for id in &item_ids {
+            if let Some(item) = state.item_mut(*id) {
+                item.placement = ItemPlacement::Queued {
+                    workstream: workstream_id,
+                };
+                item.updated_ms = now;
+            }
+        }
+        if let Some(ws) = state.workstream_mut(workstream_id) {
+            if ws.state != WorkstreamState::Active {
+                ws.state = WorkstreamState::Queued;
+            }
+            ws.context.wait = None;
+            ws.updated_ms = now;
+        }
+        Ok(())
     })?;
-    let failed = state.proposal(proposal).ok_or_else(Fault::not_found)?;
-    if failed.state != ProposalState::Failed {
-        return Err(Fault::new(
-            409,
-            "not_failed",
-            "only a failed proposal can be retried",
-        ));
-    }
-    let (workstream_id, item_ids) = {
-        let p = state.proposal(proposal).expect("checked");
-        let batch = state
-            .workstream(p.workstream)
-            .and_then(|ws| ws.batches.iter().find(|b| b.id == p.batch));
-        (
-            p.workstream,
-            batch.map(|b| b.item_ids.clone()).unwrap_or_default(),
-        )
-    };
-    if item_ids.is_empty() {
-        return Err(Fault::new(
-            409,
-            "nothing_to_retry",
-            "the failed batch held no items",
-        ));
-    }
-    for id in &item_ids {
-        if let Some(item) = state.item_mut(*id) {
-            item.placement = ItemPlacement::Queued {
-                workstream: workstream_id,
-            };
-            item.updated_ms = now;
-        }
-    }
-    if let Some(ws) = state.workstream_mut(workstream_id) {
-        if ws.state != WorkstreamState::Active {
-            ws.state = WorkstreamState::Queued;
-        }
-        ws.context.wait = None;
-        ws.updated_ms = now;
-    }
-    save(&store, &mut state, now)?;
-    drop(_lock);
     action(
         app,
         scope,
@@ -1630,45 +1544,34 @@ pub fn retry_lead_message(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
-    })?;
-    let failed = state.message(message).ok_or_else(Fault::not_found)?;
-    if failed.author != Author::Lead || !failed.body.starts_with("I couldn't answer:") {
-        return Err(Fault::new(
-            409,
-            "not_failed",
-            "only a failed lead reply can be retried",
-        ));
-    }
-    let owner_id = failed.reply_to.ok_or_else(|| {
-        Fault::new(
-            409,
-            "nothing_to_retry",
-            "the failed reply answers no single message",
-        )
-    })?;
-    match state.messages.iter_mut().find(|m| m.id == owner_id) {
-        Some(m) if m.author == Author::Owner => {
-            m.state = MessageState::Queued;
-        }
-        _ => {
+    let (state, ()) = change(scope, false, |state, _| {
+        let failed = state.message(message).ok_or_else(Fault::not_found)?;
+        if failed.author != Author::Lead || !failed.body.starts_with("I couldn't answer:") {
             return Err(Fault::new(
+                409,
+                "not_failed",
+                "only a failed lead reply can be retried",
+            ));
+        }
+        let owner_id = failed.reply_to.ok_or_else(|| {
+            Fault::new(
+                409,
+                "nothing_to_retry",
+                "the failed reply answers no single message",
+            )
+        })?;
+        match state.messages.iter_mut().find(|m| m.id == owner_id) {
+            Some(m) if m.author == Author::Owner => {
+                m.state = MessageState::Queued;
+                Ok(())
+            }
+            _ => Err(Fault::new(
                 409,
                 "nothing_to_retry",
                 "the answered message is gone",
-            ))
+            )),
         }
-    }
-    save(&store, &mut state, now)?;
-    drop(_lock);
+    })?;
     action(
         app,
         scope,
@@ -1689,21 +1592,11 @@ pub fn route_item(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
+    let (state, ()) = change(scope, false, |state, now| {
+        state
+            .route_item_to_workstream(item, workstream, now)
+            .map_err(refused("workstream_refused"))
     })?;
-    state
-        .route_item_to_workstream(item, workstream, now)
-        .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
-    save(&store, &mut state, now)?;
-    drop(_lock);
     action(
         app,
         scope,
@@ -1724,21 +1617,11 @@ pub fn backlog_item(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
+    let (state, ()) = change(scope, false, |state, now| {
+        state
+            .move_item_to_backlog(item, group, now)
+            .map_err(refused("workstream_refused"))
     })?;
-    state
-        .move_item_to_backlog(item, group, now)
-        .map_err(|error| Fault::new(409, "workstream_refused", format!("{error:#}")))?;
-    save(&store, &mut state, now)?;
-    drop(_lock);
     action(
         app,
         scope,
@@ -1760,24 +1643,15 @@ pub fn pin_item(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
+    let (state, ()) = change(scope, false, |state, now| {
+        let target = state.item_mut(item).ok_or_else(Fault::not_found)?;
+        target.pinned = pinned;
+        if let Some(priority) = priority {
+            target.priority = priority;
+        }
+        target.updated_ms = now;
+        Ok(())
     })?;
-    let target = state.item_mut(item).ok_or_else(Fault::not_found)?;
-    target.pinned = pinned;
-    if let Some(priority) = priority {
-        target.priority = priority;
-    }
-    target.updated_ms = now;
-    save(&store, &mut state, now)?;
-    drop(_lock);
     action(
         app,
         scope,
@@ -1821,7 +1695,7 @@ pub fn land(
         pr_url,
         now,
     )
-    .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
+    .map_err(refused("proposal_refused"))?;
     let after = wsx_core::workstream::land::after_landed(
         &store,
         &scope.store,
@@ -1833,8 +1707,9 @@ pub fn land(
     for note in &after.notes {
         eprintln!("wsx web: {note}");
     }
-    let state =
-        load(scope)?.unwrap_or_else(|| wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone()));
+    let state = load(scope)?.unwrap_or_else(|| {
+        wsx_core::workstream::roles::new_project(scope.store.clone(), scope.name.clone())
+    });
     action(
         app,
         scope,
@@ -1856,25 +1731,25 @@ pub fn review(
     view: Option<u64>,
     view_companion: Option<u64>,
 ) -> Outcome<WorkstreamActionReply> {
-    let store = store()?;
-    let now = now_ms();
-    let _lock = lock(scope)?;
-    let mut state = load(scope)?.ok_or_else(|| {
-        Fault::new(
-            409,
-            "workstream_store",
-            "no workstream state for the project",
-        )
+    let (state, closed_ws) = change(scope, false, |state, now| {
+        let reviewed = state
+            .review_proposal(proposal, level, accepted, now)
+            .map_err(refused("proposal_refused"))?;
+        Ok((reviewed.state == ProposalState::Closed).then_some(reviewed.workstream))
     })?;
-    let reviewed = state
-        .review_proposal(proposal, level, accepted, now)
-        .map_err(|error| Fault::new(409, "proposal_refused", format!("{error:#}")))?;
-    let closed_ws = (reviewed.state == ProposalState::Closed).then_some(reviewed.workstream);
-    save(&store, &mut state, now)?;
-    drop(_lock);
     if let Some(ws) = closed_ws {
-        if let Err(error) =
-            wsx_core::workstream::land::cleanup_worktree(&store, &scope.store, &scope.path, ws, now)
+        // ^ The review is saved: a cleanup that cannot run is said in the log, not answered.
+        if let Err(error) = store()
+            .map_err(|fault| anyhow::anyhow!(fault.2))
+            .and_then(|store| {
+                wsx_core::workstream::land::cleanup_worktree(
+                    &store,
+                    &scope.store,
+                    &scope.path,
+                    ws,
+                    now_ms(),
+                )
+            })
         {
             eprintln!("wsx web: worktree cleanup: {error:#}");
         }
