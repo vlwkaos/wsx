@@ -57,7 +57,7 @@ function ListRow({ rowKey, icon = "streams", tone = null, label, id = null, cont
 function Pills({ proposals, routines, open, onToggle }) {
   const pills = [];
   if (proposals > 0) {
-    pills.push({ key: "proposals", icon: "land", count: proposals, label: "Proposals", tone: "attention",
+    pills.push({ key: "proposals", icon: "land", count: proposals, label: proposals === 1 ? "Proposal" : "Proposals", tone: "attention",
       words: `${plural(proposals, "proposal")} need${proposals === 1 ? "s" : ""} you` });
   }
   const counts = routines?.counts;
@@ -66,7 +66,7 @@ function Pills({ proposals, routines, open, onToggle }) {
     const words = counts.failed ? `${counts.on} of ${counts.total} routines on, ${counts.failed} failed`
       : counts.found ? `${counts.on} of ${counts.total} routines on, ${counts.found} found something`
       : `${counts.on} of ${counts.total} routines on`;
-    pills.push({ key: "routines", icon: "routines", count: counts.on, label: "Routines", tone, words });
+    pills.push({ key: "routines", icon: "routines", count: counts.on, label: counts.on === 1 ? "Routine" : "Routines", tone, words });
   }
   if (!pills.length) return null;
   return html`
@@ -1119,10 +1119,6 @@ function useRowNodes(rows, { ready, place, context, draw }) {
   };
 }
 
-function headerTitle(projectName, selected) {
-  return selected ? `${projectName} · #${selected.id}` : projectName;
-}
-
 export function WorkstreamScreen({ project, workstream = null, companion = null, epic = false }) {
   const store = useStore();
   const [data, setData] = useState(/** @type {any} */ (null));
@@ -1459,10 +1455,13 @@ export function WorkstreamScreen({ project, workstream = null, companion = null,
       <header class="bar">
         <${Back} fallback=${atFront ? "#/" : front} />
         <button class="bar-title bar-info" type="button" title="Chat info: model, context and lanes" onClick=${() => setLanesOpen(true)}>
-          <span class="bar-name"><span class="bar-label">${companionTitle ? `${projectName} · ${companionTitle}` : headerTitle(projectName, selected)}</span>${selected?.privacy === "private" && html`<${PrivateMark} />`}</span>
+          <span class="bar-name">
+            <span class="bar-label" data-peer=${atFront ? null : leadColor(selected ? selected.id : companionId ?? project)}><span class="lead-name">${atFront ? projectName : selectedLabel}</span></span>
+            ${selected?.privacy === "private" && html`<${PrivateMark} />`}
+          </span>
           <span class="bar-line">
-            ${!atFront && html`<span class="bar-projects" data-peer=${leadColor(selected ? selected.id : companionId ?? project)}><span class="lead-name">${selected ? selectedLabel : companionTitle}</span></span>`}
-            ${stateText && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
+            ${!atFront && html`<span class="bar-projects">${projectName}</span>`}
+            ${stateText && stateText !== "Idle" && html`<span class="bar-state" data-tone=${tone} key=${`${stateText}-${selected?.state ?? ""}`} aria-busy=${tone === "working" ? "true" : null}>${tone === "working" && html`<span class="pulse" aria-hidden="true"></span>`}${stateText}</span>`}
             <span class="bar-model">${modelShort(modelAgent) || "Model"}</span>
             ${contextWords && html`<span class="bar-model">${contextWords}</span>`}
             ${atFront && html`<span class="bar-model">${lanesRunning}/${lanesMax} lanes${queuedCount ? ` · ${queuedCount} queued` : ""}</span>`}

@@ -369,7 +369,7 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-sm); color: var(--color-muted); white-space: nowrap; }
 .bar-model, .bar-projects { color: var(--color-muted); }
 
-/* ^ Two lines: the chat's name; then its projects (a chat that is not the first), its agent's name and the model, or the state (the typing dots) in its place. */
+/* ^ Two lines: the chat's name, in its color; then its project (a chat that is not the Front), the state (the typing dots while working, none while idle), the model and the context. */
 .bar-state .typing-dot, .thread-count .typing-dot, .replying .typing-dot { width: calc(var(--space-1) * 1.5); height: calc(var(--space-1) * 1.5); }
 .bar-title .bar-model, .bar-title .bar-projects { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); }
 /* A chat's header: the name on one line, the lead and the state or model on the next; the lead's project list gives way first. */
@@ -377,7 +377,7 @@ textarea.input { padding: var(--space-2) var(--space-3); resize: vertical; }
 .bar-line { min-width: 0; display: flex; align-items: baseline; gap: var(--space-1); }
 /* ^ The lead's project list is the only part that shrinks; the state and the model keep their width, cut only when they alone outgrow the line. */
 .bar-line .bar-state, .bar-line .bar-model { flex-shrink: 0; max-width: 100%; }
-.bar-line .bar-projects ~ .bar-model::before { content: "· "; }
+.bar-line .bar-projects ~ .bar-model::before, .bar-line .bar-projects ~ .bar-state::before { content: "· "; }
 /* Hook: .bar-info — a chat's top row title as one button, as chat apps do: a tap opens its info sheet (model, context, lanes). */
 .bar-info { overflow: hidden; min-height: var(--size-control); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius-key); }
 .bar-info .bar-line { overflow: hidden; }
@@ -981,7 +981,7 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 [data-peer="4"] { --speaker: var(--color-peer-4); }
 [data-peer="5"] { --speaker: var(--color-peer-5); }
 [data-speaker] .bubble-author { color: var(--speaker); }
-.bar-projects .lead-name { color: var(--speaker, inherit); }
+.bar-label .lead-name { color: var(--speaker, inherit); }
 /* A stand-in's reply (bubbles.js `Bubble`): its name line is muted and its box only outlined, so it never reads as the lead's. */
 .bubble[data-stand-in] .bubble-author { color: var(--color-muted); }
 .bubble[data-stand-in] .bubble-box { background: none; border: var(--border-width) solid var(--color-hairline); }
