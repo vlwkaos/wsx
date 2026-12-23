@@ -60,6 +60,7 @@ wsx 0.44.0 replaces the chat and task model with unified workstreams. Read **Rem
 - Web: scrolling a chat no longer judders when the page updates during a flick; **Jump to latest** keeps you at the newest message; a text file a message carries opens in a reader over the chat instead of a download link.
 - Web: a session chat shows a skill's slash command (`/develop`) as typed, and a message to an idle Claude no longer fails with `editor_unavailable` after a wsx update.
 - Web: a Front reply that fails shows the error and keeps a Retry; the typing bubble no longer waits forever on a missing provider key or a failed adapter.
+- A Front on Claude answers again: a Front the owner did not let write ran in the strict boundary, where Claude reads no login and reaches no provider, so every turn said "Not logged in" and the message stayed queued. It now runs in its adapter's boundary, as a worker does, with the main checkout closed to writes; a stand-in the same. A failure that repeats at each retry is one line in the chat, not one per retry.
 - An agent no longer outlives a host that was killed (a closed pane, a SIGKILL): the guard each host starts beside its agent (`wsx workstream agent-guard`) stops the agent's tree once the host is gone.
 - Workstreams: a planner or advisor that writes files is undone and its answer dropped; a private chat uses only local helpers; a limited helper is skipped; two proposals that land at once no longer leave one stopped on a fast-forward.
 
