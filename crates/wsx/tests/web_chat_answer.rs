@@ -82,7 +82,15 @@ fn a_multi_select_question_is_toggled_and_submitted_from_the_chat() {
         generation_file.display()
     );
     let made = fixture.json(&[
-        "session", "create", "-p", "demo", "--name", "ask", "--json", "--command", &command,
+        "session",
+        "create",
+        "-p",
+        "demo",
+        "--name",
+        "ask",
+        "--json",
+        "--command",
+        &command,
     ]);
     let session = made["session_id"].as_u64().expect("a session id");
     let pane = made["pane_id"].as_u64().expect("a pane id");
@@ -102,14 +110,25 @@ fn a_multi_select_question_is_toggled_and_submitted_from_the_chat() {
         .expect("run wsx agent report");
     assert!(reported.status.success(), "{reported:?}");
 
-    let (_server, site) = serve_with(&fixture, ", \"chat_send\", \"chat_answer\", \"agent_write\"", "");
+    let (_server, site) = serve_with(
+        &fixture,
+        ", \"chat_send\", \"chat_answer\", \"agent_write\"",
+        "",
+    );
     let question = |test: &dyn Fn(&Value) -> bool| -> Value {
-        until("the question as the page reads it", || {
+        // ^ Read twice: a dialog drawn in several writes is answered once it holds still, as a
+        // person answers what the screen shows (a moving one answers `question_changed`).
+        let read = || -> Option<Value> {
             let (status, _, body) =
                 site.request("GET", &format!("/api/chat/{session}/timeline"), None);
             let timeline: Value = serde_json::from_str(&body).ok()?;
-            let question = timeline["question"].clone();
-            (status == 200 && test(&question)).then_some(question)
+            (status == 200).then(|| timeline["question"].clone())
+        };
+        until("the question as the page reads it", || {
+            let first = read()?;
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let again = read()?;
+            (first["stamp"] == again["stamp"] && test(&again)).then_some(again)
         })
     };
     let press = |question: &Value, key: &str| {
@@ -128,7 +147,9 @@ fn a_multi_select_question_is_toggled_and_submitted_from_the_chat() {
     };
 
     // The page sees three boxes, none checked, labels without the box, and a Submit.
-    let first = question(&|q| q["options"].as_array().is_some_and(|o| o.len() == 3));
+    // ^ The whole dialog: three boxes and the Submit row under them.
+    let first =
+        question(&|q| q["options"].as_array().is_some_and(|o| o.len() == 3) && q["submit"] == true);
     assert_eq!(first["submit"], true, "{first}");
     assert_eq!(first["options"][1]["label"], "Banana", "{first}");
     assert_eq!(checked(&first), [false, false, false]);
