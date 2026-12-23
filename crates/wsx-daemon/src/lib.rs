@@ -89,6 +89,8 @@ const MAX_VIEW_CELLS: usize = 1_000_000;
 const MAX_AGENT_EXCHANGES: usize = 256;
 const LEASE_TTL: Duration = Duration::from_secs(3);
 const TUI_PRESENCE_TTL: Duration = Duration::from_secs(3);
+// ^ The wake lease exists where wsxd keeps the Mac awake (`spawn_wake_controller`).
+#[cfg(any(target_os = "macos", test))]
 const AGENT_WAKE_LEASE_TTL: Duration = Duration::from_secs(30 * 60);
 const AGENT_PRESENCE_TTL: Duration = Duration::from_secs(30);
 const AGENT_PRESENCE_POLL: Duration = Duration::from_secs(1);

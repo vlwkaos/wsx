@@ -1122,26 +1122,6 @@ fn serving_pid(socket: &Path) -> libc::pid_t {
     pid
 }
 
-#[cfg(not(target_os = "macos"))]
-fn serving_pid(socket: &Path) -> libc::pid_t {
-    use std::os::fd::AsRawFd;
-    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
-    let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // ^ The kernel writes at most `length` bytes into this ucred.
-    let result = unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut credentials as *mut libc::ucred).cast(),
-            &mut length,
-        )
-    };
-    assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
-    credentials.pid
-}
-
 /// How many descriptors of `pid` are open on the PTY multiplexer: one per master, plus the
 /// duplicates its reader and writer hold.
 #[cfg(target_os = "macos")]

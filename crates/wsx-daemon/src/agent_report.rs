@@ -721,6 +721,7 @@ pub(crate) fn spawn_claude_reconciler(daemon: &Arc<Daemon>) -> thread::JoinHandl
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn has_fresh_working_agent(state: &mut State, now: Instant) -> bool {
     let live_working = state
         .persisted
