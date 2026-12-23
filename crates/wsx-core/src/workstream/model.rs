@@ -100,6 +100,36 @@ pub struct Message {
     pub from: Option<Conversation>,
 }
 
+impl Message {
+    /// A message with its place, author, kind and words, and nothing else: answered, in no
+    /// thread, replying to none, without files, model, stand-in or origin. A writer sets what
+    /// differs (`Message { state, ..Message::new(...) }`).
+    pub fn new(
+        id: ObjectId,
+        conversation: Conversation,
+        author: Author,
+        kind: MessageKind,
+        body: String,
+        created_ms: u64,
+    ) -> Self {
+        Self {
+            id,
+            conversation,
+            author,
+            body,
+            created_ms,
+            thread: None,
+            reply_to: None,
+            kind,
+            state: MessageState::Answered,
+            attachments: vec![],
+            by: None,
+            stand_in: false,
+            from: None,
+        }
+    }
+}
+
 /// Where a queued item currently lives. Backlog items own no process and no worktree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -776,21 +806,14 @@ impl ProjectState {
         now_ms: u64,
     ) -> ObjectId {
         let id = self.alloc_id();
-        self.messages.push(Message {
+        self.messages.push(Message::new(
             id,
             conversation,
-            author: Author::System,
-            body,
-            created_ms: now_ms,
-            thread: None,
-            reply_to: None,
+            Author::System,
             kind,
-            state: MessageState::Answered,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
-        });
+            body,
+            now_ms,
+        ));
         id
     }
 

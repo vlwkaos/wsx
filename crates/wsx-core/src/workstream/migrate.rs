@@ -765,19 +765,15 @@ fn migrate_task(
         {
             let body = legacy_task_prompt(task_dir).unwrap_or_else(|| title.clone());
             state.messages.push(Message {
-                id: message_id,
-                conversation: Conversation::Workstream(ws_id),
-                author: Author::Owner,
-                body,
-                created_ms: created,
-                thread: None,
-                reply_to: None,
-                kind: MessageKind::Chat,
                 state: MessageState::Queued,
-                attachments: vec![],
-                by: None,
-                stand_in: false,
-                from: None,
+                ..Message::new(
+                    message_id,
+                    Conversation::Workstream(ws_id),
+                    Author::Owner,
+                    MessageKind::Chat,
+                    body,
+                    created,
+                )
             });
             let item_id = state.alloc_id();
             if ws_state == WorkstreamState::WaitingOwner {
@@ -835,21 +831,14 @@ fn migrate_chat(
         .unwrap_or("chat");
     let title = string_field(&chat, "title").unwrap_or_else(|| chat_name.to_string());
     let notice_id = state.alloc_id();
-    state.messages.push(Message {
-        id: notice_id,
-        conversation: Conversation::Front,
-        author: Author::System,
-        body: format!("Migrated chat {chat_name} ({title})"),
-        created_ms: now,
-        thread: None,
-        reply_to: None,
-        kind: MessageKind::Notice,
-        state: MessageState::Answered,
-        attachments: vec![],
-        by: None,
-        stand_in: false,
-        from: None,
-    });
+    state.messages.push(Message::new(
+        notice_id,
+        Conversation::Front,
+        Author::System,
+        MessageKind::Notice,
+        format!("Migrated chat {chat_name} ({title})"),
+        now,
+    ));
     let Ok(bytes) = fs::read(chat_dir.join("log.jsonl")) else {
         return Ok(true);
     };
@@ -898,21 +887,14 @@ fn migrate_chat(
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(now);
         let id = state.alloc_id();
-        state.messages.push(Message {
+        state.messages.push(Message::new(
             id,
-            conversation: Conversation::Front,
+            Conversation::Front,
             author,
-            body: body.to_string(),
-            created_ms: at,
-            thread: None,
-            reply_to: None,
-            kind: MessageKind::Chat,
-            state: MessageState::Answered,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
-        });
+            MessageKind::Chat,
+            body.to_string(),
+            at,
+        ));
         imported += 1;
         if imported >= 500 {
             break;

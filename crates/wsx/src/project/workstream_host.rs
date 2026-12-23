@@ -12,9 +12,9 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 use wsx_core::agent::TurnUsage;
 use wsx_core::policy::Role;
-use wsx_core::workstream::roles::Job;
 use wsx_core::workstream::coordinator::{BatchResult, DispatchOutcome};
 use wsx_core::workstream::migrate::now_ms;
+use wsx_core::workstream::roles::Job;
 use wsx_core::workstream::{
     CheckResult, ContextWait, Evidence, EvidenceKind, Handoff, KnowledgeDelta, ProjectState, Store,
     Workstream,
@@ -967,20 +967,18 @@ fn run_turn(
     // ^ Host-run checks gate the proposal (docs/tasks.md "Checks"): when the project configures
     // checks, they replace the worker's self-reported ones, and a failure fails the batch with
     // the failing commands named. No configured checks: the self-report stands as evidence.
-    let (host_checks, host_check_failed) = if outcome.is_error
-        || outcome.ends_on_tool
-        || parsed.advise.is_some()
-    {
-        (Vec::new(), None)
-    } else {
-        host_run_checks(
-            project_id,
-            project_path,
-            worktree,
-            &runtime,
-            &project_config,
-        )
-    };
+    let (host_checks, host_check_failed) =
+        if outcome.is_error || outcome.ends_on_tool || parsed.advise.is_some() {
+            (Vec::new(), None)
+        } else {
+            host_run_checks(
+                project_id,
+                project_path,
+                worktree,
+                &runtime,
+                &project_config,
+            )
+        };
     let tokens = outcome.context_tokens.max(ws.context.tokens);
     let wait =
         super::turn_support::turn_wait(&ws.agent.adapter, &ws.agent.model, &outcome, now_ms())
@@ -1150,14 +1148,25 @@ fn consult(
     // a tree that held the worker's own work nothing is undone and the turn is refused instead.
     let after = tree_state(worktree);
     if after != before {
-        let clean = before.1.as_deref().is_some_and(|status| status.trim().is_empty());
+        let clean = before
+            .1
+            .as_deref()
+            .is_some_and(|status| status.trim().is_empty());
         if let (true, Some(head)) = (clean, &before.0) {
             let _ = git_output(worktree, &["reset", "-q", "--hard", head]);
             let _ = git_output(worktree, &["clean", "-q", "-fd"]);
         }
-        anyhow::bail!("{} changed files while it may only read; its answer is not used", agent.model);
+        anyhow::bail!(
+            "{} changed files while it may only read; its answer is not used",
+            agent.model
+        );
     }
-    anyhow::ensure!(!outcome.is_error, "{} failed: {}", agent.model, outcome.text);
+    anyhow::ensure!(
+        !outcome.is_error,
+        "{} failed: {}",
+        agent.model,
+        outcome.text
+    );
     Ok(outcome.text.trim().chars().take(8_000).collect())
 }
 
@@ -1373,8 +1382,21 @@ pub(crate) fn run_batch(
             true,
         )
         .unwrap_or_default();
-        let asked = format!("{}\n\n{memory}", batch_now.as_ref().map(|b| b.prompt.as_str()).unwrap_or(""));
-        match consult(project_id, workstream_id, project_path, &worktree, &base, &planner, PLANNER, &asked, json) {
+        let asked = format!(
+            "{}\n\n{memory}",
+            batch_now.as_ref().map(|b| b.prompt.as_str()).unwrap_or("")
+        );
+        match consult(
+            project_id,
+            workstream_id,
+            project_path,
+            &worktree,
+            &base,
+            &planner,
+            PLANNER,
+            &asked,
+            json,
+        ) {
             Ok(text) if !text.is_empty() => {
                 let by = format!("{}/{}", planner.adapter, planner.model);
                 let finished = now_ms();
@@ -1387,19 +1409,18 @@ pub(crate) fn run_batch(
                     }
                     let id = latest.alloc_id();
                     latest.messages.push(wsx_core::workstream::Message {
-                        id,
-                        conversation: wsx_core::workstream::Conversation::Workstream(workstream_id),
-                        author: wsx_core::workstream::Author::Worker { workstream: workstream_id },
-                        body: text.clone(),
-                        created_ms: finished,
-                        thread: None,
-                        reply_to: None,
-                        kind: wsx_core::workstream::MessageKind::Plan,
                         state: wsx_core::workstream::MessageState::Answered,
-                        attachments: vec![],
                         by: Some(by.clone()),
-                        stand_in: false,
-                        from: None,
+                        ..wsx_core::workstream::Message::new(
+                            id,
+                            wsx_core::workstream::Conversation::Workstream(workstream_id),
+                            wsx_core::workstream::Author::Worker {
+                                workstream: workstream_id,
+                            },
+                            wsx_core::workstream::MessageKind::Plan,
+                            text.clone(),
+                            finished,
+                        )
                     });
                     Ok(())
                 })?;
@@ -1408,7 +1429,8 @@ pub(crate) fn run_batch(
             // ^ A planner that fails or says nothing leaves the worker to plan for itself.
             Ok(_) => {}
             Err(error) => {
-                let said = format!("The planner did not plan ({error:#}); the worker plans this batch.");
+                let said =
+                    format!("The planner did not plan ({error:#}); the worker plans this batch.");
                 store.update(project_id, now_ms(), |latest| {
                     latest.notice(
                         wsx_core::workstream::Conversation::Workstream(workstream_id),
@@ -1499,14 +1521,30 @@ pub(crate) fn run_batch(
                         }
                         latest.notice(
                             wsx_core::workstream::Conversation::Workstream(workstream_id),
-                            format!("Asked {}: {}", advisor.model, question.chars().take(180).collect::<String>()),
+                            format!(
+                                "Asked {}: {}",
+                                advisor.model,
+                                question.chars().take(180).collect::<String>()
+                            ),
                             now_ms(),
                         );
                         Ok(())
                     })?;
-                    match consult(project_id, workstream_id, project_path, &worktree, &base, advisor, ADVISOR, &asked, json) {
+                    match consult(
+                        project_id,
+                        workstream_id,
+                        project_path,
+                        &worktree,
+                        &base,
+                        advisor,
+                        ADVISOR,
+                        &asked,
+                        json,
+                    ) {
                         Ok(text) => format!("The advisor ({}) answers:\n{text}", advisor.model),
-                        Err(error) => format!("The advisor could not answer ({error:#}): decide yourself."),
+                        Err(error) => {
+                            format!("The advisor could not answer ({error:#}): decide yourself.")
+                        }
                     }
                 }
                 _ => {

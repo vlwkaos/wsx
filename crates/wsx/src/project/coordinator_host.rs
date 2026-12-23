@@ -258,7 +258,11 @@ fn prompt(
             m.stand_in && m.conversation == target.conversation() && m.created_ms > since
         }) {
             if let Some(asked) = reply.reply_to.and_then(|id| state.message(id)) {
-                said.push_str(&format!("- message {}: {}\n", asked.id, clip_chars(&asked.body, 500)));
+                said.push_str(&format!(
+                    "- message {}: {}\n",
+                    asked.id,
+                    clip_chars(&asked.body, 500)
+                ));
             }
             said.push_str(&format!(
                 "  {} answered: {}\n",
@@ -348,7 +352,10 @@ fn prompt(
     if !favorites.is_empty() {
         out.push_str("Models you may give a new workstream (spawn's `model`, by name; omit for the default worker):\n");
         for (name, agent) in favorites.iter().take(16) {
-            out.push_str(&format!("- {name}: {}/{} level {}\n", agent.adapter, agent.model, agent.level));
+            out.push_str(&format!(
+                "- {name}: {}/{} level {}\n",
+                agent.adapter, agent.model, agent.level
+            ));
         }
         out.push_str("Give hard, risky or design-heavy work a higher level and routine edits a lower one. Mark `direct: true` on route or spawn for a small, clear change that needs no planning turn.\n");
     }
@@ -472,19 +479,16 @@ fn record_lead_error(
     };
     let reply_id = state.alloc_id();
     state.messages.push(Message {
-        id: reply_id,
-        conversation: target.conversation(),
-        author: Author::Lead,
-        body: format!("I couldn't answer: {detail}"),
-        created_ms: now,
         thread,
         reply_to,
-        kind: MessageKind::Chat,
-        state: MessageState::Answered,
-        attachments: vec![],
-        by: None,
-        stand_in: false,
-        from: None,
+        ..Message::new(
+            reply_id,
+            target.conversation(),
+            Author::Lead,
+            MessageKind::Chat,
+            format!("I couldn't answer: {detail}"),
+            now,
+        )
     });
     store.save(&mut state, now)?;
     Ok(())
@@ -511,7 +515,11 @@ fn stand_in_turn(
     (project_id, project_path): (&str, &Path),
     target: LeadTarget,
     (state, pending, pending_ids): (&ProjectState, &[Message], &[u64]),
-    (waiting, stand_in, wait): (&wsx_core::workstream::AgentSpec, &wsx_core::workstream::AgentSpec, &ContextWait),
+    (waiting, stand_in, wait): (
+        &wsx_core::workstream::AgentSpec,
+        &wsx_core::workstream::AgentSpec,
+        &ContextWait,
+    ),
     lead_folder: &Path,
     json: bool,
 ) -> Result<()> {
@@ -573,19 +581,21 @@ fn stand_in_turn(
         let reply_to = (pending_ids.len() == 1).then(|| pending_ids[0]);
         let id = latest.alloc_id();
         latest.messages.push(Message {
-            id,
-            conversation: target.conversation(),
-            author: Author::Lead,
-            body: if answer.trim().is_empty() { "Handled.".into() } else { answer.clone() },
-            created_ms: finished,
-            thread: None,
             reply_to,
-            kind: MessageKind::Chat,
-            state: MessageState::Answered,
-            attachments: vec![],
             by: Some(format!("{}/{}", stand_in.adapter, stand_in.model)),
             stand_in: true,
-            from: None,
+            ..Message::new(
+                id,
+                target.conversation(),
+                Author::Lead,
+                MessageKind::Chat,
+                if answer.trim().is_empty() {
+                    "Handled.".into()
+                } else {
+                    answer.clone()
+                },
+                finished,
+            )
         });
         Ok(id)
     })?;
@@ -634,7 +644,9 @@ pub(crate) fn lead_turn(
     };
     let Some(_lease) = store.try_lease(project_id, &lease_name)? else {
         if json {
-            crate::runtime_util::print_json(&json!({"processed": 0, "actions": [], "running": true}))?;
+            crate::runtime_util::print_json(
+                &json!({"processed": 0, "actions": [], "running": true}),
+            )?;
         } else {
             println!("another host answers this conversation now");
         }
@@ -977,7 +989,9 @@ pub(crate) fn lead_turn(
     })?;
     if !started {
         if json {
-            crate::runtime_util::print_json(&json!({"processed": 0, "actions": [], "switched": true}))?;
+            crate::runtime_util::print_json(
+                &json!({"processed": 0, "actions": [], "switched": true}),
+            )?;
         }
         return Ok(());
     }
@@ -1034,8 +1048,7 @@ pub(crate) fn lead_turn(
                 Ok(())
             })?;
             // ^ The limit came in this turn: a stand-in answers now rather than at the next scan.
-            if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, finished)
-            {
+            if let Some(stand_in) = wsx_core::workstream::roles::stand_in(&agent, finished) {
                 return stand_in_turn(
                     store,
                     (project_id, project_path),
@@ -1085,7 +1098,9 @@ pub(crate) fn lead_turn(
         );
         store.save(&mut state, finished)?;
         if json {
-            crate::runtime_util::print_json(&json!({"processed": 0, "actions": [], "switched": true}))?;
+            crate::runtime_util::print_json(
+                &json!({"processed": 0, "actions": [], "switched": true}),
+            )?;
         }
         return Ok(());
     }
@@ -1267,19 +1282,17 @@ pub(crate) fn lead_turn(
         (None, None)
     };
     state.messages.push(Message {
-        id: reply_id,
-        conversation: target.conversation(),
-        author: Author::Lead,
-        body: answer.clone(),
-        created_ms: finished,
         thread,
         reply_to,
-        kind: MessageKind::Chat,
-        state: MessageState::Answered,
-        attachments: vec![],
         by: Some(format!("{}/{}", agent.adapter, agent.model)),
-        stand_in: false,
-        from: None,
+        ..Message::new(
+            reply_id,
+            target.conversation(),
+            Author::Lead,
+            MessageKind::Chat,
+            answer.clone(),
+            finished,
+        )
     });
     {
         let ctx = ctx_mut(&mut state, target);
@@ -1334,19 +1347,15 @@ mod tests {
         let first = state.owner_message_front("remember the billing race", None, None, 1);
         let reply_id = state.alloc_id();
         state.messages.push(Message {
-            id: reply_id,
-            conversation: Conversation::Front,
-            author: Author::Lead,
-            body: "I will keep the billing race in mind.".into(),
-            created_ms: 2,
-            thread: None,
             reply_to: Some(first),
-            kind: MessageKind::Chat,
-            state: MessageState::Answered,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
+            ..Message::new(
+                reply_id,
+                Conversation::Front,
+                Author::Lead,
+                MessageKind::Chat,
+                "I will keep the billing race in mind.".into(),
+                2,
+            )
         });
         let next = state.owner_message_front("what did I say?", None, None, 3);
         let waiting = vec![state.message(next).expect("pending message").clone()];

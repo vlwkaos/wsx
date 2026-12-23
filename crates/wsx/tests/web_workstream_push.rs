@@ -16,9 +16,7 @@ use std::{
     sync::mpsc,
     time::{Duration, Instant},
 };
-use wsx_core::workstream::{
-    Author, Conversation, Message, MessageKind, MessageState, ProjectState, Store,
-};
+use wsx_core::workstream::{Author, Conversation, Message, MessageKind, ProjectState, Store};
 
 /// A push service on 127.0.0.1: each request's path, once it was read whole and answered 201.
 fn push_service() -> (u16, mpsc::Receiver<String>) {
@@ -60,21 +58,14 @@ fn lead_reply(store: &Store, project_id: &str, body: &str) {
         .unwrap()
         .expect("the project's state");
     let id = state.alloc_id();
-    state.messages.push(Message {
+    state.messages.push(Message::new(
         id,
-        conversation: Conversation::Front,
-        author: Author::Lead,
-        body: body.into(),
-        created_ms: 2,
-        thread: None,
-        reply_to: None,
-        kind: MessageKind::Chat,
-        state: MessageState::Answered,
-        attachments: vec![],
-        by: None,
-        stand_in: false,
-        from: None,
-    });
+        Conversation::Front,
+        Author::Lead,
+        MessageKind::Chat,
+        body.into(),
+        2,
+    ));
     store.save(&mut state, 2).unwrap();
 }
 

@@ -125,19 +125,17 @@ impl ProjectState {
     ) -> ObjectId {
         let id = self.next_message_id();
         self.messages.push(Message {
-            id,
-            conversation: Conversation::Front,
-            author: Author::Owner,
-            body: body.to_string(),
-            created_ms: now_ms,
             thread,
             reply_to,
-            kind: MessageKind::Chat,
             state: MessageState::Queued,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
+            ..Message::new(
+                id,
+                Conversation::Front,
+                Author::Owner,
+                MessageKind::Chat,
+                body.to_string(),
+                now_ms,
+            )
         });
         id
     }
@@ -170,19 +168,17 @@ impl ProjectState {
         }
         let message_id = self.next_message_id();
         self.messages.push(Message {
-            id: message_id,
-            conversation: Conversation::Workstream(workstream),
-            author: Author::Owner,
-            body: body.to_string(),
-            created_ms: now_ms,
             thread,
             reply_to,
-            kind: MessageKind::Chat,
             state: MessageState::Queued,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
+            ..Message::new(
+                message_id,
+                Conversation::Workstream(workstream),
+                Author::Owner,
+                MessageKind::Chat,
+                body.to_string(),
+                now_ms,
+            )
         });
         let item_id = self.enqueue_item(
             vec![message_id],
@@ -224,19 +220,16 @@ impl ProjectState {
         );
         let id = self.next_message_id();
         self.messages.push(Message {
-            id,
-            conversation: Conversation::Companion(companion),
-            author: Author::Owner,
-            body: body.to_string(),
-            created_ms: now_ms,
-            thread: None,
             reply_to,
-            kind: MessageKind::Chat,
             state: MessageState::Queued,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
+            ..Message::new(
+                id,
+                Conversation::Companion(companion),
+                Author::Owner,
+                MessageKind::Chat,
+                body.to_string(),
+                now_ms,
+            )
         });
         if let Some(c) = self.companion_mut(companion) {
             c.updated_ms = now_ms;
@@ -871,21 +864,14 @@ impl ProjectState {
         }
         if !summary.is_empty() {
             let id = self.next_message_id();
-            self.messages.push(Message {
+            self.messages.push(Message::new(
                 id,
-                conversation: Conversation::Workstream(ws_id),
-                author: Author::Worker { workstream: ws_id },
-                body: summary,
-                created_ms: now_ms,
-                thread: None,
-                reply_to: None,
-                kind: MessageKind::WorkerReply,
-                state: MessageState::Answered,
-                attachments: vec![],
-                by: None,
-                stand_in: false,
-                from: None,
-            });
+                Conversation::Workstream(ws_id),
+                Author::Worker { workstream: ws_id },
+                MessageKind::WorkerReply,
+                summary,
+                now_ms,
+            ));
         }
         for id in self
             .items
@@ -1079,21 +1065,18 @@ impl ProjectState {
         }
         let message_id = self.next_message_id();
         self.messages.push(Message {
-            id: message_id,
-            conversation: to,
-            author: Author::Peer {
-                label: from_label.to_string(),
-            },
-            body: body.to_string(),
-            created_ms: now_ms,
-            thread: None,
-            reply_to: None,
-            kind: MessageKind::Peer,
             state: MessageState::Queued,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
             from: Some(from),
+            ..Message::new(
+                message_id,
+                to,
+                Author::Peer {
+                    label: from_label.to_string(),
+                },
+                MessageKind::Peer,
+                body.to_string(),
+                now_ms,
+            )
         });
         if let Conversation::Workstream(id) = to {
             let title = if requires_reply {
@@ -1174,21 +1157,17 @@ impl ProjectState {
         }
         let message_id = self.next_message_id();
         self.messages.push(Message {
-            id: message_id,
-            conversation: target,
-            author: Author::SharedPrivate {
-                workstream: private_workstream,
-            },
-            body: selected_body.to_string(),
-            created_ms: now_ms,
-            thread: None,
-            reply_to: None,
-            kind: MessageKind::SharedOut,
             state: MessageState::Queued,
-            attachments: vec![],
-            by: None,
-            stand_in: false,
-            from: None,
+            ..Message::new(
+                message_id,
+                target,
+                Author::SharedPrivate {
+                    workstream: private_workstream,
+                },
+                MessageKind::SharedOut,
+                selected_body.to_string(),
+                now_ms,
+            )
         });
         if let Conversation::Workstream(id) = target {
             let title = format!("Shared from private: {}", first_line_title(selected_body));

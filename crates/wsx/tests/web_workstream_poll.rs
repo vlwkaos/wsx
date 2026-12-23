@@ -76,8 +76,8 @@ fn a_front_poll_windows_its_messages_and_answers_unchanged_until_something_chang
 #[test]
 fn a_front_poll_lists_the_newest_parked_chats_and_every_chat_its_messages_name() {
     use wsx_core::workstream::{
-        default_agent, Author, Conversation, Message, MessageKind, MessageState, Privacy,
-        ProjectState, Store, WorkstreamState,
+        default_agent, Author, Conversation, Message, MessageKind, Privacy, ProjectState, Store,
+        WorkstreamState,
     };
     let fixture = Fixture::new();
     fixture.json(&["workstream", "cutover", "--apply", "--json"]);
@@ -103,23 +103,16 @@ fn a_front_poll_lists_the_newest_parked_chats_and_every_chat_its_messages_name()
     }
     // ^ The oldest chat wrote a message the Front still shows: the page names it by its chat.
     let id = state.alloc_id();
-    state.messages.push(Message {
+    state.messages.push(Message::new(
         id,
-        conversation: Conversation::Front,
-        author: Author::Worker {
+        Conversation::Front,
+        Author::Worker {
             workstream: chats[0],
         },
-        body: "done in the oldest chat".into(),
-        created_ms: 200,
-        thread: None,
-        reply_to: None,
-        kind: MessageKind::Chat,
-        state: MessageState::Answered,
-        attachments: vec![],
-        by: None,
-        stand_in: false,
-        from: None,
-    });
+        MessageKind::Chat,
+        "done in the oldest chat".into(),
+        200,
+    ));
     store.save(&mut state, 300).unwrap();
     let stopped = fixture.wsx(&["project", "stop", "-p", "demo"]);
     assert!(stopped.status.success(), "{stopped:?}");
