@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use wsx_core::policy::{Policy, Role, Trust};
+use wsx_core::policy::Role;
 use wsx_core::provider::{self, ContextAction};
 use wsx_core::workstream::migrate::now_ms;
 use wsx_core::workstream::{
@@ -523,9 +523,9 @@ fn stand_in_turn(
     lead_folder: &Path,
     json: bool,
 ) -> Result<()> {
-    let base = super::agent::policy(Role::Lead, &stand_in.adapter, &stand_in.model, &[]);
-    let policy = Policy::of(Trust::Untrusted, base.role, None);
+    let policy = super::agent::policy(Role::Lead, &stand_in.adapter, &stand_in.model, &[]);
     let boundary = Boundary::manager(project_path, lead_folder, policy)?
+        .main_read_only(project_path, true)
         .adapter(&stand_in.adapter, None)
         .reach(&stand_in.adapter, &stand_in.model, &[])
         .skills(Some(lead_folder));
@@ -778,21 +778,12 @@ pub(crate) fn lead_turn(
             prompt_text.push_str(&section);
         }
     }
-    // The adapter's trust is authoritative: only Claude on Anthropic's own endpoint may be
-    // trusted. LeadSettings still disables direct writing unless the owner opted in.
-    let adapter_policy = super::agent::policy(Role::Lead, &agent.adapter, &agent.model, &[]);
-    let trusted = adapter_policy.trust == Trust::Trusted
-        && state.settings.lead.trusted
-        && state.settings.lead.direct_write;
-    let policy = Policy::of(
-        if trusted {
-            Trust::Trusted
-        } else {
-            Trust::Untrusted
-        },
-        adapter_policy.role,
-        None,
-    );
+    // ^ The adapter's trust decides the boundary's network and sign-in, as for a worker: only
+    // Claude on Anthropic's own endpoint is trusted, and a strict Claude reaches no provider
+    // and reads no login. What the Front may write is the owner's (`LeadSettings`): without
+    // both switches the main checkout stays closed to it.
+    let policy = super::agent::policy(Role::Lead, &agent.adapter, &agent.model, &[]);
+    let read_only = !(state.settings.lead.trusted && state.settings.lead.direct_write);
     // ^ Switch handover: a deferred switch kept the old session. Checkpoint it on the OLD
     // agent only when its measured size is bounded (the token-safety guard: never spend a
     // full-context rewrite just to switch), then dispose and renew from digest + tail.
@@ -811,21 +802,10 @@ pub(crate) fn lead_turn(
         let old_cost = ctx_now.session_cost_micro_usd;
         if worth_checkpoint {
             if let Some(old_id) = old_session_id.clone() {
-                let old_policy_base =
+                let old_policy =
                     super::agent::policy(Role::Lead, &old_agent.adapter, &old_agent.model, &[]);
-                let old_trusted = old_policy_base.trust == Trust::Trusted
-                    && state.settings.lead.trusted
-                    && state.settings.lead.direct_write;
-                let old_policy = Policy::of(
-                    if old_trusted {
-                        Trust::Trusted
-                    } else {
-                        Trust::Untrusted
-                    },
-                    old_policy_base.role,
-                    None,
-                );
                 let old_boundary = Boundary::manager(project_path, &lead_folder, old_policy)?
+                    .main_read_only(project_path, read_only)
                     .adapter(&old_agent.adapter, None)
                     .reach(&old_agent.adapter, &old_agent.model, &[])
                     .skills(Some(&lead_folder));
@@ -887,7 +867,8 @@ pub(crate) fn lead_turn(
     }
     let make_boundary = || {
         Boundary::manager(project_path, &lead_folder, policy).map(|b| {
-            b.adapter(&agent.adapter, None)
+            b.main_read_only(project_path, read_only)
+                .adapter(&agent.adapter, None)
                 .reach(&agent.adapter, &agent.model, &[])
                 .skills(Some(&lead_folder))
         })

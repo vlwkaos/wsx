@@ -788,7 +788,18 @@ impl ProjectState {
     }
 
     /// A quiet system line in a conversation, folded into its activity row (progress).
+    /// The same line again as the conversation's newest message (an agent that fails the same
+    /// way at each retry) is not news: it is not added a second time.
     pub fn notice(&mut self, conversation: Conversation, body: String, now_ms: u64) -> ObjectId {
+        if let Some(last) = self
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.conversation == conversation)
+            .filter(|last| last.kind == MessageKind::Notice && last.body == body)
+        {
+            return last.id;
+        }
         self.system_line(conversation, body, MessageKind::Notice, now_ms)
     }
 

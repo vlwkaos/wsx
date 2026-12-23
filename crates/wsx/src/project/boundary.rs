@@ -143,6 +143,17 @@ impl Boundary {
         Ok(boundary)
     }
 
+    /// The main checkout and its git folder closed to writes. A Front the owner did not let
+    /// write (`LeadSettings`), and a stand-in, keep their adapter's network and sign-in, as a
+    /// worker does, and change no file of the project.
+    pub fn main_read_only(mut self, main: &Path, read_only: bool) -> Self {
+        if read_only {
+            let common = self.common.clone();
+            self.deny_write.extend([real(main), common]);
+        }
+        self
+    }
+
     fn new(main: &Path, own: &Path, policy: Policy) -> Result<Self> {
         if !cfg!(target_os = "macos") {
             anyhow::bail!(

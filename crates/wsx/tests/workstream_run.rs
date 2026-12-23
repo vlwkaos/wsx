@@ -2,7 +2,7 @@
 //! copied legacy task -> automatic cutover -> `wsx workstream run` through the fake Claude
 //! adapter -> proposal persisted -> land on main. No wsxd or real model is used.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -1179,7 +1179,10 @@ fn the_stand_in_answers_while_the_fronts_model_waits_on_its_limit() {
     .unwrap();
     env.wsx_json(&["workstream", "say", "how far along are we", "--json"]);
     let turn = env.wsx_json(&["workstream", "lead", "--json"]);
-    assert_eq!(turn["stand_in"], "opencode/opencode-go/deepseek-v4.1-flash", "{turn}");
+    assert_eq!(
+        turn["stand_in"], "opencode/opencode-go/deepseek-v4.1-flash",
+        "{turn}"
+    );
     let status = env.wsx_json(&["workstream", "status", "--json"]);
     let messages = status["messages"].as_array().unwrap();
     assert_eq!(messages[0]["state"], "answered", "{messages:?}");
@@ -1188,12 +1191,20 @@ fn the_stand_in_answers_while_the_fronts_model_waits_on_its_limit() {
     assert_eq!(reply["by"], "opencode/opencode-go/deepseek-v4.1-flash");
     assert_eq!(reply["body"], "Lead reply from opencode.");
     // ^ The Front's own model still waits; its session was not touched.
-    assert!(status["front_context"]["wait"]["until_ms"].as_u64().unwrap() > 0);
+    assert!(
+        status["front_context"]["wait"]["until_ms"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
 
     // ^ A later message while the limit holds goes to the stand-in too.
     env.wsx_json(&["workstream", "say", "and the tests?", "--json"]);
     let again = env.wsx_json(&["workstream", "lead", "--json"]);
-    assert_eq!(again["stand_in"], "opencode/opencode-go/deepseek-v4.1-flash", "{again}");
+    assert_eq!(
+        again["stand_in"], "opencode/opencode-go/deepseek-v4.1-flash",
+        "{again}"
+    );
 
     // ^ The limit is over (its account record and the Front's wait go, as at its reset): the own
     // model's next turn is told what the stand-in said.
@@ -1211,7 +1222,10 @@ fn the_stand_in_answers_while_the_fronts_model_waits_on_its_limit() {
         .trace()
         .iter()
         .filter_map(|row| row["message"].as_str().map(str::to_string))
-        .any(|text| text.contains("a stand-in answered for you") && text.contains("Lead reply from opencode."));
+        .any(|text| {
+            text.contains("a stand-in answered for you")
+                && text.contains("Lead reply from opencode.")
+        });
     assert!(told, "the own model's turn names the stand-in's answers");
 }
 
@@ -1243,7 +1257,11 @@ fn a_worker_folder_made_group_readable_before_is_tightened_not_refused() {
         .unwrap();
     store.save(&mut state, 2).unwrap();
     let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let mode = fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
     let status = env.wsx_json(&["workstream", "status", "--json"]);
@@ -1289,7 +1307,11 @@ fn the_planner_plans_the_batch_and_the_advisor_answers_the_stuck_worker_in_its_o
     roles_config(&env, "planner = \"planner\"\nadvisor = \"advisor\"\n");
     let (store, project_id) = one_chat(&env, "fix the parser ADVISE");
     let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 
     let rows = env.trace();
     let sessions: std::collections::HashMap<String, (String, String)> = rows
@@ -1317,24 +1339,37 @@ fn the_planner_plans_the_batch_and_the_advisor_answers_the_stuck_worker_in_its_o
             .collect()
     };
     assert!(
-        sessions.values().any(|(m, i)| m == "plan-model" && i.contains("You are the planner")),
+        sessions
+            .values()
+            .any(|(m, i)| m == "plan-model" && i.contains("You are the planner")),
         "the planner ran on its own model"
     );
     let worker = said("fake-model");
-    assert!(worker[0].contains("The planner's plan for this batch"), "{worker:?}");
     assert!(
-        sessions.values().any(|(m, i)| m == "advice-model" && i.contains("You advise a worker")),
+        worker[0].contains("The planner's plan for this batch"),
+        "{worker:?}"
+    );
+    assert!(
+        sessions
+            .values()
+            .any(|(m, i)| m == "advice-model" && i.contains("You advise a worker")),
         "the advisor ran on its own model"
     );
     assert!(
-        worker.iter().any(|text| text.starts_with("The advisor (advice-model) answers")),
+        worker
+            .iter()
+            .any(|text| text.starts_with("The advisor (advice-model) answers")),
         "{worker:?}"
     );
     // ^ The advisor's answer went into the worker's own conversation: one worker session.
     let worker_sessions: std::collections::HashSet<&str> = rows
         .iter()
         .filter(|row| row["message"].is_string())
-        .filter(|row| sessions.get(row["session"].as_str().unwrap_or("")).is_some_and(|(m, _)| m == "fake-model"))
+        .filter(|row| {
+            sessions
+                .get(row["session"].as_str().unwrap_or(""))
+                .is_some_and(|(m, _)| m == "fake-model")
+        })
         .filter_map(|row| row["session"].as_str())
         .collect();
     assert_eq!(worker_sessions.len(), 1, "{worker_sessions:?}");
@@ -1349,7 +1384,10 @@ fn the_planner_plans_the_batch_and_the_advisor_answers_the_stuck_worker_in_its_o
         .iter()
         .any(|m| m.kind == wsx_core::workstream::MessageKind::Plan
             && m.by.as_deref() == Some("claude/plan-model")));
-    assert_ne!(state.proposals[0].state, wsx_core::workstream::ProposalState::Failed);
+    assert_ne!(
+        state.proposals[0].state,
+        wsx_core::workstream::ProposalState::Failed
+    );
 }
 
 #[test]
@@ -1358,7 +1396,11 @@ fn a_worker_that_keeps_asking_gets_three_answers_then_its_question_goes_to_the_o
     roles_config(&env, "advisor = \"advisor\"\n");
     let (store, project_id) = one_chat(&env, "fix the parser ADVISEALWAYS");
     let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let state = store.load(&project_id).unwrap().unwrap();
     let batch = &state.workstreams[0].batches[0];
     assert!(batch.done, "the batch ends");
@@ -1384,13 +1426,150 @@ fn a_planner_that_writes_files_is_undone_and_its_plan_not_used() {
     roles_config(&env, "planner = \"planner\"\n");
     let (store, project_id) = one_chat(&env, "fix the parser PLANWRITE");
     let run = env.wsx(&["workstream", "run", "--project", "demo", "--json"]);
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let state = store.load(&project_id).unwrap().unwrap();
-    let worktree = state.workstreams[0].worktree.clone().expect("the chat's worktree");
-    assert!(!worktree.join("planner-was-here").exists(), "the planner's file stayed");
+    let worktree = state.workstreams[0]
+        .worktree
+        .clone()
+        .expect("the chat's worktree");
+    assert!(
+        !worktree.join("planner-was-here").exists(),
+        "the planner's file stayed"
+    );
     assert!(state.workstreams[0].batches[0].plan.is_none());
     assert!(state
         .messages
         .iter()
         .any(|m| m.body.starts_with("The planner did not plan")));
+}
+
+/// Tries each `{op, path}` of the spec from inside the agent's boundary and writes what
+/// happened, `ok` or `denied`, keyed `<op> <path>`.
+const BOUNDARY_PROBE: &str = r#"
+import json, sys
+results = {}
+for item in json.load(open(sys.argv[1])):
+    try:
+        if item["op"] == "read":
+            open(item["path"]).read()
+        else:
+            open(item["path"], "w").write("probe")
+        results[item["op"] + " " + item["path"]] = "ok"
+    except OSError:
+        results[item["op"] + " " + item["path"]] = "denied"
+json.dump(results, open(sys.argv[2], "w"))
+"#;
+
+#[test]
+fn a_front_the_owner_did_not_let_write_still_reads_its_sign_in_and_writes_no_project_file() {
+    // ^ The default `LeadSettings`: before, they put Claude in the strict profile, where it
+    // reads no login (the keychain) and reaches no provider, so every Front turn on Claude
+    // answered "Not logged in" and its message waited for good.
+    let env = Env::new();
+    env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    let keychain = env.home.join("Library/Keychains/login.keychain-db");
+    fs::create_dir_all(keychain.parent().unwrap()).unwrap();
+    fs::write(&keychain, "sign-in").unwrap();
+    let readme = env.project.join("README.md");
+    let (script, spec, out) = (
+        env.root.join("probe.py"),
+        env.root.join("spec.json"),
+        env.root.join("probe-out.json"),
+    );
+    fs::write(&script, BOUNDARY_PROBE).unwrap();
+    fs::write(
+        &spec,
+        json!([
+            {"op": "read", "path": keychain},
+            {"op": "write", "path": readme},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id, "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    assert_eq!(
+        state.settings.lead,
+        wsx_core::workstream::LeadSettings::default()
+    );
+    let probe = format!(
+        "look PROBE {} {} {}",
+        script.display(),
+        spec.display(),
+        out.display()
+    );
+    state.owner_message_front(&probe, None, None, 1);
+    store.save(&mut state, 1).unwrap();
+
+    let lead = env.wsx_json(&["workstream", "lead", "--json"]);
+    assert_eq!(lead["processed"], 1, "{lead}");
+    let seen: Value =
+        serde_json::from_str(&fs::read_to_string(&out).expect("the probe ran")).unwrap();
+    assert_eq!(seen[format!("read {}", keychain.display())], "ok", "{seen}");
+    assert_eq!(
+        seen[format!("write {}", readme.display())],
+        "denied",
+        "{seen}"
+    );
+    assert!(!fs::read_to_string(&readme)
+        .unwrap_or_default()
+        .contains("probe"));
+}
+
+#[test]
+fn a_front_whose_sign_in_keeps_failing_says_so_once() {
+    // ^ Each retry runs the agent again and it prints the same failure; the live wsx Front
+    // gathered 67 identical "Not logged in" lines in five hours.
+    let env = Env::new();
+    env.wsx_json(&["workstream", "cutover", "--apply", "--json"]);
+    let project_id = wsx_core::workspace::project_id("demo", &env.project);
+    let store = wsx_core::workstream::Store::open_existing(env.root.join("state")).unwrap();
+    let mut state = wsx_core::workstream::ProjectState::new(project_id.clone(), "demo");
+    state.settings.default_agent.adapter = "claude".into();
+    state.settings.default_agent.model = "fake-model".into();
+    let never = env.root.join("never");
+    state.owner_message_front(
+        &format!("hello WAUTHFAIL {}", never.display()),
+        None,
+        None,
+        1,
+    );
+    store.save(&mut state, 1).unwrap();
+    let lines = || {
+        let state = store.load(&project_id).unwrap().unwrap();
+        let mut seen: Vec<String> = state
+            .messages
+            .iter()
+            .filter(|m| m.kind == wsx_core::workstream::MessageKind::Notice)
+            .map(|m| m.body.clone())
+            .collect();
+        seen.sort();
+        seen
+    };
+    for _ in 0..3 {
+        // ^ The retry time passes: the account's record and the Front's wait go.
+        let _ = fs::remove_dir_all(env.root.join("state/workstreams/runtime/agents"));
+        store
+            .update(&project_id, 2, |state| {
+                state.front_context.wait = None;
+                Ok(())
+            })
+            .unwrap();
+        env.wsx_json(&["workstream", "lead", "--json"]);
+    }
+    let seen = lines();
+    let mut distinct = seen.clone();
+    distinct.dedup();
+    assert!(!seen.is_empty(), "the failure said nothing");
+    assert_eq!(
+        seen, distinct,
+        "a repeated failure line was added again: {seen:?}"
+    );
 }
