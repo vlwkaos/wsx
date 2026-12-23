@@ -718,9 +718,12 @@ function Question({ session, question, onAnswered }) {
       ${question.options.length ? html`
         <div class="question-options">
           ${question.options.map((option) => html`
-            <button key=${option.key} class="button question-option" type="button" disabled=${waiting} onClick=${() => answer(option.key)}>
-              <span class="question-key">${option.key}</span><span class="question-label">${option.label}</span>
+            <button key=${option.key} class="button question-option" type="button" disabled=${waiting}
+              aria-pressed=${option.checked == null ? null : String(option.checked)} onClick=${() => answer(option.key)}>
+              <span class="question-key">${option.checked == null ? option.key : html`<${Icon} name=${option.checked ? "boxed" : "box"} />`}</span><span class="question-label">${option.label}</span>
             </button>`)}
+          ${question.submit && html`
+            <button class="button button-primary question-submit" type="button" disabled=${waiting} onClick=${() => answer("submit")}>Submit</button>`}
         </div>
         <details class="held">
           <summary class="held-head"><${Icon} name="chevron" /><span>What the terminal shows</span></summary>

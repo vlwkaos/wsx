@@ -10,6 +10,8 @@ export { render, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSt
 
 const ICONS = {
   lock: "M5.5 9h9v7h-9zM7.5 9V6.5a2.5 2.5 0 0 1 5 0V9",
+  box: "M4.5 4.5h11v11h-11z",
+  boxed: "M4.5 4.5h11v11h-11zM7 10.2l2.1 2.1L13.2 8",
   unchecked: "M10 3 18 17H2ZM10 8.5v3.5M10 14.5h.01",
   back: "M12.5 4.5 7 10l5.5 5.5",
   chevron: "M7.5 4.5 13 10l-5.5 5.5",

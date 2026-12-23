@@ -890,6 +890,9 @@ body[data-short] .app:not([data-wide]) .slash { max-height: calc(var(--size-cont
 }
 .question-option { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: var(--space-3); padding: var(--space-2) var(--space-3); text-align: left; font-weight: inherit; }
 .question-key { flex: 0 0 auto; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+/* A multi-select option shows its box, checked in the accent; Submit sends what is checked (question.rs `submit_moves`). */
+.question-option[aria-pressed="true"] .question-key { color: var(--color-accent); }
+.question-submit { align-self: flex-start; }
 .question-label { min-width: 0; overflow-wrap: anywhere; }
 .question-text { display: flex; gap: var(--space-2); }
 .question-keys { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }

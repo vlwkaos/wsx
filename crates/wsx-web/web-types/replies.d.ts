@@ -175,8 +175,16 @@ export type ProjectRef = { id: ProjectId, name: string, };
 export type ProjectRemoved = { removed: number, halted: number, };
 export type ProjectView = { id: ProjectId, name: string, worktrees: Array<WorktreeView>, };
 export type PushView = { public_key: string, choices: Choices, muted: Array<number>, };
-export type Question = { stamp: string, options: Array<QuestionOption>, screen: Array<string>, request: QuestionRequest | null, };
-export type QuestionOption = { key: string, label: string, };
+export type Question = { stamp: string, options: Array<QuestionOption>, 
+/**
+ * A multi-select dialog: its options are boxes a number toggles, and `submit` sends them.
+ */
+submit: boolean, screen: Array<string>, request: QuestionRequest | null, };
+export type QuestionOption = { key: string, label: string, 
+/**
+ * A multi-select option's box, checked or not; absent on a plain choice.
+ */
+checked?: boolean, };
 export type QuestionRequest = { name: string, title: string, };
 export type Queue = { queue: Array<QueuedView>, };
 export type QueuedView = { id: number, text: string, quote: string | null, attachments: Array<Attachment>, at_unix_ms: number, failed: string | null, delivered_unix_ms: number | null, resent: boolean, };
