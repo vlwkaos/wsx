@@ -202,6 +202,13 @@ pub enum WorkstreamCmd {
     },
     /// Remove finished worktrees/branches and trim parked build outputs
     Maintain,
+    /// Stop an agent's tree once its host is gone (started by the host for each agent)
+    #[command(hide = true)]
+    AgentGuard {
+        host: i32,
+        leader: i32,
+        tree: String,
+    },
     /// Open a companion (epic) conversation: its own context, goal and queue
     Epic {
         title: String,

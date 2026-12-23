@@ -134,13 +134,18 @@ pub(super) fn cmd_workstream(common: Common, command: super::WorkstreamCmd) -> R
             return Ok(());
         }
         super::WorkstreamCmd::Cutover { apply } => return cmd_cutover(apply, json),
+        super::WorkstreamCmd::AgentGuard { host, leader, tree } => {
+            return crate::project::agent_guard(host, leader, &tree)
+        }
         _ => {}
     }
     let (_name, path) = crate::project::project_entry(common.project.as_deref())?;
     let project_id = wsx_core::workspace::project_id(&_name, &path);
     let store = Store::open_existing(wsx_core::folders::state_dir())?;
     match command {
-        super::WorkstreamCmd::Plan | super::WorkstreamCmd::Cutover { .. } => unreachable!(),
+        super::WorkstreamCmd::Plan
+        | super::WorkstreamCmd::Cutover { .. }
+        | super::WorkstreamCmd::AgentGuard { .. } => unreachable!(),
         super::WorkstreamCmd::Run {
             batch,
             skip_migrated,

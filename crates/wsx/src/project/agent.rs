@@ -835,7 +835,7 @@ impl AgentProcess {
 /// the task's copy.
 fn guard_from_outside(leader: libc::pid_t, tree: &str) {
     let args = [
-        "task".to_string(),
+        "workstream".to_string(),
         "agent-guard".to_string(),
         std::process::id().to_string(),
         leader.to_string(),
@@ -853,7 +853,7 @@ fn guard_from_outside(leader: libc::pid_t, tree: &str) {
     }
 }
 
-/// `wsx task agent-guard`: waits until the host is gone or the agent's leader has ended, which
+/// `wsx workstream agent-guard`: waits until the host is gone or the agent's leader has ended, which
 /// the host's drop below does itself. A host that is gone stopped nothing: the guard stops what
 /// carries the agent's mark, as the drop does.
 pub fn guard(host: libc::pid_t, leader: libc::pid_t, tree: &str) -> Result<()> {

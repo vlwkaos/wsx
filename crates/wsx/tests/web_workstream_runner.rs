@@ -302,3 +302,61 @@ fn a_host_the_runner_did_not_start_is_left_alone_and_a_stop_still_ends_it() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// The agents of the fixture's fake Claude that run now, by pid.
+fn agents(fixture: &Fixture) -> Vec<String> {
+    let listed = std::process::Command::new("/bin/ps")
+        .args(["-axo", "pid=,command="])
+        .output()
+        .unwrap();
+    let mark = fixture.root.join("bin/claude");
+    let mark = mark.to_string_lossy();
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.contains(mark.as_ref()))
+        .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn an_agent_whose_host_is_killed_is_stopped_by_its_guard() {
+    // ^ A host closed with its pane gets SIGKILL: nothing in it runs again, so only the guard it
+    // started beside its agent (`wsx workstream agent-guard`) can end the agent's turn.
+    let fixture = Fixture::new();
+    fixture.json(&["workstream", "cutover", "--apply", "--json"]);
+    let synced = fixture.wsx(&["status", "--json"]);
+    assert!(synced.status.success(), "{synced:?}");
+    let project_id = wsx_core::workspace::project_id("demo", &fixture.root.join("project"));
+    let store = Store::open_existing(fixture.root.join("state/wsx")).unwrap();
+    let mut state = ProjectState::new(project_id, "demo");
+    state.settings.lead = wsx_core::workstream::LeadSettings {
+        direct_write: true,
+        trusted: true,
+    };
+    let never = fixture.root.join("never");
+    state.owner_message_front(&format!("ponder WAIT {}", never.display()), None, None, 1);
+    store.save(&mut state, 1).unwrap();
+    let mut host = fixture
+        .command(std::path::Path::new(env!("CARGO_BIN_EXE_wsx")))
+        .args(["workstream", "lead", "--project", "demo", "--json"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while launches(&fixture).is_empty() || agents(&fixture).is_empty() {
+        assert!(Instant::now() < deadline, "the host never started its agent");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    host.kill().unwrap();
+    host.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !agents(&fixture).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the agent outlived its killed host: {:?}",
+            agents(&fixture)
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

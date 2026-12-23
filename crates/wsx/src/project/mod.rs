@@ -31,6 +31,11 @@ use std::path::PathBuf;
 use wsx_core::project_ops::{self, DeployKind};
 
 /// The names of the owner's own skills: a project skill never takes one.
+/// `wsx workstream agent-guard`: the outside guard each agent's host starts (`agent::guard`).
+pub(crate) fn agent_guard(host: i32, leader: i32, tree: &str) -> anyhow::Result<()> {
+    agent::guard(host, leader, tree)
+}
+
 pub(crate) fn owner_skill_names() -> Vec<String> {
     claude::owner_skills(None)
         .map(|skills| claude::skill_names(&skills))
